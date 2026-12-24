@@ -1,0 +1,8 @@
+{
+  "name": "AI Dungeon Master",
+  "short_name": "AI DM",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#0e0c0f",
+  "theme_color": "#1a141a"
+}

@@ -63,6 +63,12 @@ header.topbar {
 }
 
 .title-wrap { min-width: 0; }
+.title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
 .title-wrap h1 {
   font-size: 0.98rem;
   color: var(--gold);
@@ -76,6 +82,35 @@ header.topbar {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* Live Co-Op Sync Dot */
+.sync-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--muted);
+  flex-shrink: 0;
+  cursor: pointer;
+  display: inline-block;
+  transition: background 0.2s, box-shadow 0.2s;
+}
+.sync-dot.live {
+  background: var(--emerald);
+  box-shadow: 0 0 8px rgba(52, 179, 120, 0.85);
+}
+.sync-dot.busy {
+  background: var(--gold);
+  box-shadow: 0 0 8px rgba(223, 176, 82, 0.9);
+  animation: pulseDot 1.1s infinite;
+}
+.sync-dot.err {
+  background: var(--crimson);
+  box-shadow: 0 0 8px rgba(207, 61, 78, 0.85);
+}
+@keyframes pulseDot {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.85); }
 }
 
 .header-actions {
@@ -236,7 +271,7 @@ nav.bottom-nav button.active {
 .panel { display: none; flex-direction: column; gap: 12px; min-height: 100%; }
 .panel.active { display: flex; }
 
-/* Lore Sub-Tabs */
+/* Sub-Tab Bar (Used for Lore Sub-Tabs & Dual-Scale Map Switcher) */
 .subtab-bar {
   display: flex;
   gap: 6px;
@@ -274,6 +309,21 @@ nav.bottom-nav button.active {
   flex-shrink: 0;
 }
 .combat-bar.active { display: flex; }
+
+/* Co-Op Remote DM Busy Banner */
+.coop-busy-bar {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: linear-gradient(90deg, #2a2114, #1b1622);
+  border-top: 1px solid var(--gold);
+  padding: 7px 12px;
+  font-size: 0.8rem;
+  color: #f5d896;
+  flex-shrink: 0;
+}
+.coop-busy-bar.active { display: flex; }
 
 .init-track {
   display: flex;
@@ -715,11 +765,11 @@ details.tool-log ul { margin: 6px 0 2px 16px; }
 }
 .tile-inspector.open { display: flex; }
 
-/* Parchment World Map */
+/* Dual-Scale Parchment & Street Maps */
 .world-viewport {
   flex: 1;
   min-height: 340px;
-  max-height: 66vh;
+  max-height: 64vh;
   overflow: auto;
   -webkit-overflow-scrolling: touch;
   background: #17120e;
@@ -728,6 +778,10 @@ details.tool-log ul { margin: 6px 0 2px 16px; }
   position: relative;
   padding: 10px;
   touch-action: pan-x pan-y;
+}
+.world-viewport.scale-local {
+  border-color: #4b5d75;
+  background: #101318;
 }
 
 .world-stage {

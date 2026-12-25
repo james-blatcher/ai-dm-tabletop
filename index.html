@@ -11,7 +11,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/png" href="./icon-512.png" />
   <link rel="apple-touch-icon" href="./icon-512.png" />
-  <link rel="stylesheet" href="./styles.css?v=8.1" />
+  <link rel="stylesheet" href="./styles.css?v=9.0" />
 </head>
 <body data-view="chat">
 
@@ -26,6 +26,7 @@
   <div class="header-actions">
     <button class="gold sm" id="btnStartSession" onclick="startSession()">Start / Recap</button>
     <button class="sm" id="btnEndSession" onclick="endSession()">End &amp; Archive</button>
+    <button class="sm mobile-only" onclick="switchView('gallery')" title="Art Gallery">🖼</button>
     <button class="sm" onclick="openSettings()" title="Settings">⚙</button>
   </div>
 </header>
@@ -33,6 +34,9 @@
 <div class="app-shell">
   <!-- LEFT PANE (ALWAYS VISIBLE ON LAPTOP/IPAD, TAB 1 ON IPHONE) -->
   <section class="pane-chat">
+    <!-- PINNED COMBAT INITIATIVE BAR (AUTO-SHOWS DURING COMBAT) -->
+    <div id="combatBar" class="combat-bar"></div>
+
     <div id="chatFeed" class="chat-feed">
       <div class="empty">Tap <strong>Start / Recap</strong> to load your session opening and recent history.</div>
     </div>
@@ -42,24 +46,29 @@
         <button class="sm" onclick="fillPrompt('We inspect the room carefully. What stands out?')">Inspect room</button>
         <button class="sm" onclick="fillPrompt('Set up a 5ft tactical grid for this area so we can place our minis.')">Request grid</button>
         <button class="sm" onclick="fillPrompt('We take a short rest and tend our wounds.')">Short rest</button>
-        <button class="sm gold" id="btnSceneArt" onclick="generateSceneArt()">🎨 Illustrate Scene</button>
+        <button class="sm gold" id="btnSceneArt" onclick="generateSceneArt()">🎨 Illustrate</button>
+        <button class="sm" id="btnCoachToggle" onclick="toggleActionCoach()">🧭 Coach: OFF</button>
+        <button class="sm" onclick="undoLastTurn(false)" title="Undo last turn">↩ Undo</button>
+        <button class="sm" onclick="undoLastTurn(true)" title="Regenerate last DM reply">↻ Reroll</button>
       </div>
       <div class="composer-row">
-        <select id="speakerSelect" aria-label="Speaker" style="max-width: 120px;">
+        <select id="speakerSelect" aria-label="Speaker" style="max-width: 112px;">
           <option value="Party">Party</option>
         </select>
+        <button class="gold" id="btnDiceTray" onclick="openDiceTray()" title="Digital Dice Tray (physical dice are default)">🎲</button>
         <textarea id="chatInput" rows="1" placeholder="Declare your action..." onkeydown="handleChatKey(event)"></textarea>
         <button class="primary" id="btnSend" onclick="sendChat()">Send</button>
       </div>
     </div>
   </section>
 
-  <!-- RIGHT WORKSPACE PANE (SPLIT-SCREEN ON LAPTOP/IPAD, TABS 2-5 ON IPHONE) -->
+  <!-- RIGHT WORKSPACE PANE -->
   <section class="pane-side">
     <div class="side-tabs-desktop">
       <button class="active" data-side="grid" onclick="setSideTab('grid')">⚔ Battle Grid</button>
       <button data-side="world" onclick="setSideTab('world')">🗺 World Map</button>
       <button data-side="party" onclick="setSideTab('party')">🛡 Party</button>
+      <button data-side="gallery" onclick="setSideTab('gallery')">🖼 Gallery</button>
       <button data-side="lore" onclick="setSideTab('lore')">📖 Lore &amp; Rules</button>
     </div>
 
@@ -158,6 +167,20 @@
         <div id="partyList" class="card-grid"></div>
       </div>
 
+      <!-- ART & HANDOUTS GALLERY PANEL -->
+      <div id="panel-gallery" class="panel">
+        <div class="row-wrap between">
+          <div>
+            <strong style="color:var(--gold);">Art &amp; Handouts Gallery</strong>
+            <div class="meta-line">Archived scenes, portraits &amp; parchment maps from Google Drive.</div>
+          </div>
+          <button class="sm" onclick="loadGallery()">↻ Refresh</button>
+        </div>
+        <div id="galleryList" class="card-grid">
+          <div class="empty">Open Gallery to load your campaign artwork archive.</div>
+        </div>
+      </div>
+
       <!-- LORE & RULES PANEL -->
       <div id="panel-lore" class="panel">
         <div class="card">
@@ -208,27 +231,158 @@
   <div class="modal sheet-modal" id="sheetContent"></div>
 </div>
 
-<!-- SETTINGS MODAL -->
+<!-- DIGITAL DICE TRAY MODAL -->
+<div id="diceModal" class="modal-backdrop" onclick="if(event.target===this) closeDiceTray()">
+  <div class="modal">
+    <div class="row-wrap between">
+      <h2 style="color:var(--gold); font-size:1.1rem;">🎲 Digital Dice Tray</h2>
+      <button class="sm" onclick="closeDiceTray()">✕</button>
+    </div>
+    <div class="meta-line" style="white-space:normal;">Physical tabletop dice are the default—use this tray when playing on the move or at the pub.</div>
+
+    <div class="dice-grid">
+      <button class="dice-btn" data-sides="4" onclick="selectDie(4)">d4</button>
+      <button class="dice-btn" data-sides="6" onclick="selectDie(6)">d6</button>
+      <button class="dice-btn" data-sides="8" onclick="selectDie(8)">d8</button>
+      <button class="dice-btn" data-sides="10" onclick="selectDie(10)">d10</button>
+      <button class="dice-btn" data-sides="12" onclick="selectDie(12)">d12</button>
+      <button class="dice-btn selected" data-sides="20" onclick="selectDie(20)">d20</button>
+      <button class="dice-btn" data-sides="100" onclick="selectDie(100)">d100</button>
+      <button class="primary" onclick="rollDigitalDice()">ROLL</button>
+    </div>
+
+    <div class="row-wrap">
+      <div class="field" style="width:90px;">
+        <label for="diceCount">Dice</label>
+        <input id="diceCount" type="number" min="1" max="20" value="1" onchange="diceState.count=parseInt(this.value,10)||1; renderDiceTray();" />
+      </div>
+      <div class="field" style="width:96px;">
+        <label for="diceMod">Modifier</label>
+        <input id="diceMod" type="number" min="-30" max="50" value="0" onchange="diceState.mod=parseInt(this.value,10)||0;" />
+      </div>
+      <div class="field" style="flex:1; min-width:140px;">
+        <label for="diceReason">Check / Attack (optional)</label>
+        <input id="diceReason" placeholder="e.g. Perception, Fire Bolt" />
+      </div>
+    </div>
+
+    <div id="diceModeRow" class="row-wrap">
+      <button class="sm dice-mode-btn gold" data-mode="normal" onclick="setDiceMode('normal')">Normal</button>
+      <button class="sm dice-mode-btn" data-mode="adv" onclick="setDiceMode('adv')">Advantage (2d20↑)</button>
+      <button class="sm dice-mode-btn" data-mode="dis" onclick="setDiceMode('dis')">Disadvantage (2d20↓)</button>
+    </div>
+
+    <div id="diceResultBox" class="dice-result-box">
+      <div class="meta-line">Tap <strong>ROLL</strong> to cast the dice.</div>
+    </div>
+
+    <div class="row-wrap between">
+      <button id="btnDiceInsert" disabled onclick="insertDiceRoll()">Insert Into Chat</button>
+      <button id="btnDiceSend" class="primary" disabled onclick="sendDiceRollNow()">Roll &amp; Send to DM</button>
+    </div>
+  </div>
+</div>
+
+<!-- STALE SESSION FAILSAFE MODAL -->
+<div id="staleSessionModal" class="modal-backdrop">
+  <div class="modal">
+    <h2 style="color:var(--gold); font-size:1.1rem;">📜 Unarchived Previous Session</h2>
+    <div id="staleModalBody" style="font-size:0.9rem;"></div>
+    <div class="row-wrap between" style="margin-top:6px;">
+      <button onclick="dismissStaleSession()">Keep Playing Live Session</button>
+      <button class="primary" onclick="archiveFromStalePrompt()">End &amp; Archive → Start New</button>
+    </div>
+  </div>
+</div>
+
+<!-- FULLSCREEN ART LIGHTBOX MODAL -->
+<div id="lightboxModal" class="modal-backdrop" onclick="if(event.target===this) closeLightbox()">
+  <div class="modal lightbox-modal">
+    <div class="row-wrap between">
+      <strong id="lightboxTitle" style="color:var(--gold);">Artwork</strong>
+      <div class="row-wrap">
+        <a id="lightboxDownload" download="artwork.png"><button class="sm gold">⬇ Download</button></a>
+        <button class="sm" onclick="closeLightbox()">✕ Close</button>
+      </div>
+    </div>
+    <img id="lightboxImg" class="lightbox-img" src="" alt="Campaign artwork" />
+  </div>
+</div>
+
+<!-- SETTINGS, CAMPAIGN SWITCHER & READ-ALOUD MODAL -->
 <div id="settingsModal" class="modal-backdrop" onclick="if(event.target===this) closeSettings()">
   <div class="modal">
-    <h2 style="color:var(--gold); font-size:1.1rem;">Connection Settings</h2>
-    <div class="field">
-      <label for="cfgUrl">Cloud Run API URL</label>
-      <input id="cfgUrl" type="url" />
+    <div class="row-wrap between">
+      <h2 style="color:var(--gold); font-size:1.1rem;">⚙ Tabletop Settings</h2>
+      <button class="sm" onclick="closeSettings()">✕</button>
     </div>
-    <div class="field">
-      <label for="cfgPin">API PIN (saved only on this device)</label>
-      <input id="cfgPin" type="password" placeholder="Enter your X-API-PIN" />
+
+    <!-- CAMPAIGN SWITCHER -->
+    <div class="settings-section">
+      <h3>Campaign Switcher</h3>
+      <div class="row-wrap">
+        <select id="cfgCampSelect" onchange="onSelectSavedCampaign()" style="flex:1; min-width:180px; padding:8px; font-size:0.86rem;">
+          <option value="">-- Loading saved campaigns... --</option>
+        </select>
+        <button class="sm gold" onclick="toggleNewCampaignForm()">+ New</button>
+      </div>
+
+      <div id="newCampForm" class="card" style="display:none; padding:10px;">
+        <strong style="color:var(--gold); font-size:0.84rem;">Create New Campaign / One-Shot</strong>
+        <input id="newCampName" placeholder="Campaign Name (e.g. Pub One-Shot)" />
+        <input id="newCampId" placeholder="Campaign ID slug (optional, auto-filled)" />
+        <input id="newCampStyle" placeholder="Art Style (default: dark fantasy oil painting)" />
+        <div class="row-wrap">
+          <button class="sm primary" onclick="createNewCampaign()">Create Campaign</button>
+          <button class="sm" onclick="toggleNewCampaignForm()">Cancel</button>
+        </div>
+      </div>
     </div>
-    <div class="field">
-      <label for="cfgCamp">Campaign ID</label>
-      <input id="cfgCamp" type="text" />
+
+    <!-- TABLETOP OPTIONS & DM READ-ALOUD -->
+    <div class="settings-section">
+      <h3>DM Read-Aloud &amp; Action Coach</h3>
+      <label class="toggle-row">
+        <span><strong>Show Available Actions</strong> (Action Coach — off by default)</span>
+        <input id="cfgCoach" type="checkbox" />
+      </label>
+      <label class="toggle-row">
+        <span><strong>Auto-Read DM Replies Aloud</strong></span>
+        <input id="cfgAutoRead" type="checkbox" />
+      </label>
+      <div class="field">
+        <label for="cfgVoice">DM Voice</label>
+        <select id="cfgVoice" style="padding:8px; font-size:0.86rem;"></select>
+      </div>
+      <div class="row-wrap between">
+        <label for="cfgRate" style="font-size:0.8rem; color:var(--muted);">Voice Speed: <strong id="cfgRateVal">1.00×</strong></label>
+        <input id="cfgRate" type="range" min="0.75" max="1.35" step="0.05" value="1.0" oninput="document.getElementById('cfgRateVal').textContent=Number(this.value).toFixed(2)+'×'" style="width:140px; padding:0;" />
+        <button class="sm" onclick="testTtsVoice()">🔊 Test</button>
+      </div>
     </div>
-    <div class="field">
-      <label for="cfgDrive">Google Drive Campaign Subpath</label>
-      <input id="cfgDrive" type="text" />
+
+    <!-- CONNECTION -->
+    <div class="settings-section">
+      <h3>Cloud Connection</h3>
+      <div class="field">
+        <label for="cfgUrl">Cloud Run API URL</label>
+        <input id="cfgUrl" type="url" />
+      </div>
+      <div class="field">
+        <label for="cfgPin">API PIN (saved only on this device)</label>
+        <input id="cfgPin" type="password" placeholder="Enter your X-API-PIN" />
+      </div>
+      <div class="field">
+        <label for="cfgCamp">Active Campaign ID</label>
+        <input id="cfgCamp" type="text" />
+      </div>
+      <div class="field">
+        <label for="cfgDrive">Google Drive Campaign Subpath</label>
+        <input id="cfgDrive" type="text" />
+      </div>
     </div>
-    <div class="row-wrap" style="justify-content:flex-end; margin-top:6px;">
+
+    <div class="row-wrap" style="justify-content:flex-end; margin-top:4px;">
       <button onclick="closeSettings()">Cancel</button>
       <button class="primary" onclick="saveSettings()">Save &amp; Connect</button>
     </div>
@@ -236,6 +390,6 @@
 </div>
 
 <div id="toast"></div>
-<script src="./app.js?v=8.1"></script>
+<script src="./app.js?v=9.0"></script>
 </body>
 </html>

@@ -406,6 +406,7 @@
         <button class="sm" onclick="fillPrompt('We inspect the room carefully. What stands out?')">Inspect room</button>
         <button class="sm" onclick="fillPrompt('Can you set up a 5ft tactical grid for this area so we can place our minis?')">Request grid</button>
         <button class="sm" onclick="fillPrompt('We take a short rest and tend our wounds.')">Short rest</button>
+        <button class="sm gold" id="btnSceneArt" onclick="generateSceneArt()">🎨 Illustrate Scene</button>
       </div>
       <div class="composer-row">
         <select id="speakerSelect" aria-label="Speaker" style="max-width: 130px;">
@@ -566,7 +567,8 @@
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
   }
 
   function renderMarkdown(text) {
@@ -810,6 +812,7 @@
             <button class="sm" onclick="nudgeChar('${escapeHtml(c.char_id)}', {hp_delta:1})">+1</button>
             <button class="sm" onclick="nudgeChar('${escapeHtml(c.char_id)}', {hp_delta:5})">+5 HP</button>
             <button class="sm gold" onclick="nudgeChar('${escapeHtml(c.char_id)}', {hp_delta:999, restore_all_slots:true})">Long Rest</button>
+            <button class="sm" onclick="generatePortrait('${escapeHtml(c.char_id)}', '${escapeHtml(c.name)}')">🎨 Portrait</button>
           </div>
           ${slots ? `<div class="row-wrap"><span class="meta-line">Slots:</span> ${slots}</div>` : ""}
           ${conds ? `<div class="row-wrap"><span class="meta-line">Conditions:</span> ${conds}</div>` : ""}
@@ -992,6 +995,66 @@
       out.textContent = `Search failed: ${e.message}`;
     } finally {
       btn.disabled = false;
+    }
+  }
+
+  /* STAGE 5: SCENE ART & CHARACTER PORTRAITS */
+  async function generateSceneArt() {
+    const custom = prompt("Leave blank to illustrate the latest DM scene automatically, or type a custom visual prompt:", "");
+    if (custom === null) return;
+    const btn = document.getElementById("btnSceneArt");
+    btn.disabled = true;
+    btn.textContent = "🎨 Painting...";
+    try {
+      const data = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/art/scene`, "POST", {
+        prompt: custom.trim(),
+        aspect_ratio: "16:9",
+        include_party: true,
+        drive_subpath: config.driveSubpath
+      });
+      const feed = document.getElementById("chatFeed");
+      const card = document.createElement("div");
+      card.className = "msg model";
+      const driveNote = data.drive_saved
+        ? `Saved to Drive (${escapeHtml(data.filename)})`
+        : `Generated (Drive warning: ${escapeHtml(data.drive_error || "not saved")})`;
+      card.innerHTML = `
+        <div class="msg-label">🎨 Scene Art — ${escapeHtml(data.title)}</div>
+        <img src="${data.image_data_url}" alt="${escapeHtml(data.title)}" style="width:100%; border-radius:8px; margin:6px 0;" />
+        <div class="meta-line">${driveNote}</div>
+      `;
+      feed.appendChild(card);
+      feed.scrollTop = feed.scrollHeight;
+      showToast(data.drive_saved ? "Scene painted & archived to Drive!" : "Scene painted (check Drive bridge).");
+    } catch (e) {
+      showToast(`Art failed: ${e.message}`, 5000);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "🎨 Illustrate Scene";
+    }
+  }
+
+  async function generatePortrait(charId, charName) {
+    showToast(`Painting portrait for ${charName}...`, 8000);
+    try {
+      const data = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/art/portrait/${encodeURIComponent(charId)}`, "POST", {
+        aspect_ratio: "1:1",
+        drive_subpath: config.driveSubpath
+      });
+      switchTab("chat");
+      const feed = document.getElementById("chatFeed");
+      const card = document.createElement("div");
+      card.className = "msg model";
+      card.innerHTML = `
+        <div class="msg-label">🎨 Character Portrait — ${escapeHtml(charName)}</div>
+        <img src="${data.image_data_url}" alt="${escapeHtml(charName)}" style="width:100%; max-width:360px; border-radius:8px; margin:6px 0;" />
+        <div class="meta-line">${data.drive_saved ? "Saved to Drive/Art/Portraits" : escapeHtml(data.drive_error)}</div>
+      `;
+      feed.appendChild(card);
+      feed.scrollTop = feed.scrollHeight;
+      showToast(`${charName}'s portrait is ready!`);
+    } catch (e) {
+      showToast(`Portrait failed: ${e.message}`, 5000);
     }
   }
 

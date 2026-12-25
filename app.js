@@ -11,21 +11,35 @@ let currentState = null;
 let currentSideTab = "grid";
 let currentLoreSubtab = "npcs";
 
+// Live Co-Op Sync State
+let lastSyncVersion = 0;
+let lastMessagesFingerprint = "";
+let syncPollTimer = null;
+let syncPollInFlight = false;
+let localTurnInFlight = false;
+let remoteDmBusy = false;
+
+// Portrait & Art Caches
 let portraitCache = {};
+let portraitFileIdCache = {};
 let npcPortraitCache = {};
+let npcPortraitFileIdCache = {};
 let npcPaintingInFlight = new Set();
 let galleryItems = [];
 let galleryImageCache = {};
 let campaignsCache = [];
 
+// Battle Grid State
 let selectedTileCoord = null;
 let battleTileSize = 62;
 
-let worldMapDataUrl = null;
-let worldMapFileIdLoaded = null;
-let worldZoom = 1.0;
+// Dual-Scale Map State (Macro = World/Realm, Local = Mid-Scale Street/District)
+let activeMapScale = "macro";
+let mapCache = {
+  macro: { dataUrl: null, fileId: null, zoom: 1.0, files: [] },
+  local: { dataUrl: null, fileId: null, zoom: 1.0, files: [] }
+};
 let worldPlaceMode = false;
-let worldFilesCache = [];
 
 let dismissedStaleKey = null;
 let activeSpeakBtn = null;
@@ -47,6 +61,7 @@ function loadPrefs() {
     actionCoach: localStorage.getItem("aidm_coach") === "true",
     autoReadDm: localStorage.getItem("aidm_autoread") === "true",
     autoPaintNpc: localStorage.getItem("aidm_autopaint_npc") !== "false",
+    liveCoopSync: localStorage.getItem("aidm_coop_sync") !== "false",
     ttsVoiceName: localStorage.getItem("aidm_voice") || "",
     ttsRate: parseFloat(localStorage.getItem("aidm_rate") || "1.0")
   };
@@ -56,9 +71,11 @@ function savePrefs() {
   localStorage.setItem("aidm_coach", String(prefs.actionCoach));
   localStorage.setItem("aidm_autoread", String(prefs.autoReadDm));
   localStorage.setItem("aidm_autopaint_npc", String(prefs.autoPaintNpc));
+  localStorage.setItem("aidm_coop_sync", String(prefs.liveCoopSync));
   localStorage.setItem("aidm_voice", prefs.ttsVoiceName);
   localStorage.setItem("aidm_rate", String(prefs.ttsRate));
   updateCoachUi();
+  restartSyncLoop();
 }
 
 function showToast(msg, ms = 3200) {
@@ -120,8 +137,161 @@ async function apiFetch(path, method = "GET", body = null) {
   if (body !== null) opts.body = JSON.stringify(body);
   const res = await fetch(`${config.apiUrl}${path}`, opts);
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+  if (!res.ok) {
+    const err = new Error(data.detail || `HTTP ${res.status}`);
+    err.status = res.status;
+    throw err;
+  }
   return data;
+}
+
+/* --------------------------------------------------------------------------
+   Stage 11: Real-Time Cross-Country Co-Op Sync Engine
+-------------------------------------------------------------------------- */
+
+function setSyncDot(status, tooltip) {
+  const dot = document.getElementById("syncDot");
+  if (!dot) return;
+  dot.className = `sync-dot ${status || ""}`.trim();
+  dot.title = tooltip || "Live Co-Op Sync";
+}
+
+function updateCoopBusyBanner(isBusy, busyBy) {
+  remoteDmBusy = Boolean(isBusy && !localTurnInFlight);
+  const bar = document.getElementById("coopBusyBar");
+  const sendBtn = document.getElementById("btnSend");
+  if (bar) {
+    if (remoteDmBusy) {
+      bar.innerHTML = `<span>🎲 <strong>Dungeon Master</strong> is responding to <strong>${escapeHtml(busyBy || "another player")}</strong>...</span><span class="badge gold">Live</span>`;
+      bar.classList.add("active");
+    } else {
+      bar.classList.remove("active");
+    }
+  }
+  if (sendBtn && !localTurnInFlight) {
+    sendBtn.disabled = remoteDmBusy;
+  }
+}
+
+function restartSyncLoop() {
+  if (syncPollTimer) {
+    clearInterval(syncPollTimer);
+    syncPollTimer = null;
+  }
+  if (!prefs.liveCoopSync || !config.apiPin) {
+    setSyncDot("", "Live Co-Op Sync is OFF (tap to sync manually)");
+    updateCoopBusyBanner(false, "");
+    return;
+  }
+  setSyncDot("live", "Live Co-Op Sync active (auto-syncs every 3s)");
+  syncPollTimer = setInterval(() => {
+    if (document.visibilityState === "visible") {
+      pollCoopSync(false);
+    }
+  }, 3000);
+}
+
+async function manualSyncNow() {
+  showToast("Syncing live table...");
+  await pollCoopSync(true);
+}
+
+async function pollCoopSync(forceFull = false) {
+  if (syncPollInFlight || localTurnInFlight || !config.apiPin) return;
+  syncPollInFlight = true;
+  try {
+    const since = forceFull ? 0 : lastSyncVersion;
+    const res = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/sync?since_version=${since}`);
+
+    updateCoopBusyBanner(res.dm_busy, res.dm_busy_by);
+    setSyncDot(
+      res.dm_busy ? "busy" : "live",
+      res.dm_busy
+        ? `DM responding to ${res.dm_busy_by || "player"}...`
+        : `Live Co-Op Sync v${res.sync_version} (tap to sync now)`
+    );
+
+    if (res.changed && res.state) {
+      const prevSession = currentState?.campaign?.current_session;
+      const nextSession = res.state?.campaign?.current_session;
+      const hadFeed = lastMessagesFingerprint.length > 0;
+
+      lastSyncVersion = Number(res.sync_version || 0);
+      applyState(res.state);
+      checkStaleSession(res.state.session_meta);
+
+      if (prevSession && nextSession && prevSession !== nextSession) {
+        const feed = document.getElementById("chatFeed");
+        feed.innerHTML = `<div class="empty">Session ${nextSession} started! Tap <strong>Start / Recap</strong> for the new opening.</div>`;
+        lastMessagesFingerprint = "";
+      } else if (Array.isArray(res.recent_messages)) {
+        syncChatFeedFromServer(res.recent_messages, res.state.active_grid, hadFeed);
+      }
+
+      // If the active map file changed remotely, refresh the canvas
+      const activeObj = getActiveMapObj();
+      const cached = mapCache[activeMapScale];
+      if (currentSideTab === "world" && activeObj?.drive_file_id && activeObj.drive_file_id !== cached.fileId) {
+        loadMapView(true);
+      }
+    }
+  } catch {
+    setSyncDot("err", "Sync reconnecting...");
+  } finally {
+    syncPollInFlight = false;
+  }
+}
+
+function syncChatFeedFromServer(messages, activeGrid, announceNewDm = false) {
+  const fp = messages.map(m => m.msg_id || `${m.role}:${m.created_at}`).join("|");
+  if (fp === lastMessagesFingerprint) return;
+
+  const prevLastId = lastMessagesFingerprint ? lastMessagesFingerprint.split("|").pop() : "";
+  const feed = document.getElementById("chatFeed");
+  const recapNode = feed.querySelector(".msg.recap");
+  const preservedRecap = recapNode ? recapNode.cloneNode(true) : null;
+
+  feed.innerHTML = "";
+  if (preservedRecap) feed.appendChild(preservedRecap);
+
+  if (!messages.length && !preservedRecap) {
+    feed.innerHTML = `<div class="empty">Tap <strong>Start / Recap</strong> to load your session opening and recent history.</div>`;
+    lastMessagesFingerprint = "";
+    return;
+  }
+
+  let newestDmCard = null;
+  let newestDmMsg = null;
+
+  messages.forEach((m, idx) => {
+    const isLast = idx === messages.length - 1;
+    const card = appendMessage(
+      m.role,
+      m.text,
+      m.actions_taken || [],
+      "",
+      isLast ? activeGrid : null
+    );
+    if (m.role === "model") {
+      newestDmCard = card;
+      newestDmMsg = m;
+    }
+    // Render inline NPC cards for remote players without double-triggering Nano Banana
+    if (isLast && Array.isArray(m.npc_updates) && m.npc_updates.length) {
+      m.npc_updates.forEach(u => {
+        if (u.is_new || u.needs_portrait) {
+          appendInlineNpcCard(u, false);
+        }
+      });
+    }
+  });
+
+  lastMessagesFingerprint = fp;
+  const newLastId = fp ? fp.split("|").pop() : "";
+  if (announceNewDm && newLastId && newLastId !== prevLastId && newestDmMsg && prefs.autoReadDm && newestDmCard) {
+    const readBtn = newestDmCard.querySelector("button");
+    speakText(newestDmMsg.text, readBtn);
+  }
 }
 
 /* --------------------------------------------------------------------------
@@ -144,7 +314,7 @@ function setSideTab(tab) {
   document.querySelectorAll(".side-panels .panel").forEach(p => {
     p.classList.toggle("active", p.id === `panel-${tab}`);
   });
-  if (tab === "world") loadWorldMapView();
+  if (tab === "world") loadMapView();
   if (tab === "gallery") loadGallery();
   if (tab === "lore" && currentState) warmNpcPortraits(currentState.npcs || []);
 }
@@ -185,6 +355,7 @@ async function openSettings() {
   document.getElementById("cfgPin").value = config.apiPin;
   document.getElementById("cfgCamp").value = config.campaignId;
   document.getElementById("cfgDrive").value = config.driveSubpath;
+  document.getElementById("cfgCoopSync").checked = prefs.liveCoopSync;
   document.getElementById("cfgCoach").checked = prefs.actionCoach;
   document.getElementById("cfgAutoRead").checked = prefs.autoReadDm;
   document.getElementById("cfgAutoPaintNpc").checked = prefs.autoPaintNpc;
@@ -269,6 +440,7 @@ async function saveSettings(event) {
   localStorage.setItem("aidm_camp", config.campaignId);
   localStorage.setItem("aidm_drive", config.driveSubpath);
 
+  prefs.liveCoopSync = document.getElementById("cfgCoopSync").checked;
   prefs.actionCoach = document.getElementById("cfgCoach").checked;
   prefs.autoReadDm = document.getElementById("cfgAutoRead").checked;
   prefs.autoPaintNpc = document.getElementById("cfgAutoPaintNpc").checked;
@@ -278,19 +450,25 @@ async function saveSettings(event) {
 
   if (prevCamp !== config.campaignId) {
     portraitCache = {};
+    portraitFileIdCache = {};
     npcPortraitCache = {};
+    npcPortraitFileIdCache = {};
     npcPaintingInFlight.clear();
     galleryItems = [];
     galleryImageCache = {};
-    worldMapDataUrl = null;
-    worldMapFileIdLoaded = null;
+    mapCache = {
+      macro: { dataUrl: null, fileId: null, zoom: 1.0, files: [] },
+      local: { dataUrl: null, fileId: null, zoom: 1.0, files: [] }
+    };
+    lastSyncVersion = 0;
+    lastMessagesFingerprint = "";
     dismissedStaleKey = null;
     document.getElementById("chatFeed").innerHTML =
       `<div class="empty">Switched campaign. Tap <strong>Start / Recap</strong> to load your opening.</div>`;
   }
 
   closeSettings();
-  await refreshState();
+  await pollCoopSync(true);
 }
 
 /* --------------------------------------------------------------------------
@@ -461,6 +639,9 @@ async function archiveFromStalePrompt() {
 async function refreshState(silent = false) {
   try {
     const state = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/state`);
+    if (state.campaign?.sync_version) {
+      lastSyncVersion = Number(state.campaign.sync_version);
+    }
     applyState(state);
     checkStaleSession(state.session_meta);
     if (!silent) showToast("Campaign synced.");
@@ -486,7 +667,7 @@ function applyState(state) {
   renderParty(state.characters || []);
   renderBattleGrid(state.active_grid);
   renderLore(state);
-  renderWorldMapOverlay();
+  renderMapOverlay();
   warmPortraits(state.characters || []);
   warmNpcPortraits(state.npcs || []);
 
@@ -559,11 +740,14 @@ async function endCombatNow() {
 async function warmPortraits(chars) {
   let updated = false;
   await Promise.all(chars.map(async c => {
-    if (portraitCache[c.char_id] !== undefined) return;
-    if (!c.base_portrait_file_id && !c.portrait_art_id) {
+    const key = c.base_portrait_file_id || c.portrait_art_id || "";
+    if (!key) {
       portraitCache[c.char_id] = null;
+      portraitFileIdCache[c.char_id] = "";
       return;
     }
+    if (portraitCache[c.char_id] !== undefined && portraitFileIdCache[c.char_id] === key) return;
+    portraitFileIdCache[c.char_id] = key;
     try {
       const res = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/characters/${encodeURIComponent(c.char_id)}/portrait`);
       portraitCache[c.char_id] = res.has_portrait ? res.image_data_url : null;
@@ -587,21 +771,32 @@ async function warmNpcPortraits(npcs) {
   let updated = false;
   await Promise.all(npcs.map(async n => {
     const id = n.npc_id || n.entity_id;
-    if (!id || npcPortraitCache[id] !== undefined) return;
-    if (!n.portrait_drive_file_id && !n.portrait_art_id) {
+    const key = n.portrait_drive_file_id || n.portrait_art_id || "";
+    if (!id) return;
+    if (!key) {
       npcPortraitCache[id] = null;
+      npcPortraitFileIdCache[id] = "";
       return;
     }
+    if (npcPortraitCache[id] !== undefined && npcPortraitFileIdCache[id] === key) return;
+    npcPortraitFileIdCache[id] = key;
     try {
       const res = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/npcs/${encodeURIComponent(id)}/portrait`);
       npcPortraitCache[id] = res.has_portrait ? res.image_data_url : null;
-      if (res.has_portrait) updated = true;
+      if (res.has_portrait) {
+        updated = true;
+        document.querySelectorAll(`[data-npc-thumb="${id}"]`).forEach(el => {
+          el.classList.remove("shimmer-box");
+          el.innerHTML = `<img src="${res.image_data_url}" alt="${escapeHtml(n.name)}" onclick="openLightbox(npcPortraitCache['${escapeHtml(id)}'], '${escapeHtml(n.name)}')" />`;
+        });
+      }
     } catch {
       npcPortraitCache[id] = null;
     }
   }));
   if (updated && currentState) {
     renderNpcDirectory(currentState.npcs || []);
+    renderBattleGrid(currentState.active_grid);
     const openNpcId = document.getElementById("npcModal").dataset.npcId;
     if (openNpcId && document.getElementById("npcModal").classList.contains("open")) {
       const freshNpc = (currentState.npcs || []).find(n => (n.npc_id || n.entity_id) === openNpcId);
@@ -611,7 +806,7 @@ async function warmNpcPortraits(npcs) {
 }
 
 /* --------------------------------------------------------------------------
-   Stage 10B: Dynamic NPC Directory, Inline Encounter Cards & Dossier Modal
+   Dynamic NPC Directory, Inline Encounter Cards & Dossier Modal
 -------------------------------------------------------------------------- */
 
 function friendlinessBadgeClass(score) {
@@ -621,11 +816,11 @@ function friendlinessBadgeClass(score) {
   return "disp-wary";
 }
 
-function appendInlineNpcCard(npcUpdate) {
+function appendInlineNpcCard(npcUpdate, allowAutoPaint = true) {
   const feed = document.getElementById("chatFeed");
   const npcId = npcUpdate.npc_id;
   const cachedImg = npcPortraitCache[npcId];
-  const willAutoPaint = Boolean(npcUpdate.needs_portrait && prefs.autoPaintNpc && !cachedImg);
+  const willAutoPaint = Boolean(allowAutoPaint && npcUpdate.needs_portrait && prefs.autoPaintNpc && !cachedImg);
   const initials = escapeHtml((npcUpdate.name || "?").slice(0, 2).toUpperCase());
   const dispCls = friendlinessBadgeClass(npcUpdate.friendliness_score);
   const headerTag = npcUpdate.is_new ? "🆕 New NPC Profile" : "🎭 NPC Updated";
@@ -674,7 +869,6 @@ async function triggerNpcPortraitGeneration(npcId, customPrompt = "", silentStar
   npcPaintingInFlight.add(npcId);
   if (!silentStart) showToast("Painting NPC environmental portrait...", 8000);
 
-  // Put shimmer on any visible inline cards for this NPC
   document.querySelectorAll(`[data-npc-thumb="${npcId}"]`).forEach(el => {
     el.classList.add("shimmer-box");
     el.innerHTML = "Painting<br>portrait...";
@@ -687,16 +881,15 @@ async function triggerNpcPortraitGeneration(npcId, customPrompt = "", silentStar
       drive_subpath: config.driveSubpath
     });
     npcPortraitCache[npcId] = res.image_data_url;
+    npcPortraitFileIdCache[npcId] = res.drive_file_id || res.art_id || "painted";
     if (res.art_id) galleryImageCache[res.art_id] = res.image_data_url;
 
-    // Update any inline encounter card thumbs in chat
     const npcName = res.npc?.name || npcId;
     document.querySelectorAll(`[data-npc-thumb="${npcId}"]`).forEach(el => {
       el.classList.remove("shimmer-box");
       el.innerHTML = `<img src="${res.image_data_url}" alt="${escapeHtml(npcName)}" onclick="openLightbox(npcPortraitCache['${escapeHtml(npcId)}'], '${escapeHtml(npcName)}')" />`;
     });
 
-    // Patch in-memory state cleanly
     if (currentState && res.npc) {
       const idx = (currentState.npcs || []).findIndex(n => (n.npc_id || n.entity_id) === npcId);
       if (idx >= 0) currentState.npcs[idx] = res.npc;
@@ -803,7 +996,6 @@ function renderNpcDossier(n) {
   const dispCls = friendlinessBadgeClass(score);
   const painting = npcPaintingInFlight.has(id);
 
-  // 6-segment friendliness meter (-2, -1, 0, 1, 2, 3)
   const litClass = score <= -1 ? "lit-hostile" : score >= 2 ? "lit-friendly" : "lit-wary";
   const meterBars = [-2, -1, 0, 1, 2, 3].map(step =>
     `<div class="friend-step ${step <= score ? litClass : ""}" title="${step}"></div>`
@@ -941,7 +1133,7 @@ async function removeNpcQuest(npcId, idx) {
 }
 
 /* --------------------------------------------------------------------------
-   Table (Chat), Read-Aloud Button, Undo / Reroll & Inline Grid Preview
+   Table (Chat), Read-Aloud, Undo / Reroll & Co-Op Collision Guard
 -------------------------------------------------------------------------- */
 
 function appendMessage(role, text, actions = [], extraClass = "", gridSnapshot = null) {
@@ -1040,11 +1232,16 @@ async function startSession() {
   btn.textContent = "Loading...";
   try {
     const data = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/session/start`, "POST");
+    if (data.state?.campaign?.sync_version) {
+      lastSyncVersion = Number(data.state.campaign.sync_version);
+    }
     applyState(data.state);
     const feed = document.getElementById("chatFeed");
     feed.innerHTML = "";
     const recapCard = appendMessage("model", data.recap, [], "recap");
-    (data.recent_messages || []).forEach(m => appendMessage(m.role, m.text, m.actions_taken || []));
+    const msgs = data.recent_messages || [];
+    msgs.forEach(m => appendMessage(m.role, m.text, m.actions_taken || []));
+    lastMessagesFingerprint = msgs.map(m => m.msg_id || `${m.role}:${m.created_at}`).join("|");
     switchView("chat");
     showToast(`Session ${data.session_number} ready!`);
     checkStaleSession(data.session_meta || data.state?.session_meta);
@@ -1074,6 +1271,10 @@ function handleChatKey(e) {
 }
 
 async function sendChat(overrideMsg = null, overrideSpeaker = null) {
+  if (remoteDmBusy) {
+    showToast("Wait a moment — the DM is answering another player.", 3500);
+    return;
+  }
   stopSpeech();
   const input = document.getElementById("chatInput");
   const msg = (overrideMsg !== null ? overrideMsg : input.value).trim();
@@ -1082,9 +1283,11 @@ async function sendChat(overrideMsg = null, overrideSpeaker = null) {
   const btn = document.getElementById("btnSend");
 
   if (overrideMsg === null) input.value = "";
-  appendMessage("user", `[${speaker}]: ${msg}`);
+  const userCard = appendMessage("user", `[${speaker}]: ${msg}`);
+  localTurnInFlight = true;
   btn.disabled = true;
   btn.textContent = "...";
+  setSyncDot("busy", "DM thinking...");
 
   const feed = document.getElementById("chatFeed");
   const thinking = document.createElement("div");
@@ -1101,12 +1304,15 @@ async function sendChat(overrideMsg = null, overrideSpeaker = null) {
     });
     thinking.remove();
     const dmCard = appendMessage("model", data.dm_reply, data.actions_taken || [], "", data.state?.active_grid || null);
+    if (data.state?.campaign?.sync_version) {
+      lastSyncVersion = Number(data.state.campaign.sync_version);
+    }
     if (data.state) applyState(data.state);
 
-    // Stage 10B: Drop inline NPC encounter cards and auto-paint portraits in parallel
+    // Active sender spawns inline NPC cards & triggers auto-paint (remote players receive portrait via sync)
     (data.npc_updates || []).forEach(u => {
       if (u.is_new || u.needs_portrait) {
-        appendInlineNpcCard(u);
+        appendInlineNpcCard(u, true);
       }
     });
 
@@ -1114,11 +1320,18 @@ async function sendChat(overrideMsg = null, overrideSpeaker = null) {
       const readBtn = dmCard.querySelector("button");
       speakText(data.dm_reply, readBtn);
     }
+    setSyncDot("live", `Live Co-Op Sync v${lastSyncVersion}`);
   } catch (e) {
     thinking.remove();
+    if (e.status === 409) {
+      userCard.remove();
+      if (overrideMsg === null) input.value = msg;
+    }
     showToast(`DM turn failed: ${e.message}`, 5000);
+    setSyncDot("live", "Live Co-Op Sync active");
   } finally {
-    btn.disabled = false;
+    localTurnInFlight = false;
+    btn.disabled = remoteDmBusy;
     btn.textContent = "Send";
   }
 }
@@ -1149,6 +1362,9 @@ async function undoLastTurn(reroll = false) {
   try {
     const res = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/chat/undo`, "POST");
     _stripLastTurnFromFeed();
+    if (res.state?.campaign?.sync_version) {
+      lastSyncVersion = Number(res.state.campaign.sync_version);
+    }
     if (res.state) applyState(res.state);
 
     const removedUser = (res.removed || []).find(r => r.role === "user");
@@ -1182,6 +1398,7 @@ async function endSession(skipConfirm = false) {
       drive_subpath: config.driveSubpath
     });
     showToast(`Archived Session ${data.archived_session}: "${data.session_title}"!`, 5500);
+    lastMessagesFingerprint = "";
     await refreshState(true);
     return true;
   } catch (e) {
@@ -1302,7 +1519,7 @@ async function loadGallery() {
 function renderGallery() {
   const listEl = document.getElementById("galleryList");
   if (!galleryItems.length) {
-    listEl.innerHTML = `<div class="empty">No artwork archived yet. Paint a scene, NPC portrait, or parchment map to build your campaign gallery!</div>`;
+    listEl.innerHTML = `<div class="empty">No artwork archived yet. Paint a scene, NPC portrait, or map to build your campaign gallery!</div>`;
     return;
   }
 
@@ -1311,7 +1528,8 @@ function renderGallery() {
     const kindLabel =
       item.kind === "portrait" ? "Party Portrait"
       : item.kind === "npc_portrait" ? "NPC Portrait"
-      : item.kind === "world_map" ? "Parchment Map"
+      : item.kind === "local_map" ? "Street Map"
+      : item.kind === "world_map" ? "World Map"
       : "Scene Art";
     const dateStr = item.created_at ? fmtDateUK(item.created_at) : "";
     const thumbHtml = cached
@@ -1365,7 +1583,7 @@ function closeLightbox() {
 }
 
 /* --------------------------------------------------------------------------
-   Zoomable Square Battle Grid + Tap-to-Inspect + PNG Export
+   Zoomable Square Battle Grid (Micro Scale)
 -------------------------------------------------------------------------- */
 
 function colLabel(idx) {
@@ -1910,6 +2128,7 @@ async function syncCharacterDrive(charId, defaultFolder) {
       overwrite_live_stats: false
     });
     delete portraitCache[charId];
+    delete portraitFileIdCache[charId];
     await refreshState(true);
     showToast(`Synced! Portrait: ${res.portrait_linked || "none"} • Parsed: ${(res.parsed_files || []).length} file(s)`, 5000);
   } catch (e) {
@@ -1984,19 +2203,48 @@ async function saveCharacter() {
 }
 
 /* --------------------------------------------------------------------------
-   Interactive Parchment World Map
+   Stage 11: Dual-Scale Maps (🌍 World / Region + 🏘 Mid-Scale Street / District)
 -------------------------------------------------------------------------- */
 
+function getActiveMapObj() {
+  return activeMapScale === "local" ? currentState?.local_map : currentState?.world_map;
+}
+
+function setMapScale(scale) {
+  activeMapScale = scale === "local" ? "local" : "macro";
+  worldPlaceMode = false;
+  const placeBtn = document.getElementById("btnPlaceFlag");
+  if (placeBtn) {
+    placeBtn.classList.remove("active-toggle");
+    placeBtn.textContent = "🚩 Move Flag / Pin";
+  }
+
+  document.querySelectorAll("#mapScaleTabs button").forEach(b => {
+    b.classList.toggle("active", b.dataset.scale === activeMapScale);
+  });
+
+  const vp = document.getElementById("worldViewport");
+  if (vp) vp.classList.toggle("scale-local", activeMapScale === "local");
+
+  const paintBtn = document.getElementById("btnGenWorldMap");
+  if (paintBtn) {
+    paintBtn.textContent = activeMapScale === "local" ? "🏘 Paint Street Map" : "🗺 Paint World Map";
+  }
+
+  loadMapView(false);
+}
+
 function setWorldZoom(z) {
-  worldZoom = Math.max(0.6, Math.min(3.0, Number(z)));
+  const cache = mapCache[activeMapScale];
+  cache.zoom = Math.max(0.6, Math.min(3.0, Number(z)));
   const stage = document.getElementById("worldStage");
   if (stage) {
     const vp = document.getElementById("worldViewport");
     const baseW = Math.max(300, (vp?.clientWidth || 600) - 24);
-    stage.style.width = `${Math.round(baseW * worldZoom)}px`;
+    stage.style.width = `${Math.round(baseW * cache.zoom)}px`;
   }
   const lbl = document.getElementById("worldZoomLbl");
-  if (lbl) lbl.textContent = `${Math.round(worldZoom * 100)}%`;
+  if (lbl) lbl.textContent = `${Math.round(cache.zoom * 100)}%`;
 }
 
 function toggleWorldPlaceMode() {
@@ -2006,74 +2254,111 @@ function toggleWorldPlaceMode() {
   btn.textContent = worldPlaceMode ? "🚩 Tap Map Now..." : "🚩 Move Flag / Pin";
   const stage = document.getElementById("worldStage");
   if (stage) stage.classList.toggle("placing", worldPlaceMode);
-  if (worldPlaceMode) showToast("Tap anywhere on the parchment map to plant the party flag.");
+  if (worldPlaceMode) {
+    const label = activeMapScale === "local" ? "street/district map" : "world map";
+    showToast(`Tap anywhere on the ${label} to plant the party flag.`);
+  }
 }
 
-async function loadWorldMapView(forceReload = false) {
-  const wm = currentState?.world_map;
-  document.getElementById("worldTitle").textContent = wm?.map_name || "Parchment World Map";
+async function loadMapView(forceReload = false) {
+  const scale = activeMapScale;
+  const cache = mapCache[scale];
+  const wm = getActiveMapObj();
+  const isLocal = scale === "local";
+
+  document.getElementById("worldTitle").textContent =
+    wm?.map_name || (isLocal ? "Street & District Map (Mid-Scale)" : "Parchment World Map (Macro)");
   document.getElementById("worldSub").textContent = wm?.location_label
     ? `Party at: ${wm.location_label} (${wm.party_x}%, ${wm.party_y}%)`
-    : "Drop official maps into Drive/Maps/ or generate a parchment map below.";
+    : isLocal
+      ? "Drop street/neighbourhood maps into Drive/Maps/Local/ or tap Paint Street Map."
+      : "Drop regional maps into Drive/Maps/ or tap Paint World Map.";
 
   try {
-    const listRes = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/world-map/files?drive_subpath=${encodeURIComponent(config.driveSubpath)}`);
-    worldFilesCache = listRes.files || [];
+    const listRes = await apiFetch(
+      `/campaigns/${encodeURIComponent(config.campaignId)}/world-map/files?drive_subpath=${encodeURIComponent(config.driveSubpath)}&scale=${scale}`
+    );
+    cache.files = listRes.files || [];
     const sel = document.getElementById("worldMapSelect");
-    sel.innerHTML = `<option value="">-- Select Drive Map (${worldFilesCache.length}) --</option>` +
-      worldFilesCache.map(f => `<option value="${escapeHtml(f.file_id)}" ${wm?.drive_file_id === f.file_id ? "selected" : ""}>${escapeHtml(f.name)}</option>`).join("");
+    const folderLabel = isLocal ? "Street Maps" : "World Maps";
+    sel.innerHTML = `<option value="">-- Select ${folderLabel} (${cache.files.length}) --</option>` +
+      cache.files.map(f => `<option value="${escapeHtml(f.file_id)}" ${wm?.drive_file_id === f.file_id ? "selected" : ""}>${escapeHtml(f.name)}</option>`).join("");
   } catch { /* ignore */ }
 
   const activeFileId = wm?.drive_file_id || "";
   if (!activeFileId) {
-    document.getElementById("worldViewport").innerHTML = `<div class="empty" style="padding:24px; text-align:center;">No active parchment map bound yet. Select an uploaded map from Drive above or tap <strong>🗺 Paint Parchment Map</strong>.</div>`;
+    document.getElementById("worldViewport").innerHTML = isLocal
+      ? `<div class="empty" style="padding:24px; text-align:center;">No street or neighbourhood map loaded yet. Select an uploaded map from <code>Maps/Local/</code> above or tap <strong>🏘 Paint Street Map</strong>.</div>`
+      : `<div class="empty" style="padding:24px; text-align:center;">No world map bound yet. Select an uploaded map from <code>Maps/</code> above or tap <strong>🗺 Paint World Map</strong>.</div>`;
+    renderMapOverlay();
     return;
   }
 
-  if (!forceReload && worldMapDataUrl && worldMapFileIdLoaded === activeFileId) {
-    renderWorldMapStage();
+  if (!forceReload && cache.dataUrl && cache.fileId === activeFileId) {
+    renderMapStage();
     return;
   }
 
-  document.getElementById("worldViewport").innerHTML = `<div class="empty" style="padding:24px; text-align:center;">Unrolling parchment map from Google Drive...</div>`;
+  document.getElementById("worldViewport").innerHTML = `<div class="empty" style="padding:24px; text-align:center;">Unrolling ${isLocal ? "street" : "parchment"} map from Google Drive...</div>`;
   try {
-    const res = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/world-map/image`);
+    const res = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/world-map/image?scale=${scale}`);
+    if (activeMapScale !== scale) return;
     if (!res.has_map) {
       document.getElementById("worldViewport").innerHTML = `<div class="empty" style="padding:20px;">Map file not found in Drive.</div>`;
       return;
     }
-    worldMapDataUrl = res.image_data_url;
-    worldMapFileIdLoaded = res.drive_file_id;
-    renderWorldMapStage();
+    cache.dataUrl = res.image_data_url;
+    cache.fileId = res.drive_file_id;
+    renderMapStage();
   } catch (e) {
+    if (activeMapScale !== scale) return;
     document.getElementById("worldViewport").innerHTML = `<div class="empty" style="padding:20px;">Could not load map: ${escapeHtml(e.message)}</div>`;
   }
 }
 
-function renderWorldMapStage() {
-  if (!worldMapDataUrl) return;
+function renderMapStage() {
+  const cache = mapCache[activeMapScale];
+  if (!cache.dataUrl) return;
   const vp = document.getElementById("worldViewport");
   vp.innerHTML = `
-    <div id="worldStage" class="world-stage ${worldPlaceMode ? "placing" : ""}" onclick="handleWorldMapClick(event)">
-      <img src="${worldMapDataUrl}" alt="Campaign World Map" />
+    <div id="worldStage" class="world-stage ${worldPlaceMode ? "placing" : ""}" onclick="handleMapClick(event)">
+      <img src="${cache.dataUrl}" alt="Campaign Map" />
       <svg id="worldTrailSvg" class="world-trail-svg" viewBox="0 0 100 100" preserveAspectRatio="none"></svg>
       <div id="worldOverlays"></div>
     </div>
   `;
-  setWorldZoom(worldZoom);
-  renderWorldMapOverlay();
+  setWorldZoom(cache.zoom);
+  renderMapOverlay();
 }
 
-function renderWorldMapOverlay() {
-  const wm = currentState?.world_map;
+function renderMapOverlay() {
+  const wm = getActiveMapObj();
+  const isLocal = activeMapScale === "local";
   const overlays = document.getElementById("worldOverlays");
   const svg = document.getElementById("worldTrailSvg");
-  if (!wm || !overlays || !svg) return;
 
-  document.getElementById("worldTitle").textContent = wm.map_name || "Parchment World Map";
-  document.getElementById("worldSub").textContent = wm.location_label
+  document.getElementById("worldTitle").textContent =
+    wm?.map_name || (isLocal ? "Street & District Map (Mid-Scale)" : "Parchment World Map (Macro)");
+  document.getElementById("worldSub").textContent = wm?.location_label
     ? `Party at: ${wm.location_label} (${wm.party_x}%, ${wm.party_y}%)`
     : "Tap 'Move Flag / Pin' to place the party on the map.";
+
+  const pinCards = document.getElementById("worldPinList");
+  if (pinCards) {
+    pinCards.innerHTML = (wm?.pins || []).length
+      ? (wm.pins || []).map(p => `
+          <div class="card" style="padding:10px;">
+            <div class="row-wrap between">
+              <strong style="color:var(--gold);">✦ ${escapeHtml(p.label)}</strong>
+              <button class="sm" onclick="moveFlagToCoord(${p.x}, ${p.y}, '${escapeHtml(p.label)}', '${escapeHtml(p.notes || "")}')">Move Flag Here</button>
+            </div>
+            ${p.notes ? `<div class="meta-line" style="white-space:normal;">${escapeHtml(p.notes)}</div>` : ""}
+          </div>
+        `).join("")
+      : `<div class="empty">No landmarks pinned on this ${isLocal ? "street" : "world"} map yet.</div>`;
+  }
+
+  if (!wm || !overlays || !svg) return;
 
   const trail = wm.trail || [];
   if (trail.length >= 2) {
@@ -2085,7 +2370,7 @@ function renderWorldMapOverlay() {
 
   let html = "";
   (wm.pins || []).forEach(pin => {
-    html += `<div class="map-pin" style="left:${pin.x}%; top:${pin.y}%;" title="${escapeHtml(pin.label)}" onclick="inspectWorldPin(event, '${escapeHtml(pin.pin_id)}')">✦</div>`;
+    html += `<div class="map-pin" style="left:${pin.x}%; top:${pin.y}%;" title="${escapeHtml(pin.label)}" onclick="inspectMapPin(event, '${escapeHtml(pin.pin_id)}')">✦</div>`;
   });
 
   if (wm.party_x != null && wm.party_y != null) {
@@ -2097,24 +2382,9 @@ function renderWorldMapOverlay() {
     `;
   }
   overlays.innerHTML = html;
-
-  const pinCards = document.getElementById("worldPinList");
-  if (pinCards) {
-    pinCards.innerHTML = (wm.pins || []).length
-      ? (wm.pins || []).map(p => `
-          <div class="card" style="padding:10px;">
-            <div class="row-wrap between">
-              <strong style="color:var(--gold);">✦ ${escapeHtml(p.label)}</strong>
-              <button class="sm" onclick="moveFlagToCoord(${p.x}, ${p.y}, '${escapeHtml(p.label)}', '${escapeHtml(p.notes || "")}')">Move Flag Here</button>
-            </div>
-            ${p.notes ? `<div class="meta-line" style="white-space:normal;">${escapeHtml(p.notes)}</div>` : ""}
-          </div>
-        `).join("")
-      : `<div class="empty">No landmarks pinned yet.</div>`;
-  }
 }
 
-async function handleWorldMapClick(event) {
+async function handleMapClick(event) {
   if (!worldPlaceMode) return;
   const stage = document.getElementById("worldStage");
   const rect = stage.getBoundingClientRect();
@@ -2136,7 +2406,8 @@ async function moveFlagToCoord(x, y, label, notes = "") {
       y: Number(y.toFixed(2)),
       location_label: label,
       pin_notes: notes,
-      add_pin: true
+      add_pin: true,
+      scale: activeMapScale
     });
     await refreshState(true);
     showToast(`Party flag moved to ${label}!`);
@@ -2145,62 +2416,84 @@ async function moveFlagToCoord(x, y, label, notes = "") {
   }
 }
 
-function inspectWorldPin(event, pinId) {
+function inspectMapPin(event, pinId) {
   event.stopPropagation();
-  const pin = (currentState?.world_map?.pins || []).find(p => p.pin_id === pinId);
+  const wm = getActiveMapObj();
+  const pin = (wm?.pins || []).find(p => p.pin_id === pinId);
   if (!pin) return;
   const move = confirm(`✦ ${pin.label}\n${pin.notes || "No notes recorded."}\n\nMove the party's crimson flag here?`);
   if (move) moveFlagToCoord(pin.x, pin.y, pin.label, pin.notes || "");
 }
 
-async function selectDriveWorldMap() {
+async function selectDriveMap() {
   const sel = document.getElementById("worldMapSelect");
   const fileId = sel.value;
   if (!fileId) return;
-  const fileObj = worldFilesCache.find(f => f.file_id === fileId);
+  const cache = mapCache[activeMapScale];
+  const fileObj = cache.files.find(f => f.file_id === fileId);
   const mapName = (fileObj?.name || "Campaign Map").replace(/\.[^.]+$/, "").replace(/_/g, " ");
+  const existing = getActiveMapObj();
   try {
     await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/world-map`, "PUT", {
       map_name: mapName,
       drive_file_id: fileId,
-      party_x: currentState?.world_map?.party_x ?? 50,
-      party_y: currentState?.world_map?.party_y ?? 50,
-      location_label: currentState?.world_map?.location_label || currentState?.campaign?.active_location || mapName
+      party_x: existing?.party_x ?? 50,
+      party_y: existing?.party_y ?? 50,
+      location_label: existing?.location_label || currentState?.campaign?.active_location || mapName,
+      scale: activeMapScale
     });
     await refreshState(true);
-    await loadWorldMapView(true);
+    await loadMapView(true);
     showToast(`Switched map to ${mapName}`);
   } catch (e) {
     showToast(`Switch map failed: ${e.message}`, 4500);
   }
 }
 
-async function generateParchmentMap() {
-  const region = prompt("Region or city to paint as an aged parchment map:", "Baldur's Gate — Lower City & Outer City");
+async function generateScaleMap() {
+  const isLocal = activeMapScale === "local";
+  const region = prompt(
+    isLocal
+      ? "Street, neighbourhood, village square, or dungeon wing to paint:"
+      : "Region or city to paint as an aged parchment world map:",
+    isLocal
+      ? "Elfsong Tavern Street & Heapside Alleyways"
+      : "Baldur's Gate — Lower City & Outer City"
+  );
   if (!region || !region.trim()) return;
-  const lmRaw = prompt("Key landmarks to label (comma-separated, optional):", "Basilisk Gate, Elfsong Tavern, Gray Harbor, Heapside");
+  const lmRaw = prompt(
+    isLocal
+      ? "Specific buildings, alleys, or street landmarks to label (comma-separated, optional):"
+      : "Key regional landmarks to label (comma-separated, optional):",
+    isLocal
+      ? "Elfsong Tavern, Cobblestone Main Street, Back Alley, Flaming Fist Watch Post, Market Stalls, Sewer Grate"
+      : "Basilisk Gate, Elfsong Tavern, Gray Harbor, Heapside"
+  );
   const landmarks = (lmRaw || "").split(",").map(s => s.trim()).filter(Boolean);
   const btn = document.getElementById("btnGenWorldMap");
+  const prevTxt = btn.textContent;
   btn.disabled = true;
-  btn.textContent = "🗺 Painting...";
+  btn.textContent = "🎨 Painting...";
   try {
     const res = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/art/world-map`, "POST", {
       region_name: region.trim(),
       landmarks,
       aspect_ratio: "16:9",
       bind_as_active: true,
-      drive_subpath: config.driveSubpath
+      drive_subpath: config.driveSubpath,
+      scale: activeMapScale
     });
-    worldMapDataUrl = res.image_data_url;
-    worldMapFileIdLoaded = res.drive_file_id;
+    mapCache[activeMapScale].dataUrl = res.image_data_url;
+    mapCache[activeMapScale].fileId = res.drive_file_id;
+    if (res.art_id) galleryImageCache[res.art_id] = res.image_data_url;
     await refreshState(true);
-    renderWorldMapStage();
-    showToast("Parchment map painted & archived to Drive/Maps!");
+    renderMapStage();
+    showToast(isLocal ? "Street map painted & saved to Drive/Maps/Local!" : "World map painted & saved to Drive/Maps!");
   } catch (e) {
     showToast(`Map generation failed: ${e.message}`, 5000);
   } finally {
     btn.disabled = false;
-    btn.textContent = "🗺 Paint Parchment Map";
+    btn.textContent = prevTxt;
   }
 }
 
@@ -2330,6 +2623,7 @@ async function generatePortrait(charId, charName) {
       drive_subpath: config.driveSubpath
     });
     portraitCache[charId] = data.image_data_url;
+    portraitFileIdCache[charId] = data.art_id || "painted";
     galleryImageCache[data.art_id] = data.image_data_url;
     await refreshState(true);
     switchView("chat");
@@ -2361,11 +2655,17 @@ window.addEventListener("DOMContentLoaded", () => {
   }
 
   attachPinchZoom("battleViewport", ratio => setBattleZoom(battleTileSize * ratio));
-  attachPinchZoom("worldViewport", ratio => setWorldZoom(worldZoom * ratio));
+  attachPinchZoom("worldViewport", ratio => setWorldZoom(mapCache[activeMapScale].zoom * ratio));
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && prefs.liveCoopSync && config.apiPin) {
+      pollCoopSync(false);
+    }
+  });
 
   if (!config.apiPin) {
     openSettings();
   } else {
-    refreshState(true);
+    pollCoopSync(true).then(() => restartSyncLoop());
   }
 });

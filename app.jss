@@ -1,0 +1,1369 @@
+const DEFAULTS = {
+  apiUrl: "https://james-niall-ai-dnd-287440827217.europe-west1.run.app",
+  apiPin: "",
+  campaignId: "descent_into_avernus_01",
+  driveSubpath: "Campaigns/Descent_into_Avernus_01_Main"
+};
+
+let config = loadConfig();
+let currentState = null;
+let currentSideTab = "grid";
+let portraitCache = {};
+let selectedTileCoord = null;
+let battleTileSize = 62;
+
+let worldMapDataUrl = null;
+let worldMapFileIdLoaded = null;
+let worldZoom = 1.0;
+let worldPlaceMode = false;
+let worldFilesCache = [];
+
+function loadConfig() {
+  return {
+    apiUrl: (localStorage.getItem("aidm_url") || DEFAULTS.apiUrl).replace(/\/+$/, ""),
+    apiPin: localStorage.getItem("aidm_pin") || "",
+    campaignId: localStorage.getItem("aidm_camp") || DEFAULTS.campaignId,
+    driveSubpath: localStorage.getItem("aidm_drive") || DEFAULTS.driveSubpath
+  };
+}
+
+function showToast(msg, ms = 3200) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.style.display = "block";
+  clearTimeout(el._timer);
+  el._timer = setTimeout(() => { el.style.display = "none"; }, ms);
+}
+
+function escapeHtml(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function fmtSigned(n) {
+  const v = Number(n) || 0;
+  return v >= 0 ? `+${v}` : `${v}`;
+}
+
+function renderMarkdown(text) {
+  let safe = escapeHtml(text);
+  safe = safe.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+  safe = safe.replace(/\*(.+?)\*/g, "<em>$1</em>");
+  const blocks = safe.split(/\n{2,}/);
+  return blocks.map(b => {
+    const lines = b.split("\n");
+    if (lines.every(l => /^\s*[-*]\s+/.test(l))) {
+      return "<ul>" + lines.map(l => `<li>${l.replace(/^\s*[-*]\s+/, "")}</li>`).join("") + "</ul>";
+    }
+    return `<p>${lines.join("<br>")}</p>`;
+  }).join("");
+}
+
+async function apiFetch(path, method = "GET", body = null) {
+  if (!config.apiPin) {
+    openSettings();
+    throw new Error("Please enter your API PIN in Settings first.");
+  }
+  const opts = {
+    method,
+    headers: {
+      "Content-Type": "application/json",
+      "X-API-PIN": config.apiPin
+    }
+  };
+  if (body !== null) opts.body = JSON.stringify(body);
+  const res = await fetch(`${config.apiUrl}${path}`, opts);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+  return data;
+}
+
+/* --------------------------------------------------------------------------
+   Navigation (Mobile Bottom Bar + Desktop Split-Screen Side Tabs)
+-------------------------------------------------------------------------- */
+
+function switchView(view) {
+  document.body.dataset.view = view;
+  document.querySelectorAll("nav.bottom-nav button").forEach(b => {
+    b.classList.toggle("active", b.dataset.view === view);
+  });
+
+  if (view !== "chat") {
+    setSideTab(view);
+  }
+}
+
+function setSideTab(tab) {
+  currentSideTab = tab;
+  document.querySelectorAll(".side-tabs-desktop button").forEach(b => {
+    b.classList.toggle("active", b.dataset.side === tab);
+  });
+  document.querySelectorAll(".side-panels .panel").forEach(p => {
+    p.classList.toggle("active", p.id === `panel-${tab}`);
+  });
+  if (tab === "world") {
+    loadWorldMapView();
+  }
+}
+
+function openSettings() {
+  document.getElementById("cfgUrl").value = config.apiUrl;
+  document.getElementById("cfgPin").value = config.apiPin;
+  document.getElementById("cfgCamp").value = config.campaignId;
+  document.getElementById("cfgDrive").value = config.driveSubpath;
+  document.getElementById("settingsModal").classList.add("open");
+}
+
+function closeSettings() {
+  document.getElementById("settingsModal").classList.remove("open");
+}
+
+async function saveSettings() {
+  config = {
+    apiUrl: document.getElementById("cfgUrl").value.trim().replace(/\/+$/, ""),
+    apiPin: document.getElementById("cfgPin").value.trim(),
+    campaignId: document.getElementById("cfgCamp").value.trim(),
+    driveSubpath: document.getElementById("cfgDrive").value.trim()
+  };
+  localStorage.setItem("aidm_url", config.apiUrl);
+  localStorage.setItem("aidm_pin", config.apiPin);
+  localStorage.setItem("aidm_camp", config.campaignId);
+  localStorage.setItem("aidm_drive", config.driveSubpath);
+  portraitCache = {};
+  worldMapDataUrl = null;
+  worldMapFileIdLoaded = null;
+  closeSettings();
+  await refreshState();
+}
+
+/* --------------------------------------------------------------------------
+   Core Campaign Sync & Portrait Loader
+-------------------------------------------------------------------------- */
+
+async function refreshState(silent = false) {
+  try {
+    const state = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/state`);
+    applyState(state);
+    if (!silent) showToast("Campaign synced.");
+  } catch (e) {
+    showToast(`Sync failed: ${e.message}`, 4500);
+  }
+}
+
+function applyState(state) {
+  currentState = state;
+  const camp = state.campaign || {};
+  document.getElementById("campTitle").textContent = camp.name || config.campaignId;
+  document.getElementById("campMeta").textContent =
+    `S${camp.current_session || 1} • ${camp.active_location || "Unknown"} • ${camp.world_clock || "Day 1"}`;
+
+  const sel = document.getElementById("speakerSelect");
+  const prev = sel.value;
+  sel.innerHTML = `<option value="Party">Party</option>` +
+    (state.characters || []).map(c => `<option value="${escapeHtml(c.name)}">${escapeHtml(c.name)}</option>`).join("");
+  if ([...sel.options].some(o => o.value === prev)) sel.value = prev;
+
+  renderParty(state.characters || []);
+  renderBattleGrid(state.active_grid);
+  renderLore(state);
+  renderWorldMapOverlay();
+  warmPortraits(state.characters || []);
+
+  // Keep open character sheet live-updated
+  const openSheetCharId = document.getElementById("sheetModal").dataset.charId;
+  if (openSheetCharId && document.getElementById("sheetModal").classList.contains("open")) {
+    const freshChar = (state.characters || []).find(c => c.char_id === openSheetCharId);
+    if (freshChar) renderFullSheet(freshChar);
+  }
+}
+
+async function warmPortraits(chars) {
+  let updated = false;
+  await Promise.all(chars.map(async c => {
+    if (portraitCache[c.char_id] !== undefined) return;
+    if (!c.base_portrait_file_id && !c.portrait_art_id) {
+      portraitCache[c.char_id] = null;
+      return;
+    }
+    try {
+      const res = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/characters/${encodeURIComponent(c.char_id)}/portrait`);
+      portraitCache[c.char_id] = res.has_portrait ? res.image_data_url : null;
+      if (res.has_portrait) updated = true;
+    } catch {
+      portraitCache[c.char_id] = null;
+    }
+  }));
+  if (updated && currentState) {
+    renderParty(currentState.characters || []);
+    renderBattleGrid(currentState.active_grid);
+    const openId = document.getElementById("sheetModal").dataset.charId;
+    if (openId && document.getElementById("sheetModal").classList.contains("open")) {
+      const freshChar = (currentState.characters || []).find(c => c.char_id === openId);
+      if (freshChar) renderFullSheet(freshChar);
+    }
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Table (Chat) & Inline Battle Map Preview
+-------------------------------------------------------------------------- */
+
+function appendMessage(role, text, actions = [], extraClass = "", gridSnapshot = null) {
+  const feed = document.getElementById("chatFeed");
+  const empty = feed.querySelector(".empty");
+  if (empty) empty.remove();
+
+  const div = document.createElement("div");
+  div.className = `msg ${role} ${extraClass}`.trim();
+
+  let label = role === "model" ? "Dungeon Master" : "Player";
+  if (extraClass === "recap") label = `Previously on Session ${(currentState?.campaign?.current_session) || ""}...`;
+
+  let toolsHtml = "";
+  if (actions && actions.length) {
+    const items = actions.map(a => `<li><strong>${escapeHtml(a.tool)}:</strong> ${escapeHtml(a.summary)}</li>`).join("");
+    toolsHtml = `<details class="tool-log"><summary>🎲 DM Tool Log (${actions.length})</summary><ul>${items}</ul></details>`;
+  }
+
+  let gridCardHtml = "";
+  const touchedGrid = (actions || []).some(a => a.tool === "set_combat_grid" || a.tool === "move_grid_token");
+  if (touchedGrid && gridSnapshot && gridSnapshot.width && gridSnapshot.height) {
+    const thumbSvg = buildMiniGridSvg(gridSnapshot);
+    gridCardHtml = `
+      <div class="inline-grid-card">
+        <div class="row-wrap between">
+          <strong style="color:var(--gold); font-size:0.82rem;">🗺 ${escapeHtml(gridSnapshot.room_name || "Battle Grid")} (${gridSnapshot.width}×${gridSnapshot.height})</strong>
+          <div class="row-wrap">
+            <button class="sm gold" onclick="switchView('grid')">Open Grid</button>
+            <button class="sm" onclick="downloadGridPng()">Save PNG</button>
+          </div>
+        </div>
+        ${thumbSvg}
+      </div>
+    `;
+  }
+
+  div.innerHTML = `<div class="msg-label">${escapeHtml(label)}</div><div class="msg-body">${renderMarkdown(text)}</div>${gridCardHtml}${toolsHtml}`;
+  feed.appendChild(div);
+  feed.scrollTop = feed.scrollHeight;
+}
+
+function buildMiniGridSvg(grid) {
+  const cell = 24;
+  const w = grid.width * cell;
+  const h = grid.height * cell;
+  let rects = "";
+  for (let r = 0; r < grid.height; r++) {
+    for (let c = 0; c < grid.width; c++) {
+      rects += `<rect x="${c * cell}" y="${r * cell}" width="${cell}" height="${cell}" fill="#17141f" stroke="#2f283b" stroke-width="1"/>`;
+    }
+  }
+  (grid.terrain || []).forEach(t => {
+    const pos = parseCoord(t.coord);
+    if (!pos) return;
+    const fill = terrainColorHex(t.type);
+    rects += `<rect x="${pos.c * cell + 2}" y="${pos.r * cell + 2}" width="${cell - 4}" height="${cell - 4}" rx="3" fill="${fill}"/>`;
+  });
+  (grid.tokens || []).forEach(tk => {
+    const pos = parseCoord(tk.coord);
+    if (!pos) return;
+    const cx = pos.c * cell + cell / 2;
+    const cy = pos.r * cell + cell / 2;
+    const fill = tk.kind === "enemy" ? "#cf3d4e" : tk.kind === "player" ? "#34b378" : "#dfb052";
+    const init = escapeHtml((tk.name || "?").slice(0, 2).toUpperCase());
+    rects += `<circle cx="${cx}" cy="${cy}" r="${cell * 0.36}" fill="${fill}" stroke="#0d0b10" stroke-width="1.5"/>`;
+    rects += `<text x="${cx}" y="${cy + 3}" text-anchor="middle" fill="#fff" font-size="8" font-weight="700" font-family="sans-serif">${init}</text>`;
+  });
+  return `<svg class="inline-grid-thumb" viewBox="0 0 ${w} ${h}" preserveAspectRatio="xMidYMid meet">${rects}</svg>`;
+}
+
+async function startSession() {
+  const btn = document.getElementById("btnStartSession");
+  btn.disabled = true;
+  btn.textContent = "Loading...";
+  try {
+    const data = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/session/start`, "POST");
+    applyState(data.state);
+    const feed = document.getElementById("chatFeed");
+    feed.innerHTML = "";
+    appendMessage("model", data.recap, [], "recap");
+    (data.recent_messages || []).forEach(m => appendMessage(m.role, m.text, m.actions_taken || []));
+    switchView("chat");
+    showToast(`Session ${data.session_number} ready!`);
+  } catch (e) {
+    showToast(`Preload error: ${e.message}`, 4500);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Start / Recap";
+  }
+}
+
+function fillPrompt(text) {
+  const input = document.getElementById("chatInput");
+  input.value = text;
+  input.focus();
+}
+
+function handleChatKey(e) {
+  if (e.key === "Enter" && !e.shiftKey && window.innerWidth > 768) {
+    e.preventDefault();
+    sendChat();
+  }
+}
+
+async function sendChat() {
+  const input = document.getElementById("chatInput");
+  const msg = input.value.trim();
+  if (!msg) return;
+  const speaker = document.getElementById("speakerSelect").value || "Party";
+  const btn = document.getElementById("btnSend");
+
+  input.value = "";
+  appendMessage("user", `[${speaker}]: ${msg}`);
+  btn.disabled = true;
+  btn.textContent = "...";
+
+  const feed = document.getElementById("chatFeed");
+  const thinking = document.createElement("div");
+  thinking.className = "msg model";
+  thinking.innerHTML = `<div class="msg-label">Dungeon Master</div><div class="meta-line">Consulting rulebooks &amp; updating the table...</div>`;
+  feed.appendChild(thinking);
+  feed.scrollTop = feed.scrollHeight;
+
+  try {
+    const data = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/chat`, "POST", {
+      speaker,
+      message: msg,
+      show_available_actions: false
+    });
+    thinking.remove();
+    appendMessage("model", data.dm_reply, data.actions_taken || [], "", data.state?.active_grid || null);
+    if (data.state) applyState(data.state);
+  } catch (e) {
+    thinking.remove();
+    showToast(`DM turn failed: ${e.message}`, 5000);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Send";
+  }
+}
+
+async function endSession() {
+  if (!confirm("End the current session, archive a Markdown recap to Google Drive, and advance to the next session?")) return;
+  const btn = document.getElementById("btnEndSession");
+  btn.disabled = true;
+  btn.textContent = "Archiving...";
+  try {
+    const data = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/session/end`, "POST", {
+      drive_subpath: config.driveSubpath
+    });
+    showToast(`Archived Session ${data.archived_session}: "${data.session_title}"!`, 5500);
+    await refreshState(true);
+  } catch (e) {
+    showToast(`Archive failed: ${e.message}`, 5000);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "End & Archive";
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Zoomable Square Battle Grid + Tap-to-Inspect + PNG Export
+-------------------------------------------------------------------------- */
+
+function colLabel(idx) {
+  let label = "";
+  let n = idx;
+  while (n >= 0) {
+    label = String.fromCharCode(65 + (n % 26)) + label;
+    n = Math.floor(n / 26) - 1;
+  }
+  return label;
+}
+
+function parseCoord(coord) {
+  const m = /^([A-Z]+)(\d+)$/i.exec(String(coord || "").trim());
+  if (!m) return null;
+  let c = 0;
+  for (const ch of m[1].toUpperCase()) c = c * 26 + (ch.charCodeAt(0) - 64);
+  return { c: c - 1, r: parseInt(m[2], 10) - 1 };
+}
+
+function terrainClass(type) {
+  const t = String(type || "").toLowerCase();
+  if (t.includes("wall")) return "ter-wall";
+  if (t.includes("door")) return "ter-door";
+  if (t.includes("bar") || t.includes("counter")) return "ter-bar";
+  if (t.includes("table") || t.includes("chair") || t.includes("furniture")) return "ter-table";
+  if (t.includes("pillar") || t.includes("column")) return "ter-pillar";
+  if (t.includes("water") || t.includes("river") || t.includes("pool")) return "ter-water";
+  if (t.includes("fire") || t.includes("hearth") || t.includes("brazier")) return "ter-fire";
+  if (t.includes("lava") || t.includes("magma")) return "ter-lava";
+  if (t.includes("stair")) return "ter-stairs";
+  return "ter-other";
+}
+
+function terrainColorHex(type) {
+  const cls = terrainClass(type);
+  const map = {
+    "ter-wall": "#504a59",
+    "ter-door": "#9e6b37",
+    "ter-bar": "#855834",
+    "ter-table": "#694b34",
+    "ter-pillar": "#6a6778",
+    "ter-water": "#2a5d8a",
+    "ter-fire": "#c94b28",
+    "ter-lava": "#d64524",
+    "ter-stairs": "#554c73",
+    "ter-other": "#453e52"
+  };
+  return map[cls] || "#453e52";
+}
+
+function setBattleZoom(newSize) {
+  battleTileSize = Math.max(36, Math.min(124, Math.round(newSize)));
+  document.documentElement.style.setProperty("--tile-size", `${battleTileSize}px`);
+  const pct = Math.round((battleTileSize / 62) * 100);
+  const lbl = document.getElementById("gridZoomLbl");
+  if (lbl) lbl.textContent = `${pct}%`;
+}
+
+function fitBattleGrid() {
+  const grid = currentState?.active_grid;
+  const vp = document.getElementById("battleViewport");
+  if (!grid || !vp) return;
+  const availW = Math.max(260, vp.clientWidth - 64);
+  const ideal = Math.floor(availW / Math.max(1, grid.width));
+  setBattleZoom(Math.max(42, Math.min(96, ideal)));
+}
+
+function renderBattleGrid(grid) {
+  const vp = document.getElementById("battleViewport");
+  const titleEl = document.getElementById("gridTitle");
+  const subEl = document.getElementById("gridSub");
+
+  if (!grid || !grid.width || !grid.height) {
+    titleEl.textContent = "Battle Grid";
+    subEl.textContent = "No active encounter map yet.";
+    vp.innerHTML = `<div class="empty" style="padding:20px; text-align:center;">No active battle grid yet. Ask the DM to set up a grid when exploring a room or starting combat.</div>`;
+    closeTileInspector();
+    return;
+  }
+
+  titleEl.textContent = `${grid.room_name || "Active Encounter"}`;
+  subEl.textContent = `${grid.width}×${grid.height} squares (${grid.width * 5}ft × ${grid.height * 5}ft) • N↑ • Tap any square to inspect`;
+
+  const terrainMap = {};
+  (grid.terrain || []).forEach(t => { terrainMap[String(t.coord || "").toUpperCase()] = t; });
+  const tokenMap = {};
+  (grid.tokens || []).forEach(tk => {
+    const key = String(tk.coord || "").toUpperCase();
+    if (!tokenMap[key]) tokenMap[key] = [];
+    tokenMap[key].push(tk);
+  });
+
+  const stage = document.createElement("div");
+  stage.className = "battle-stage";
+  stage.style.gridTemplateColumns = `26px repeat(${grid.width}, var(--tile-size))`;
+
+  // Top-left compass corner
+  stage.innerHTML = `<div class="grid-hdr" title="North is Up">N↑</div>`;
+  for (let c = 0; c < grid.width; c++) {
+    stage.innerHTML += `<div class="grid-hdr">${colLabel(c)}</div>`;
+  }
+
+  for (let r = 1; r <= grid.height; r++) {
+    stage.innerHTML += `<div class="grid-hdr">${r}</div>`;
+    for (let c = 0; c < grid.width; c++) {
+      const coord = `${colLabel(c)}${r}`;
+      const ter = terrainMap[coord];
+      const tks = tokenMap[coord] || [];
+      const terCls = ter ? terrainClass(ter.type) : "";
+      const selCls = selectedTileCoord === coord ? "selected" : "";
+
+      const terHtml = ter && !tks.length
+        ? `<span class="tile-ter-lbl">${escapeHtml(ter.label || ter.type)}</span>`
+        : "";
+
+      const tkHtml = tks.length
+        ? `<div class="tile-tokens">` + tks.map(tk => {
+            const kindCls = tk.kind === "enemy" ? "kind-enemy" : tk.kind === "player" ? "kind-player" : "kind-npc";
+            const multiCls = tks.length > 1 ? "multi" : "";
+            const portrait = portraitCache[tk.token_id];
+            const initials = escapeHtml((tk.name || "?").slice(0, 2).toUpperCase());
+            const hpBadge = tk.hp !== null && tk.hp !== undefined ? `<span class="mini-hp-tag">${tk.hp}</span>` : "";
+            return `<div class="mini-token ${kindCls} ${multiCls}" title="${escapeHtml(tk.name)}">${portrait ? `<img src="${portrait}" alt="" />` : initials}${hpBadge}</div>`;
+          }).join("") + `</div>`
+        : "";
+
+      stage.innerHTML += `
+        <div class="grid-tile ${terCls} ${selCls}" onclick="inspectTile('${coord}')">
+          <span class="tile-coord">${coord}</span>
+          ${tkHtml || terHtml}
+        </div>
+      `;
+    }
+  }
+
+  vp.innerHTML = "";
+  vp.appendChild(stage);
+
+  if (selectedTileCoord) {
+    renderTileInspector(selectedTileCoord);
+  }
+}
+
+function inspectTile(coord) {
+  selectedTileCoord = coord;
+  document.querySelectorAll(".grid-tile").forEach(el => {
+    const c = el.querySelector(".tile-coord")?.textContent;
+    el.classList.toggle("selected", c === coord);
+  });
+  renderTileInspector(coord);
+}
+
+function closeTileInspector() {
+  selectedTileCoord = null;
+  document.getElementById("tileInspector").classList.remove("open");
+  document.querySelectorAll(".grid-tile.selected").forEach(el => el.classList.remove("selected"));
+}
+
+function renderTileInspector(coord) {
+  const grid = currentState?.active_grid;
+  const box = document.getElementById("tileInspector");
+  if (!grid) return closeTileInspector();
+
+  const ter = (grid.terrain || []).find(t => String(t.coord || "").toUpperCase() === coord);
+  const tks = (grid.tokens || []).filter(tk => String(tk.coord || "").toUpperCase() === coord);
+  const allTokens = grid.tokens || [];
+
+  let body = `
+    <div class="row-wrap between">
+      <strong style="color:var(--gold);">Square ${escapeHtml(coord)} ${ter ? `• ${escapeHtml(ter.label || ter.type)}` : "• Open Floor"}</strong>
+      <button class="sm" onclick="closeTileInspector()">✕</button>
+    </div>
+  `;
+
+  if (tks.length) {
+    body += tks.map(tk => {
+      const hpTxt = tk.hp !== null && tk.hp !== undefined ? `HP: ${tk.hp}` : "No HP tracked";
+      return `
+        <div class="card" style="padding:10px;">
+          <div class="row-wrap between">
+            <strong>${escapeHtml(tk.name)} <span class="badge">${escapeHtml(tk.kind)}</span></strong>
+            <span class="meta-line">${hpTxt}</span>
+          </div>
+          <div class="row-wrap">
+            <button class="sm gold" onclick="quickMoveToken('${escapeHtml(tk.token_id)}','${escapeHtml(tk.name)}','${coord}')">Move</button>
+            <button class="sm" onclick="patchGridToken('${escapeHtml(tk.token_id)}', {hp_delta:-5})">-5 HP</button>
+            <button class="sm" onclick="patchGridToken('${escapeHtml(tk.token_id)}', {hp_delta:-1})">-1</button>
+            <button class="sm" onclick="patchGridToken('${escapeHtml(tk.token_id)}', {hp_delta:5})">+5 HP</button>
+            <button class="sm primary" onclick="removeGridToken('${escapeHtml(tk.token_id)}','${escapeHtml(tk.name)}')">Remove</button>
+          </div>
+        </div>
+      `;
+    }).join("");
+  } else {
+    body += `<div class="meta-line">No miniatures on ${escapeHtml(coord)}.</div>`;
+  }
+
+  if (allTokens.length) {
+    const opts = allTokens.map(tk => `<option value="${escapeHtml(tk.token_id)}">${escapeHtml(tk.name)} (${escapeHtml(tk.coord)})</option>`).join("");
+    body += `
+      <div class="row-wrap" style="border-top:1px solid var(--border); padding-top:8px;">
+        <select id="moveHereSelect" style="flex:1; padding:6px 8px; font-size:0.84rem;">${opts}</select>
+        <button class="sm gold" onclick="moveSelectedTokenHere('${coord}')">Move Here → ${escapeHtml(coord)}</button>
+      </div>
+    `;
+  }
+
+  box.innerHTML = body;
+  box.classList.add("open");
+}
+
+async function patchGridToken(tokenId, payload) {
+  try {
+    await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/grid/token`, "PATCH", {
+      token_id: tokenId,
+      ...payload
+    });
+    await refreshState(true);
+    showToast("Grid updated.");
+  } catch (e) {
+    showToast(`Grid error: ${e.message}`, 4000);
+  }
+}
+
+async function quickMoveToken(tokenId, name, currentCoord) {
+  const target = prompt(`Move ${name} from ${currentCoord} to which square? (e.g. D4)`, currentCoord);
+  if (!target || !target.trim()) return;
+  const nextCoord = target.trim().toUpperCase();
+  selectedTileCoord = nextCoord;
+  await patchGridToken(tokenId, { coord: nextCoord, hp_delta: 0, remove: false });
+}
+
+async function moveSelectedTokenHere(coord) {
+  const sel = document.getElementById("moveHereSelect");
+  if (!sel || !sel.value) return;
+  await patchGridToken(sel.value, { coord, hp_delta: 0, remove: false });
+}
+
+async function removeGridToken(tokenId, name) {
+  if (!confirm(`Remove ${name} from the battle grid?`)) return;
+  await patchGridToken(tokenId, { remove: true });
+}
+
+function downloadGridPng() {
+  const grid = currentState?.active_grid;
+  if (!grid || !grid.width || !grid.height) return showToast("No active grid to export.");
+
+  const cell = 76;
+  const padL = 50, padT = 66, padR = 24, padB = 24;
+  const canvas = document.createElement("canvas");
+  canvas.width = padL + grid.width * cell + padR;
+  canvas.height = padT + grid.height * cell + padB;
+  const ctx = canvas.getContext("2d");
+
+  ctx.fillStyle = "#120f17";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  ctx.fillStyle = "#dfb052";
+  ctx.font = "bold 20px sans-serif";
+  ctx.fillText(`${grid.room_name || "Battle Grid"} (${grid.width}×${grid.height} • 5ft/sq • N↑)`, padL, 30);
+
+  ctx.font = "bold 14px sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+
+  for (let c = 0; c < grid.width; c++) {
+    ctx.fillStyle = "#dfb052";
+    ctx.fillText(colLabel(c), padL + c * cell + cell / 2, padT - 14);
+  }
+  for (let r = 0; r < grid.height; r++) {
+    ctx.fillStyle = "#dfb052";
+    ctx.fillText(String(r + 1), padL / 2, padT + r * cell + cell / 2);
+    for (let c = 0; c < grid.width; c++) {
+      const x = padL + c * cell;
+      const y = padT + r * cell;
+      ctx.fillStyle = "#1b1724";
+      ctx.fillRect(x, y, cell, cell);
+      ctx.strokeStyle = "#39304a";
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(x, y, cell, cell);
+    }
+  }
+
+  (grid.terrain || []).forEach(t => {
+    const pos = parseCoord(t.coord);
+    if (!pos) return;
+    const x = padL + pos.c * cell + 3;
+    const y = padT + pos.r * cell + 3;
+    ctx.fillStyle = terrainColorHex(t.type);
+    ctx.fillRect(x, y, cell - 6, cell - 6);
+    ctx.fillStyle = "#f5efe6";
+    ctx.font = "bold 11px sans-serif";
+    ctx.fillText((t.label || t.type || "").slice(0, 11), x + (cell - 6) / 2, y + (cell - 6) / 2);
+  });
+
+  (grid.tokens || []).forEach(tk => {
+    const pos = parseCoord(tk.coord);
+    if (!pos) return;
+    const cx = padL + pos.c * cell + cell / 2;
+    const cy = padT + pos.r * cell + cell / 2;
+    const rad = cell * 0.36;
+    ctx.beginPath();
+    ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+    ctx.fillStyle = tk.kind === "enemy" ? "#a82434" : tk.kind === "player" ? "#217d52" : "#9c7021";
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = "#f2d28b";
+    ctx.stroke();
+
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "bold 13px sans-serif";
+    ctx.fillText((tk.name || "?").slice(0, 8), cx, cy - 3);
+    if (tk.hp !== null && tk.hp !== undefined) {
+      ctx.font = "11px sans-serif";
+      ctx.fillStyle = "#ffe5a8";
+      ctx.fillText(`HP ${tk.hp}`, cx, cy + 12);
+    }
+  });
+
+  const a = document.createElement("a");
+  a.download = `${(grid.room_name || "battle_grid").replace(/[^a-z0-9]+/gi, "_")}.png`;
+  a.href = canvas.toDataURL("image/png");
+  a.click();
+  showToast("Battle map PNG saved!");
+}
+
+/* --------------------------------------------------------------------------
+   Party Overview Cards + Full Live 5e Character Sheet Drawer
+-------------------------------------------------------------------------- */
+
+function renderParty(chars) {
+  const el = document.getElementById("partyList");
+  if (!chars.length) {
+    el.innerHTML = `<div class="empty">No characters yet. Tap <strong>+ Add Character</strong> to add your party.</div>`;
+    return;
+  }
+
+  el.innerHTML = chars.map(c => {
+    const pct = Math.max(0, Math.min(100, Math.round((c.hp / Math.max(1, c.max_hp)) * 100)));
+    const hpClass = pct <= 25 ? "low" : pct <= 55 ? "mid" : "";
+    const portrait = portraitCache[c.char_id];
+    const initials = escapeHtml((c.name || "?").slice(0, 2).toUpperCase());
+    const slots = Object.entries(c.spell_slots || {}).sort(([a], [b]) => Number(a) - Number(b))
+      .map(([lvl, s]) => `<span class="badge">L${lvl}: ${s.current}/${s.max}</span>`).join(" ");
+    const conds = (c.conditions || []).map(x => `<span class="badge cond">${escapeHtml(x)}</span>`).join(" ");
+
+    return `
+      <div class="card party-card" onclick="openCharacterSheet('${escapeHtml(c.char_id)}')">
+        <div class="party-top">
+          <div class="avatar-thumb">${portrait ? `<img src="${portrait}" alt="${escapeHtml(c.name)}" />` : initials}</div>
+          <div style="min-width:0; flex:1;">
+            <div class="row-wrap between">
+              <strong style="color:var(--gold); font-size:1rem;">${escapeHtml(c.name)}</strong>
+              <span class="badge">Lvl ${c.level || 1}</span>
+            </div>
+            <div class="meta-line">${escapeHtml([c.race, c.char_class, c.subclass].filter(Boolean).join(" • "))}</div>
+            <div class="row-wrap" style="font-size:0.8rem; margin-top:4px;">
+              <span><strong>HP</strong> ${c.hp}/${c.max_hp}</span>
+              <span><strong>AC</strong> ${c.ac || 10}</span>
+              <span><strong>Gold</strong> ${c.gold || 0}</span>
+            </div>
+          </div>
+        </div>
+        <div class="hp-bar-wrap"><div class="hp-bar-fill ${hpClass}" style="width:${pct}%"></div></div>
+        ${slots ? `<div class="row-wrap">${slots}</div>` : ""}
+        ${conds ? `<div class="row-wrap">${conds}</div>` : ""}
+        <div class="row-wrap" onclick="event.stopPropagation()">
+          <button class="sm" onclick="nudgeChar('${escapeHtml(c.char_id)}', {hp_delta:-5})">-5 HP</button>
+          <button class="sm" onclick="nudgeChar('${escapeHtml(c.char_id)}', {hp_delta:-1})">-1</button>
+          <button class="sm" onclick="nudgeChar('${escapeHtml(c.char_id)}', {hp_delta:5})">+5 HP</button>
+          <button class="sm gold" onclick="nudgeChar('${escapeHtml(c.char_id)}', {hp_delta:999, restore_all_slots:true})">Long Rest</button>
+          <button class="sm" onclick="openCharacterSheet('${escapeHtml(c.char_id)}')">Full Sheet →</button>
+        </div>
+      </div>
+    `;
+  }).join("");
+}
+
+function openCharacterSheet(charId) {
+  const c = (currentState?.characters || []).find(x => x.char_id === charId);
+  if (!c) return;
+  const modal = document.getElementById("sheetModal");
+  modal.dataset.charId = charId;
+  renderFullSheet(c);
+  modal.classList.add("open");
+}
+
+function closeCharacterSheet() {
+  document.getElementById("sheetModal").classList.remove("open");
+}
+
+function renderFullSheet(c) {
+  const portrait = portraitCache[c.char_id];
+  const initials = escapeHtml((c.name || "?").slice(0, 2).toUpperCase());
+  const pct = Math.max(0, Math.min(100, Math.round((c.hp / Math.max(1, c.max_hp)) * 100)));
+  const hpClass = pct <= 25 ? "low" : pct <= 55 ? "mid" : "";
+
+  const abilityOrder = ["STR", "DEX", "CON", "INT", "WIS", "CHA"];
+  const abilitiesHtml = abilityOrder.map(ab => {
+    const score = c.abilities?.[ab] ?? 10;
+    const mod = c.ability_mods?.[ab] ?? Math.floor((score - 10) / 2);
+    const sv = c.saving_throws?.[ab] || { proficient: false, bonus: mod };
+    return `
+      <div class="stat-box">
+        <div class="lbl">${ab}</div>
+        <div class="val">${fmtSigned(mod)}</div>
+        <div class="sub">${score}</div>
+        <div class="meta-line" style="font-size:0.66rem;">Save ${sv.proficient ? "●" : "○"} ${fmtSigned(sv.bonus)}</div>
+      </div>
+    `;
+  }).join("");
+
+  const skillsHtml = Object.entries(c.skills || {})
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([name, s]) => {
+      const pip = s.expertise ? "◆" : (s.proficient ? "●" : "○");
+      const cls = s.proficient || s.expertise ? "prof" : "";
+      return `<div class="skill-row ${cls}"><span>${pip} ${escapeHtml(name)} <span style="color:var(--muted); font-size:0.7rem;">(${escapeHtml(s.ability)})</span></span><span class="mod">${fmtSigned(s.bonus)}</span></div>`;
+    }).join("");
+
+  const slotBtns = Object.entries(c.spell_slots || {})
+    .sort(([a], [b]) => Number(a) - Number(b))
+    .map(([lvl, s]) => `
+      <button class="slot-pip-btn ${s.current > 0 ? "gold" : ""}" onclick="nudgeChar('${escapeHtml(c.char_id)}', {spend_slot_level:${Number(lvl)}})" ${s.current <= 0 ? "disabled" : ""} title="Tap to spend one Level ${lvl} slot">
+        L${lvl}: ${"●".repeat(s.current)}${"○".repeat(Math.max(0, s.max - s.current))} (${s.current}/${s.max})
+      </button>
+    `).join("") || `<span class="meta-line">No spell slots</span>`;
+
+  const attacksHtml = (c.attacks || []).length
+    ? c.attacks.map(a => `<div class="row-wrap between" style="font-size:0.84rem;"><strong>${escapeHtml(a.name)}</strong><span><span class="badge gold">${escapeHtml(a.attack_bonus || "")}</span> ${escapeHtml(a.damage || "")}</span></div>`).join("")
+    : `<div class="meta-line">No weapon attacks logged yet.</div>`;
+
+  const badgeList = (arr, cls = "") => (arr && arr.length)
+    ? `<div class="row-wrap">${arr.map(x => `<span class="badge ${cls}">${escapeHtml(x)}</span>`).join("")}</div>`
+    : `<div class="meta-line">None</div>`;
+
+  const defaultFolder = c.drive_folder_subpath || `${config.driveSubpath}/Characters/${c.name}`;
+
+  document.getElementById("sheetContent").innerHTML = `
+    <div class="sheet-hero">
+      <div class="sheet-portrait">${portrait ? `<img src="${portrait}" alt="${escapeHtml(c.name)}" />` : initials}</div>
+      <div style="flex:1; min-width:200px;">
+        <div class="row-wrap between">
+          <h2 style="color:var(--gold); font-size:1.3rem;">${escapeHtml(c.name)}</h2>
+          <button class="sm" onclick="closeCharacterSheet()">✕ Close</button>
+        </div>
+        <div class="meta-line" style="font-size:0.86rem; white-space:normal;">
+          Level ${c.level || 1} ${escapeHtml([c.race, c.char_class, c.subclass ? `(${c.subclass})` : ""].filter(Boolean).join(" "))}
+          ${c.background ? `• ${escapeHtml(c.background)}` : ""} ${c.alignment ? `• ${escapeHtml(c.alignment)}` : ""}
+        </div>
+        <div class="row-wrap" style="margin-top:8px;">
+          <button class="sm gold" onclick="syncCharacterDrive('${escapeHtml(c.char_id)}','${escapeHtml(defaultFolder)}')">☁ Sync Sheet &amp; Art from Drive</button>
+          <button class="sm" onclick="generatePortrait('${escapeHtml(c.char_id)}','${escapeHtml(c.name)}')">🎨 Paint Portrait</button>
+          <button class="sm" onclick="nudgeChar('${escapeHtml(c.char_id)}',{hp_delta:999, restore_all_slots:true})">⛺ Long Rest</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="hp-bar-wrap"><div class="hp-bar-fill ${hpClass}" style="width:${pct}%"></div></div>
+    <div class="row-wrap between">
+      <div class="row-wrap">
+        <button class="sm" onclick="nudgeChar('${escapeHtml(c.char_id)}',{hp_delta:-5})">-5 HP</button>
+        <button class="sm" onclick="nudgeChar('${escapeHtml(c.char_id)}',{hp_delta:-1})">-1</button>
+        <button class="sm" onclick="nudgeChar('${escapeHtml(c.char_id)}',{hp_delta:1})">+1</button>
+        <button class="sm" onclick="nudgeChar('${escapeHtml(c.char_id)}',{hp_delta:5})">+5 HP</button>
+      </div>
+      <div class="row-wrap">
+        <button class="sm" onclick="promptGold('${escapeHtml(c.char_id)}')">± Gold (${c.gold || 0} gp)</button>
+        <button class="sm" onclick="promptAddItem('${escapeHtml(c.char_id)}')">+ Item</button>
+      </div>
+    </div>
+
+    <div class="stat-strip">
+      <div class="stat-box"><div class="lbl">HP</div><div class="val">${c.hp}/${c.max_hp}</div></div>
+      <div class="stat-box"><div class="lbl">AC</div><div class="val">${c.ac || 10}</div></div>
+      <div class="stat-box"><div class="lbl">Init</div><div class="val">${fmtSigned(c.initiative_bonus)}</div></div>
+      <div class="stat-box"><div class="lbl">Speed</div><div class="val" style="font-size:0.95rem;">${escapeHtml(c.speed || "30 ft")}</div></div>
+      <div class="stat-box"><div class="lbl">Prof</div><div class="val">${fmtSigned(c.proficiency_bonus)}</div></div>
+      <div class="stat-box"><div class="lbl">Pass. Perc</div><div class="val">${c.passive_perception || 10}</div></div>
+      <div class="stat-box"><div class="lbl">Hit Dice</div><div class="val" style="font-size:0.95rem;">${escapeHtml(c.hit_dice || `${c.level || 1}d8`)}</div></div>
+      <div class="stat-box"><div class="lbl">XP</div><div class="val" style="font-size:0.95rem;">${c.xp || 0}</div></div>
+    </div>
+
+    <div class="ability-grid">${abilitiesHtml}</div>
+
+    <div class="sheet-section">
+      <h4>Skills (● Proficient • ◆ Expertise)</h4>
+      <div class="skill-list">${skillsHtml}</div>
+    </div>
+
+    <div class="sheet-cols">
+      <div class="sheet-section">
+        <h4>Attacks &amp; Combat</h4>
+        ${attacksHtml}
+        <h4 style="margin-top:6px;">Active Conditions</h4>
+        ${badgeList(c.conditions, "cond")}
+      </div>
+
+      <div class="sheet-section">
+        <h4>Spellcasting ${c.spellcasting_ability ? `(${escapeHtml(c.spellcasting_ability)} • DC ${c.spell_save_dc || "—"} • Atk ${fmtSigned(c.spell_attack_bonus)})` : ""}</h4>
+        <div class="meta-line">Tap a slot level to spend one:</div>
+        <div class="row-wrap">${slotBtns}</div>
+        <div style="font-size:0.8rem; margin-top:4px;"><strong>Cantrips:</strong></div>
+        ${badgeList(c.cantrips)}
+        <div style="font-size:0.8rem; margin-top:4px;"><strong>Prepared / Equipped:</strong></div>
+        ${badgeList(c.spells_prepared, "gold")}
+        <div style="font-size:0.8rem; margin-top:4px;"><strong>Spells Known:</strong></div>
+        ${badgeList(c.spells_known)}
+      </div>
+    </div>
+
+    <div class="sheet-cols">
+      <div class="sheet-section">
+        <h4>Inventory &amp; Gear</h4>
+        ${badgeList(c.inventory)}
+        <h4 style="margin-top:6px;">Features &amp; Traits</h4>
+        ${badgeList(c.features_traits)}
+        <h4 style="margin-top:6px;">Proficiencies &amp; Languages</h4>
+        ${badgeList(c.proficiencies_languages)}
+      </div>
+
+      <div class="sheet-section">
+        <h4>Appearance, Story &amp; Motivations</h4>
+        <div style="font-size:0.83rem;"><strong>Appearance:</strong> ${escapeHtml(c.visual_description || "—")}</div>
+        <div style="font-size:0.83rem;"><strong>Backstory:</strong> ${escapeHtml(c.backstory || "—")}</div>
+        <div style="font-size:0.83rem;"><strong>Motivations:</strong> ${escapeHtml(c.motivations || "—")}</div>
+        ${c.personality_traits ? `<div style="font-size:0.82rem;"><strong>Personality:</strong> ${escapeHtml(c.personality_traits)}</div>` : ""}
+        ${c.ideals ? `<div style="font-size:0.82rem;"><strong>Ideals:</strong> ${escapeHtml(c.ideals)}</div>` : ""}
+        ${c.bonds ? `<div style="font-size:0.82rem;"><strong>Bonds:</strong> ${escapeHtml(c.bonds)}</div>` : ""}
+        ${c.flaws ? `<div style="font-size:0.82rem;"><strong>Flaws:</strong> ${escapeHtml(c.flaws)}</div>` : ""}
+      </div>
+    </div>
+  `;
+}
+
+async function syncCharacterDrive(charId, defaultFolder) {
+  const folder = prompt("Google Drive folder inside AI_DM_Vault containing this character's portrait, bio, and sheet:", defaultFolder);
+  if (!folder || !folder.trim()) return;
+  showToast("Reading Drive folder & parsing sheet with Gemini...", 9000);
+  try {
+    const res = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/characters/${encodeURIComponent(charId)}/sync-drive`, "POST", {
+      folder_subpath: folder.trim(),
+      overwrite_live_stats: false
+    });
+    delete portraitCache[charId];
+    await refreshState(true);
+    showToast(`Synced! Portrait: ${res.portrait_linked || "none"} • Parsed: ${(res.parsed_files || []).length} file(s)`, 5000);
+  } catch (e) {
+    showToast(`Drive sync failed: ${e.message}`, 5500);
+  }
+}
+
+async function nudgeChar(charId, delta) {
+  try {
+    await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/characters/${encodeURIComponent(charId)}`, "PATCH", delta);
+    await refreshState(true);
+  } catch (e) {
+    showToast(`Update failed: ${e.message}`, 4000);
+  }
+}
+
+async function promptGold(charId) {
+  const val = prompt("Gold change (e.g. +25 for loot or -10 for spending):", "0");
+  if (val === null) return;
+  const delta = parseInt(val, 10);
+  if (!delta) return;
+  await nudgeChar(charId, { gold_delta: delta });
+}
+
+async function promptAddItem(charId) {
+  const item = prompt("Item name to add to inventory:", "");
+  if (!item || !item.trim()) return;
+  await nudgeChar(charId, { add_items: [item.trim()] });
+}
+
+function toggleAddChar() {
+  const f = document.getElementById("addCharForm");
+  f.style.display = f.style.display === "none" ? "flex" : "none";
+}
+
+async function saveCharacter() {
+  const name = document.getElementById("cName").value.trim();
+  if (!name) return showToast("Character name is required.");
+  const charId = name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+  const maxHp = parseInt(document.getElementById("cHp").value, 10) || 10;
+  const spellSlots = {};
+  [["1", "cSlots1"], ["2", "cSlots2"], ["3", "cSlots3"]].forEach(([lvl, id]) => {
+    const n = parseInt(document.getElementById(id).value, 10) || 0;
+    if (n > 0) spellSlots[lvl] = { current: n, max: n };
+  });
+  const inv = document.getElementById("cInv").value.split(",").map(s => s.trim()).filter(Boolean);
+
+  try {
+    await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/characters`, "POST", {
+      char_id: charId,
+      name,
+      race: document.getElementById("cRace").value.trim(),
+      char_class: document.getElementById("cClass").value.trim() || "Adventurer",
+      level: parseInt(document.getElementById("cLevel").value, 10) || 1,
+      hp: maxHp,
+      max_hp: maxHp,
+      ac: parseInt(document.getElementById("cAc").value, 10) || 10,
+      gold: parseInt(document.getElementById("cGold").value, 10) || 0,
+      xp: 0,
+      spell_slots: spellSlots,
+      inventory: inv,
+      conditions: [],
+      visual_description: document.getElementById("cVis").value.trim(),
+      drive_folder_subpath: `${config.driveSubpath}/Characters/${name}`
+    });
+    toggleAddChar();
+    await refreshState(true);
+    showToast(`Saved ${name}!`);
+  } catch (e) {
+    showToast(`Save failed: ${e.message}`, 4500);
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Interactive Parchment World Map (Zoom, Crimson Party Flag, Trail & Pins)
+-------------------------------------------------------------------------- */
+
+function setWorldZoom(z) {
+  worldZoom = Math.max(0.6, Math.min(3.0, Number(z)));
+  const stage = document.getElementById("worldStage");
+  if (stage) {
+    const vp = document.getElementById("worldViewport");
+    const baseW = Math.max(300, (vp?.clientWidth || 600) - 24);
+    stage.style.width = `${Math.round(baseW * worldZoom)}px`;
+  }
+  const lbl = document.getElementById("worldZoomLbl");
+  if (lbl) lbl.textContent = `${Math.round(worldZoom * 100)}%`;
+}
+
+function toggleWorldPlaceMode() {
+  worldPlaceMode = !worldPlaceMode;
+  const btn = document.getElementById("btnPlaceFlag");
+  btn.classList.toggle("active-toggle", worldPlaceMode);
+  btn.textContent = worldPlaceMode ? "🚩 Tap Map Now..." : "🚩 Move Flag / Pin";
+  const stage = document.getElementById("worldStage");
+  if (stage) stage.classList.toggle("placing", worldPlaceMode);
+  if (worldPlaceMode) showToast("Tap anywhere on the parchment map to plant the party flag.");
+}
+
+async function loadWorldMapView(forceReload = false) {
+  const wm = currentState?.world_map;
+  document.getElementById("worldTitle").textContent = wm?.map_name || "Parchment World Map";
+  document.getElementById("worldSub").textContent = wm?.location_label
+    ? `Party at: ${wm.location_label} (${wm.party_x}%, ${wm.party_y}%)`
+    : "Drop official maps into Drive/Maps/ or generate a parchment map below.";
+
+  // Load Drive Maps/ folder file list for the switcher
+  try {
+    const listRes = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/world-map/files?drive_subpath=${encodeURIComponent(config.driveSubpath)}`);
+    worldFilesCache = listRes.files || [];
+    const sel = document.getElementById("worldMapSelect");
+    sel.innerHTML = `<option value="">-- Select Drive Map (${worldFilesCache.length}) --</option>` +
+      worldFilesCache.map(f => `<option value="${escapeHtml(f.file_id)}" ${wm?.drive_file_id === f.file_id ? "selected" : ""}>${escapeHtml(f.name)}</option>`).join("");
+  } catch { /* ignore if offline */ }
+
+  const activeFileId = wm?.drive_file_id || "";
+  if (!activeFileId) {
+    document.getElementById("worldViewport").innerHTML = `<div class="empty" style="padding:24px; text-align:center;">No active parchment map bound yet. Select an uploaded map from Drive above or tap <strong>🗺 Paint Parchment Map</strong>.</div>`;
+    return;
+  }
+
+  if (!forceReload && worldMapDataUrl && worldMapFileIdLoaded === activeFileId) {
+    renderWorldMapStage();
+    return;
+  }
+
+  document.getElementById("worldViewport").innerHTML = `<div class="empty" style="padding:24px; text-align:center;">Unrolling parchment map from Google Drive...</div>`;
+  try {
+    const res = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/world-map/image`);
+    if (!res.has_map) {
+      document.getElementById("worldViewport").innerHTML = `<div class="empty" style="padding:20px;">Map file not found in Drive.</div>`;
+      return;
+    }
+    worldMapDataUrl = res.image_data_url;
+    worldMapFileIdLoaded = res.drive_file_id;
+    renderWorldMapStage();
+  } catch (e) {
+    document.getElementById("worldViewport").innerHTML = `<div class="empty" style="padding:20px;">Could not load map: ${escapeHtml(e.message)}</div>`;
+  }
+}
+
+function renderWorldMapStage() {
+  if (!worldMapDataUrl) return;
+  const vp = document.getElementById("worldViewport");
+  vp.innerHTML = `
+    <div id="worldStage" class="world-stage ${worldPlaceMode ? "placing" : ""}" onclick="handleWorldMapClick(event)">
+      <img src="${worldMapDataUrl}" alt="Campaign World Map" />
+      <svg id="worldTrailSvg" class="world-trail-svg" viewBox="0 0 100 100" preserveAspectRatio="none"></svg>
+      <div id="worldOverlays"></div>
+    </div>
+  `;
+  setWorldZoom(worldZoom);
+  renderWorldMapOverlay();
+}
+
+function renderWorldMapOverlay() {
+  const wm = currentState?.world_map;
+  const overlays = document.getElementById("worldOverlays");
+  const svg = document.getElementById("worldTrailSvg");
+  if (!wm || !overlays || !svg) return;
+
+  document.getElementById("worldTitle").textContent = wm.map_name || "Parchment World Map";
+  document.getElementById("worldSub").textContent = wm.location_label
+    ? `Party at: ${wm.location_label} (${wm.party_x}%, ${wm.party_y}%)`
+    : "Tap 'Move Flag / Pin' to place the party on the map.";
+
+  // Dotted travel trail
+  const trail = wm.trail || [];
+  if (trail.length >= 2) {
+    const pts = trail.map(p => `${p.x},${p.y}`).join(" ");
+    svg.innerHTML = `<polyline points="${pts}" fill="none" stroke="#cf3d4e" stroke-width="0.65" stroke-dasharray="1.4 1.1" stroke-linecap="round" opacity="0.85" />`;
+  } else {
+    svg.innerHTML = "";
+  }
+
+  let html = "";
+  (wm.pins || []).forEach(pin => {
+    html += `
+      <div class="map-pin" style="left:${pin.x}%; top:${pin.y}%;" title="${escapeHtml(pin.label)}" onclick="inspectWorldPin(event, '${escapeHtml(pin.pin_id)}')">✦</div>
+    `;
+  });
+
+  if (wm.party_x != null && wm.party_y != null) {
+    html += `
+      <div class="party-flag" style="left:${wm.party_x}%; top:${wm.party_y}%;" onclick="event.stopPropagation(); showToast('Party is at: ${escapeHtml(wm.location_label || "Current position")}')">
+        <div class="party-flag-badge">🚩 ${escapeHtml(wm.location_label || "Party")}</div>
+        <div class="party-flag-stem"></div>
+      </div>
+    `;
+  }
+  overlays.innerHTML = html;
+
+  const pinCards = document.getElementById("worldPinList");
+  if (pinCards) {
+    pinCards.innerHTML = (wm.pins || []).length
+      ? (wm.pins || []).map(p => `
+          <div class="card" style="padding:10px;">
+            <div class="row-wrap between">
+              <strong style="color:var(--gold);">✦ ${escapeHtml(p.label)}</strong>
+              <button class="sm" onclick="moveFlagToCoord(${p.x}, ${p.y}, '${escapeHtml(p.label)}', '${escapeHtml(p.notes || "")}')">Move Flag Here</button>
+            </div>
+            ${p.notes ? `<div class="meta-line" style="white-space:normal;">${escapeHtml(p.notes)}</div>` : ""}
+          </div>
+        `).join("")
+      : `<div class="empty">No landmarks pinned yet.</div>`;
+  }
+}
+
+async function handleWorldMapClick(event) {
+  if (!worldPlaceMode) return;
+  const stage = document.getElementById("worldStage");
+  const rect = stage.getBoundingClientRect();
+  const x = Math.max(0, Math.min(100, ((event.clientX - rect.left) / rect.width) * 100));
+  const y = Math.max(0, Math.min(100, ((event.clientY - rect.top) / rect.height) * 100));
+
+  const label = prompt(`Location name at (${x.toFixed(1)}%, ${y.toFixed(1)}%):`, currentState?.campaign?.active_location || "");
+  if (label === null) return;
+  const notes = prompt("Optional short note for this landmark pin:", "") || "";
+
+  toggleWorldPlaceMode();
+  await moveFlagToCoord(x, y, label.trim() || "Marked Spot", notes.trim());
+}
+
+async function moveFlagToCoord(x, y, label, notes = "") {
+  try {
+    await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/world-map/position`, "PATCH", {
+      x: Number(x.toFixed(2)),
+      y: Number(y.toFixed(2)),
+      location_label: label,
+      pin_notes: notes,
+      add_pin: true
+    });
+    await refreshState(true);
+    showToast(`Party flag moved to ${label}!`);
+  } catch (e) {
+    showToast(`Map update failed: ${e.message}`, 4500);
+  }
+}
+
+function inspectWorldPin(event, pinId) {
+  event.stopPropagation();
+  const pin = (currentState?.world_map?.pins || []).find(p => p.pin_id === pinId);
+  if (!pin) return;
+  const move = confirm(`✦ ${pin.label}\n${pin.notes || "No notes recorded."}\n\nMove the party's crimson flag here?`);
+  if (move) moveFlagToCoord(pin.x, pin.y, pin.label, pin.notes || "");
+}
+
+async function selectDriveWorldMap() {
+  const sel = document.getElementById("worldMapSelect");
+  const fileId = sel.value;
+  if (!fileId) return;
+  const fileObj = worldFilesCache.find(f => f.file_id === fileId);
+  const mapName = (fileObj?.name || "Campaign Map").replace(/\.[^.]+$/, "").replace(/_/g, " ");
+  try {
+    await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/world-map`, "PUT", {
+      map_name: mapName,
+      drive_file_id: fileId,
+      party_x: currentState?.world_map?.party_x ?? 50,
+      party_y: currentState?.world_map?.party_y ?? 50,
+      location_label: currentState?.world_map?.location_label || currentState?.campaign?.active_location || mapName
+    });
+    await refreshState(true);
+    await loadWorldMapView(true);
+    showToast(`Switched map to ${mapName}`);
+  } catch (e) {
+    showToast(`Switch map failed: ${e.message}`, 4500);
+  }
+}
+
+async function generateParchmentMap() {
+  const region = prompt("Region or city to paint as an aged parchment map:", "Baldur's Gate — Lower City & Outer City");
+  if (!region || !region.trim()) return;
+  const lmRaw = prompt("Key landmarks to label (comma-separated, optional):", "Basilisk Gate, Elfsong Tavern, Gray Harbor, Heapside");
+  const landmarks = (lmRaw || "").split(",").map(s => s.trim()).filter(Boolean);
+  const btn = document.getElementById("btnGenWorldMap");
+  btn.disabled = true;
+  btn.textContent = "🗺 Painting...";
+  try {
+    const res = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/art/world-map`, "POST", {
+      region_name: region.trim(),
+      landmarks,
+      aspect_ratio: "16:9",
+      bind_as_active: true,
+      drive_subpath: config.driveSubpath
+    });
+    worldMapDataUrl = res.image_data_url;
+    worldMapFileIdLoaded = res.drive_file_id;
+    await refreshState(true);
+    renderWorldMapStage();
+    showToast("Parchment map painted & archived to Drive/Maps!");
+  } catch (e) {
+    showToast(`Map generation failed: ${e.message}`, 5000);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "🗺 Paint Parchment Map";
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Pinch-to-Zoom Touch Support (iPhone & iPad)
+-------------------------------------------------------------------------- */
+
+function attachPinchZoom(elementId, onScale) {
+  const el = document.getElementById(elementId);
+  if (!el) return;
+  let startDist = 0;
+  el.addEventListener("touchstart", e => {
+    if (e.touches.length === 2) {
+      startDist = Math.hypot(
+        e.touches[0].clientX - e.touches[1].clientX,
+        e.touches[0].clientY - e.touches[1].clientY
+      );
+    }
+  }, { passive: true });
+
+  el.addEventListener("touchmove", e => {
+    if (e.touches.length === 2 && startDist > 0) {
+      e.preventDefault();
+      const dist = Math.hypot(
+        e.touches[0].clientX - e.touches[1].clientX,
+        e.touches[0].clientY - e.touches[1].clientY
+      );
+      const ratio = dist / startDist;
+      if (Math.abs(ratio - 1) > 0.04) {
+        onScale(ratio);
+        startDist = dist;
+      }
+    }
+  }, { passive: false });
+}
+
+/* --------------------------------------------------------------------------
+   Lore, Book Search & Scene/Portrait Art Triggers
+-------------------------------------------------------------------------- */
+
+function renderLore(state) {
+  const summary = state.campaign?.master_summary;
+  document.getElementById("masterSummary").innerHTML = summary ? renderMarkdown(summary) : "No rolling summary recorded yet.";
+
+  const npcs = state.npcs || [];
+  document.getElementById("npcList").innerHTML = npcs.length
+    ? npcs.map(n => `<p style="margin-bottom:6px;"><strong>${escapeHtml(n.name || n.entity_id)}</strong> (${escapeHtml(n.status || "Unknown")}): ${escapeHtml(n.notes || "")}</p>`).join("")
+    : "No NPCs logged yet.";
+
+  const quests = state.quests || [];
+  document.getElementById("questList").innerHTML = quests.length
+    ? quests.map(q => `<p style="margin-bottom:6px;"><strong>${escapeHtml(q.name || q.entity_id)}</strong> [${escapeHtml(q.status || "Active")}]: ${escapeHtml(q.notes || "")}</p>`).join("")
+    : "No quests logged yet.";
+}
+
+async function searchBooks() {
+  const query = document.getElementById("bookQuery").value.trim();
+  if (!query) return;
+  const scope = document.getElementById("bookScope").value;
+  const btn = document.getElementById("btnSearchBooks");
+  const out = document.getElementById("bookAnswer");
+  btn.disabled = true;
+  out.textContent = "Searching indexed D&D library...";
+  try {
+    const data = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/search-books`, "POST", { query, scope });
+    const srcs = (data.sources || []).map(s => `<span class="badge">${escapeHtml(s)}</span>`).join(" ");
+    out.innerHTML = `<div class="msg-body">${renderMarkdown(data.answer || "No answer returned.")}</div>` +
+      (srcs ? `<div class="row-wrap" style="margin-top:8px;">${srcs}</div>` : "");
+  } catch (e) {
+    out.textContent = `Search failed: ${e.message}`;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function generateSceneArt() {
+  const custom = prompt("Leave blank to illustrate the latest DM scene automatically (matching party portraits & room grid), or enter a custom scene prompt:", "");
+  if (custom === null) return;
+  const btn = document.getElementById("btnSceneArt");
+  btn.disabled = true;
+  btn.textContent = "🎨 Painting...";
+  try {
+    const data = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/art/scene`, "POST", {
+      prompt: custom.trim(),
+      aspect_ratio: "16:9",
+      include_party: true,
+      use_grid_layout: true,
+      drive_subpath: config.driveSubpath
+    });
+    const feed = document.getElementById("chatFeed");
+    const card = document.createElement("div");
+    card.className = "msg model";
+    const metaBadges = [
+      data.used_grid_layout ? "Grid-matched" : null,
+      (data.reference_characters || []).length ? `Refs: ${data.reference_characters.length}` : null,
+      data.drive_saved ? "Saved to Drive" : "Drive warning"
+    ].filter(Boolean).join(" • ");
+    card.innerHTML = `
+      <div class="msg-label">🎨 Scene Art — ${escapeHtml(data.title)}</div>
+      <img src="${data.image_data_url}" alt="${escapeHtml(data.title)}" style="width:100%; border-radius:8px; margin:6px 0;" />
+      <div class="meta-line">${escapeHtml(metaBadges)}</div>
+    `;
+    feed.appendChild(card);
+    feed.scrollTop = feed.scrollHeight;
+    showToast("Scene painted & archived to Drive!");
+  } catch (e) {
+    showToast(`Art failed: ${e.message}`, 5000);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "🎨 Illustrate Scene";
+  }
+}
+
+async function generatePortrait(charId, charName) {
+  showToast(`Painting portrait for ${charName}...`, 8000);
+  try {
+    const data = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/art/portrait/${encodeURIComponent(charId)}`, "POST", {
+      aspect_ratio: "1:1",
+      drive_subpath: config.driveSubpath
+    });
+    portraitCache[charId] = data.image_data_url;
+    await refreshState(true);
+    switchView("chat");
+    const feed = document.getElementById("chatFeed");
+    const card = document.createElement("div");
+    card.className = "msg model";
+    card.innerHTML = `
+      <div class="msg-label">🎨 Character Portrait — ${escapeHtml(charName)}</div>
+      <img src="${data.image_data_url}" alt="${escapeHtml(charName)}" style="width:100%; max-width:340px; border-radius:8px; margin:6px 0;" />
+      <div class="meta-line">${data.drive_saved ? "Saved to Drive/Art/Portraits" : escapeHtml(data.drive_error)}</div>
+    `;
+    feed.appendChild(card);
+    feed.scrollTop = feed.scrollHeight;
+    showToast(`${charName}'s portrait updated!`);
+  } catch (e) {
+    showToast(`Portrait failed: ${e.message}`, 5000);
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Boot
+-------------------------------------------------------------------------- */
+
+window.addEventListener("DOMContentLoaded", () => {
+  attachPinchZoom("battleViewport", ratio => setBattleZoom(battleTileSize * ratio));
+  attachPinchZoom("worldViewport", ratio => setWorldZoom(worldZoom * ratio));
+
+  if (!config.apiPin) {
+    openSettings();
+  } else {
+    refreshState(true);
+  }
+});

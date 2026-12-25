@@ -236,6 +236,33 @@ nav.bottom-nav button.active {
 .panel { display: none; flex-direction: column; gap: 12px; min-height: 100%; }
 .panel.active { display: flex; }
 
+/* Lore Sub-Tabs */
+.subtab-bar {
+  display: flex;
+  gap: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 5px;
+  flex-shrink: 0;
+}
+.subtab-bar button {
+  flex: 1;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  padding: 7px 8px;
+  font-size: 0.8rem;
+  border-radius: 7px;
+}
+.subtab-bar button.active {
+  background: var(--gold-dim);
+  border-color: var(--gold);
+  color: var(--gold);
+}
+.subpanel { display: none; flex-direction: column; gap: 12px; }
+.subpanel.active { display: flex; }
+
 /* Pinned Combat Initiative Bar */
 .combat-bar {
   display: none;
@@ -359,6 +386,51 @@ details.tool-log ul { margin: 6px 0 2px 16px; }
   display: block;
 }
 
+/* Inline Chat NPC Encounter Card */
+.inline-npc-card {
+  align-self: flex-start;
+  width: 100%;
+  max-width: 94%;
+  background: linear-gradient(135deg, #1d1624, #14101a);
+  border: 1px solid var(--gold);
+  border-radius: var(--radius);
+  padding: 11px 12px;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.npc-thumb-lg {
+  width: 72px;
+  height: 72px;
+  border-radius: 10px;
+  border: 1px solid var(--gold);
+  background: var(--surface-3);
+  flex-shrink: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.25rem;
+  font-weight: 800;
+  color: var(--gold);
+  text-align: center;
+}
+.npc-thumb-lg img { width: 100%; height: 100%; object-fit: cover; cursor: pointer; }
+
+.shimmer-box {
+  background: linear-gradient(110deg, #231c2c 25%, #372c44 45%, #231c2c 65%);
+  background-size: 220% 100%;
+  animation: npcShimmer 1.4s linear infinite;
+  font-size: 0.65rem;
+  color: var(--gold);
+  padding: 4px;
+  line-height: 1.2;
+}
+@keyframes npcShimmer {
+  0% { background-position: 100% 0; }
+  100% { background-position: -100% 0; }
+}
+
 .composer {
   border-top: 1px solid var(--border);
   padding: 10px 12px;
@@ -438,6 +510,37 @@ details.tool-log ul { margin: 6px 0 2px 16px; }
 }
 .badge.cond { border-color: var(--crimson); color: #ffa3ad; }
 .badge.gold { border-color: var(--gold); color: var(--gold); background: var(--gold-dim); }
+.badge.disp-hostile { background: #3b131b; border-color: var(--crimson); color: #ff9ba6; }
+.badge.disp-wary { background: #332714; border-color: var(--gold); color: #f5d388; }
+.badge.disp-friendly { background: #143625; border-color: var(--emerald); color: #9cf2c6; }
+
+/* NPC Friendliness 6-Step Meter */
+.friend-meter {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 4px;
+}
+.friend-step {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+.friend-step.lit-hostile { background: var(--crimson); border-color: #ff8c99; }
+.friend-step.lit-wary { background: var(--gold); border-color: #ffe09a; }
+.friend-step.lit-friendly { background: var(--emerald); border-color: #8df0be; }
+
+.fact-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 0.84rem;
+  padding: 5px 7px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+}
 
 .hp-bar-wrap {
   background: var(--bg);
@@ -830,7 +933,7 @@ details.tool-log ul { margin: 6px 0 2px 16px; }
   flex-shrink: 0;
 }
 
-/* Full Character Sheet Internals */
+/* Full Character Sheet & NPC Dossier Internals */
 .sheet-hero {
   display: flex;
   gap: 14px;

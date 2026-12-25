@@ -6,9 +6,14 @@ const DEFAULTS = {
 };
 
 let config = loadConfig();
+let prefs = loadPrefs();
 let currentState = null;
 let currentSideTab = "grid";
 let portraitCache = {};
+let galleryItems = [];
+let galleryImageCache = {};
+let campaignsCache = [];
+
 let selectedTileCoord = null;
 let battleTileSize = 62;
 
@@ -18,6 +23,12 @@ let worldZoom = 1.0;
 let worldPlaceMode = false;
 let worldFilesCache = [];
 
+let dismissedStaleKey = null;
+let activeSpeakBtn = null;
+let availableVoices = [];
+
+let diceState = { sides: 20, count: 1, mod: 0, mode: "normal", lastFormatted: "" };
+
 function loadConfig() {
   return {
     apiUrl: (localStorage.getItem("aidm_url") || DEFAULTS.apiUrl).replace(/\/+$/, ""),
@@ -25,6 +36,23 @@ function loadConfig() {
     campaignId: localStorage.getItem("aidm_camp") || DEFAULTS.campaignId,
     driveSubpath: localStorage.getItem("aidm_drive") || DEFAULTS.driveSubpath
   };
+}
+
+function loadPrefs() {
+  return {
+    actionCoach: localStorage.getItem("aidm_coach") === "true",
+    autoReadDm: localStorage.getItem("aidm_autoread") === "true",
+    ttsVoiceName: localStorage.getItem("aidm_voice") || "",
+    ttsRate: parseFloat(localStorage.getItem("aidm_rate") || "1.0")
+  };
+}
+
+function savePrefs() {
+  localStorage.setItem("aidm_coach", String(prefs.actionCoach));
+  localStorage.setItem("aidm_autoread", String(prefs.autoReadDm));
+  localStorage.setItem("aidm_voice", prefs.ttsVoiceName);
+  localStorage.setItem("aidm_rate", String(prefs.ttsRate));
+  updateCoachUi();
 }
 
 function showToast(msg, ms = 3200) {
@@ -47,6 +75,14 @@ function escapeHtml(str) {
 function fmtSigned(n) {
   const v = Number(n) || 0;
   return v >= 0 ? `+${v}` : `${v}`;
+}
+
+function fmtDateUK(dateInput) {
+  const d = dateInput instanceof Date ? dateInput : new Date(dateInput);
+  if (Number.isNaN(d.getTime())) return "--/--/----";
+  const dd = String(d.getDate()).padStart(2, "0");
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  return `${dd}/${mm}/${d.getFullYear()}`;
 }
 
 function renderMarkdown(text) {
@@ -83,7 +119,7 @@ async function apiFetch(path, method = "GET", body = null) {
 }
 
 /* --------------------------------------------------------------------------
-   Navigation (Mobile Bottom Bar + Desktop Split-Screen Side Tabs)
+   Navigation & Settings (Including Campaign Switcher & New Campaign)
 -------------------------------------------------------------------------- */
 
 function switchView(view) {
@@ -91,10 +127,7 @@ function switchView(view) {
   document.querySelectorAll("nav.bottom-nav button").forEach(b => {
     b.classList.toggle("active", b.dataset.view === view);
   });
-
-  if (view !== "chat") {
-    setSideTab(view);
-  }
+  if (view !== "chat") setSideTab(view);
 }
 
 function setSideTab(tab) {
@@ -105,24 +138,108 @@ function setSideTab(tab) {
   document.querySelectorAll(".side-panels .panel").forEach(p => {
     p.classList.toggle("active", p.id === `panel-${tab}`);
   });
-  if (tab === "world") {
-    loadWorldMapView();
-  }
+  if (tab === "world") loadWorldMapView();
+  if (tab === "gallery") loadGallery();
 }
 
-function openSettings() {
+function updateCoachUi() {
+  const btn = document.getElementById("btnCoachToggle");
+  if (btn) {
+    btn.textContent = prefs.actionCoach ? "🧭 Coach: ON" : "🧭 Coach: OFF";
+    btn.classList.toggle("emerald", prefs.actionCoach);
+  }
+  const chk = document.getElementById("cfgCoach");
+  if (chk) chk.checked = prefs.actionCoach;
+}
+
+function toggleActionCoach() {
+  prefs.actionCoach = !prefs.actionCoach;
+  savePrefs();
+  showToast(
+    prefs.actionCoach
+      ? "Action Coach ON — DM will list remaining available actions."
+      : "Action Coach OFF — classic tabletop mode (no action hints)."
+  );
+}
+
+async function openSettings() {
   document.getElementById("cfgUrl").value = config.apiUrl;
   document.getElementById("cfgPin").value = config.apiPin;
   document.getElementById("cfgCamp").value = config.campaignId;
   document.getElementById("cfgDrive").value = config.driveSubpath;
+  document.getElementById("cfgCoach").checked = prefs.actionCoach;
+  document.getElementById("cfgAutoRead").checked = prefs.autoReadDm;
+  document.getElementById("cfgRate").value = String(prefs.ttsRate);
+  document.getElementById("cfgRateVal").textContent = `${prefs.ttsRate.toFixed(2)}×`;
+  populateVoiceSelect();
   document.getElementById("settingsModal").classList.add("open");
+
+  if (config.apiPin) {
+    loadCampaignList();
+  }
 }
 
 function closeSettings() {
   document.getElementById("settingsModal").classList.remove("open");
+  document.getElementById("newCampForm").style.display = "none";
+}
+
+async function loadCampaignList() {
+  const sel = document.getElementById("cfgCampSelect");
+  try {
+    const res = await apiFetch("/campaigns");
+    campaignsCache = res.campaigns || [];
+    sel.innerHTML = `<option value="">-- Switch Saved Campaign (${campaignsCache.length}) --</option>` +
+      campaignsCache.map(c =>
+        `<option value="${escapeHtml(c.campaign_id)}" ${c.campaign_id === config.campaignId ? "selected" : ""}>${escapeHtml(c.name)} (S${c.current_session || 1})</option>`
+      ).join("");
+  } catch {
+    sel.innerHTML = `<option value="">(Connect with PIN to load campaigns)</option>`;
+  }
+}
+
+function onSelectSavedCampaign() {
+  const id = document.getElementById("cfgCampSelect").value;
+  if (!id) return;
+  const camp = campaignsCache.find(c => c.campaign_id === id);
+  document.getElementById("cfgCamp").value = id;
+  if (camp?.drive_subpath) {
+    document.getElementById("cfgDrive").value = camp.drive_subpath;
+  }
+}
+
+function toggleNewCampaignForm() {
+  const f = document.getElementById("newCampForm");
+  f.style.display = f.style.display === "none" ? "flex" : "none";
+}
+
+async function createNewCampaign() {
+  const name = document.getElementById("newCampName").value.trim();
+  if (!name) return showToast("Enter a campaign name first.");
+  const rawId = document.getElementById("newCampId").value.trim();
+  const campaignId = rawId || name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+  const artStyle = document.getElementById("newCampStyle").value.trim() || "Dark atmospheric fantasy oil painting, dramatic lighting";
+  const driveSubpath = `Campaigns/${campaignId}`;
+
+  try {
+    await apiFetch("/campaigns", "POST", {
+      campaign_id: campaignId,
+      name,
+      art_style_prompt: artStyle,
+      drive_subpath: driveSubpath
+    });
+    document.getElementById("cfgCamp").value = campaignId;
+    document.getElementById("cfgDrive").value = driveSubpath;
+    document.getElementById("newCampForm").style.display = "none";
+    showToast(`Created "${name}"! Tap Save & Connect to switch into it.`);
+    await loadCampaignList();
+  } catch (e) {
+    showToast(`Create failed: ${e.message}`, 4500);
+  }
 }
 
 async function saveSettings() {
+  const prevCamp = config.campaignId;
   config = {
     apiUrl: document.getElementById("cfgUrl").value.trim().replace(/\/+$/, ""),
     apiPin: document.getElementById("cfgPin").value.trim(),
@@ -133,21 +250,200 @@ async function saveSettings() {
   localStorage.setItem("aidm_pin", config.apiPin);
   localStorage.setItem("aidm_camp", config.campaignId);
   localStorage.setItem("aidm_drive", config.driveSubpath);
-  portraitCache = {};
-  worldMapDataUrl = null;
-  worldMapFileIdLoaded = null;
+
+  prefs.actionCoach = document.getElementById("cfgCoach").checked;
+  prefs.autoReadDm = document.getElementById("cfgAutoRead").checked;
+  prefs.ttsVoiceName = document.getElementById("cfgVoice").value;
+  prefs.ttsRate = parseFloat(document.getElementById("cfgRate").value || "1.0");
+  savePrefs();
+
+  if (prevCamp !== config.campaignId) {
+    portraitCache = {};
+    galleryItems = [];
+    galleryImageCache = {};
+    worldMapDataUrl = null;
+    worldMapFileIdLoaded = null;
+    dismissedStaleKey = null;
+    document.getElementById("chatFeed").innerHTML =
+      `<div class="empty">Switched campaign. Tap <strong>Start / Recap</strong> to load your opening.</div>`;
+  }
+
   closeSettings();
   await refreshState();
 }
 
 /* --------------------------------------------------------------------------
-   Core Campaign Sync & Portrait Loader
+   DM Read-Aloud (TTS Only — Tuned for iOS Safari & Chrome)
+-------------------------------------------------------------------------- */
+
+function refreshVoices() {
+  if (!("speechSynthesis" in window)) return;
+  const list = window.speechSynthesis.getVoices() || [];
+  if (list.length) {
+    availableVoices = list.slice().sort((a, b) => {
+      const aEn = a.lang.toLowerCase().startsWith("en") ? 0 : 1;
+      const bEn = b.lang.toLowerCase().startsWith("en") ? 0 : 1;
+      return aEn - bEn || a.name.localeCompare(b.name);
+    });
+    populateVoiceSelect();
+  }
+}
+
+function populateVoiceSelect() {
+  const sel = document.getElementById("cfgVoice");
+  if (!sel) return;
+  if (!("speechSynthesis" in window)) {
+    sel.innerHTML = `<option value="">Read-aloud unsupported on this browser</option>`;
+    return;
+  }
+  sel.innerHTML = `<option value="">Device Default English Voice</option>` +
+    availableVoices.map(v =>
+      `<option value="${escapeHtml(v.name)}" ${prefs.ttsVoiceName === v.name ? "selected" : ""}>${escapeHtml(v.name)} (${escapeHtml(v.lang)})</option>`
+    ).join("");
+}
+
+function cleanTextForSpeech(raw) {
+  return String(raw || "")
+    .replace(/\*\*AVAILABLE[\s\S]*$/i, "") // Don't read Action Coach footer aloud
+    .replace(/\*\*(.+?)\*\*/g, "$1")
+    .replace(/\*(.+?)\*/g, "$1")
+    .replace(/[`#_~>]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function splitSpeechChunks(text, maxLen = 220) {
+  const sentences = text.match(/[^.!?]+[.!?]+|[^.!?]+$/g) || [text];
+  const chunks = [];
+  let buf = "";
+  for (const s of sentences) {
+    const trimmed = s.trim();
+    if (!trimmed) continue;
+    if ((buf + " " + trimmed).trim().length <= maxLen) {
+      buf = (buf + " " + trimmed).trim();
+    } else {
+      if (buf) chunks.push(buf);
+      buf = trimmed;
+    }
+  }
+  if (buf) chunks.push(buf);
+  return chunks;
+}
+
+function stopSpeech() {
+  if ("speechSynthesis" in window) {
+    window.speechSynthesis.cancel();
+  }
+  if (activeSpeakBtn) {
+    activeSpeakBtn.textContent = "🔊 Read";
+    activeSpeakBtn.classList.remove("active-toggle");
+    activeSpeakBtn = null;
+  }
+}
+
+function speakText(rawText, btnEl = null) {
+  if (!("speechSynthesis" in window)) {
+    showToast("Read-Aloud is not supported in this browser.");
+    return;
+  }
+  if (btnEl && activeSpeakBtn === btnEl) {
+    stopSpeech();
+    return;
+  }
+  stopSpeech();
+
+  const clean = cleanTextForSpeech(rawText);
+  if (!clean) return;
+
+  const chunks = splitSpeechChunks(clean);
+  const voice = availableVoices.find(v => v.name === prefs.ttsVoiceName)
+    || availableVoices.find(v => v.lang.toLowerCase().startsWith("en-gb"))
+    || availableVoices.find(v => v.lang.toLowerCase().startsWith("en"))
+    || null;
+
+  if (btnEl) {
+    activeSpeakBtn = btnEl;
+    btnEl.textContent = "⏹ Stop";
+    btnEl.classList.add("active-toggle");
+  }
+
+  let idx = 0;
+  const speakNext = () => {
+    if (idx >= chunks.length) {
+      stopSpeech();
+      return;
+    }
+    const u = new SpeechSynthesisUtterance(chunks[idx++]);
+    if (voice) u.voice = voice;
+    u.rate = prefs.ttsRate || 1.0;
+    u.onend = speakNext;
+    u.onerror = () => stopSpeech();
+    window.speechSynthesis.speak(u);
+  };
+  speakNext();
+}
+
+function testTtsVoice() {
+  prefs.ttsVoiceName = document.getElementById("cfgVoice").value;
+  prefs.ttsRate = parseFloat(document.getElementById("cfgRate").value || "1.0");
+  speakText("The rain lashes the cobblestones of Baldur's Gate as the heavy oak door of the Elfsong Tavern creaks open. Roll for initiative!");
+}
+
+/* --------------------------------------------------------------------------
+   Stale-Session Failsafe Prompt ("Forgot to Press End & Archive")
+-------------------------------------------------------------------------- */
+
+function checkStaleSession(sessionMeta) {
+  if (!sessionMeta || !sessionMeta.started_at || !sessionMeta.message_count) return;
+  const startedDate = new Date(sessionMeta.started_at);
+  const now = new Date();
+  const sameDay =
+    startedDate.getFullYear() === now.getFullYear() &&
+    startedDate.getMonth() === now.getMonth() &&
+    startedDate.getDate() === now.getDate();
+
+  if (!sessionMeta.is_stale && sameDay) return;
+
+  const key = `${config.campaignId}_s${sessionMeta.session_number}_${startedDate.toDateString()}`;
+  if (dismissedStaleKey === key) return;
+
+  const startedStr = fmtDateUK(startedDate);
+  const todayStr = fmtDateUK(now);
+  document.getElementById("staleModalBody").innerHTML = `
+    <p><strong>Session ${sessionMeta.session_number}</strong> still has <strong>${sessionMeta.message_count}</strong> live log entries and started on <strong>${startedStr}</strong>, while today is <strong>${todayStr}</strong>.</p>
+    <p class="meta-line" style="white-space:normal; margin-top:6px;">Would you like to End &amp; Archive Session ${sessionMeta.session_number} to Google Drive and start Session ${sessionMeta.session_number + 1}, or continue playing in the live hot log?</p>
+  `;
+  const modal = document.getElementById("staleSessionModal");
+  modal.dataset.staleKey = key;
+  modal.classList.add("open");
+}
+
+function dismissStaleSession() {
+  const modal = document.getElementById("staleSessionModal");
+  dismissedStaleKey = modal.dataset.staleKey || "dismissed";
+  modal.classList.remove("open");
+  showToast("Keeping live session active.");
+}
+
+async function archiveFromStalePrompt() {
+  const modal = document.getElementById("staleSessionModal");
+  dismissedStaleKey = modal.dataset.staleKey || "archived";
+  modal.classList.remove("open");
+  const ok = await endSession(true);
+  if (ok) {
+    await startSession();
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Core Campaign Sync & Combat Initiative Bar
 -------------------------------------------------------------------------- */
 
 async function refreshState(silent = false) {
   try {
     const state = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/state`);
     applyState(state);
+    checkStaleSession(state.session_meta);
     if (!silent) showToast("Campaign synced.");
   } catch (e) {
     showToast(`Sync failed: ${e.message}`, 4500);
@@ -167,17 +463,70 @@ function applyState(state) {
     (state.characters || []).map(c => `<option value="${escapeHtml(c.name)}">${escapeHtml(c.name)}</option>`).join("");
   if ([...sel.options].some(o => o.value === prev)) sel.value = prev;
 
+  renderCombatBar(state.combat);
   renderParty(state.characters || []);
   renderBattleGrid(state.active_grid);
   renderLore(state);
   renderWorldMapOverlay();
   warmPortraits(state.characters || []);
 
-  // Keep open character sheet live-updated
   const openSheetCharId = document.getElementById("sheetModal").dataset.charId;
   if (openSheetCharId && document.getElementById("sheetModal").classList.contains("open")) {
     const freshChar = (state.characters || []).find(c => c.char_id === openSheetCharId);
     if (freshChar) renderFullSheet(freshChar);
+  }
+}
+
+function renderCombatBar(combat) {
+  const bar = document.getElementById("combatBar");
+  if (!bar) return;
+  if (!combat || !combat.active || !(combat.combatants || []).length) {
+    bar.classList.remove("active");
+    bar.innerHTML = "";
+    return;
+  }
+
+  const list = combat.combatants || [];
+  const activeIdx = Math.max(0, Math.min(combat.turn_index || 0, list.length - 1));
+  const current = list[activeIdx];
+
+  const chips = list.map((c, idx) => {
+    const activeCls = idx === activeIdx ? "active-turn" : "";
+    const kindCls = c.kind === "enemy" ? "kind-enemy" : "kind-player";
+    const hpStr = c.hp != null ? ` (${c.hp}${c.max_hp ? `/${c.max_hp}` : ""})` : "";
+    return `<span class="init-chip ${kindCls} ${activeCls}">${idx === activeIdx ? "▶ " : ""}<strong>${c.initiative}</strong> ${escapeHtml(c.name)}${hpStr}</span>`;
+  }).join("");
+
+  bar.innerHTML = `
+    <div class="row-wrap between">
+      <strong style="color:var(--gold); font-size:0.8rem;">⚔ ROUND ${combat.round || 1} — ${escapeHtml(current.name)}'s Turn</strong>
+      <div class="row-wrap">
+        <button class="xs gold" onclick="nextCombatTurn()">Next Turn →</button>
+        <button class="xs" onclick="endCombatNow()">End Combat</button>
+      </div>
+    </div>
+    <div class="init-track">${chips}</div>
+  `;
+  bar.classList.add("active");
+}
+
+async function nextCombatTurn() {
+  try {
+    await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/combat/next-turn`, "POST");
+    await refreshState(true);
+  } catch (e) {
+    showToast(`Turn advance failed: ${e.message}`, 4000);
+  }
+}
+
+async function endCombatNow() {
+  if (!confirm("Clear the active combat initiative tracker?")) return;
+  try {
+    await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/combat`, "DELETE");
+    await refreshState(true);
+    showToast("Combat ended.");
+  } catch (e) {
+    showToast(`End combat failed: ${e.message}`, 4000);
   }
 }
 
@@ -209,7 +558,7 @@ async function warmPortraits(chars) {
 }
 
 /* --------------------------------------------------------------------------
-   Table (Chat) & Inline Battle Map Preview
+   Table (Chat), Read-Aloud Button, Undo / Reroll & Inline Grid Preview
 -------------------------------------------------------------------------- */
 
 function appendMessage(role, text, actions = [], extraClass = "", gridSnapshot = null) {
@@ -219,6 +568,8 @@ function appendMessage(role, text, actions = [], extraClass = "", gridSnapshot =
 
   const div = document.createElement("div");
   div.className = `msg ${role} ${extraClass}`.trim();
+  div.dataset.role = role;
+  div.dataset.rawText = text;
 
   let label = role === "model" ? "Dungeon Master" : "Player";
   if (extraClass === "recap") label = `Previously on Session ${(currentState?.campaign?.current_session) || ""}...`;
@@ -247,9 +598,28 @@ function appendMessage(role, text, actions = [], extraClass = "", gridSnapshot =
     `;
   }
 
-  div.innerHTML = `<div class="msg-label">${escapeHtml(label)}</div><div class="msg-body">${renderMarkdown(text)}</div>${gridCardHtml}${toolsHtml}`;
+  const readBtnHtml = role === "model"
+    ? `<button class="xs" onclick="speakMessageCard(this)">🔊 Read</button>`
+    : "";
+
+  div.innerHTML = `
+    <div class="msg-header">
+      <div class="msg-label">${escapeHtml(label)}</div>
+      ${readBtnHtml}
+    </div>
+    <div class="msg-body">${renderMarkdown(text)}</div>
+    ${gridCardHtml}
+    ${toolsHtml}
+  `;
   feed.appendChild(div);
   feed.scrollTop = feed.scrollHeight;
+  return div;
+}
+
+function speakMessageCard(btn) {
+  const card = btn.closest(".msg");
+  if (!card) return;
+  speakText(card.dataset.rawText || card.textContent, btn);
 }
 
 function buildMiniGridSvg(grid) {
@@ -265,8 +635,7 @@ function buildMiniGridSvg(grid) {
   (grid.terrain || []).forEach(t => {
     const pos = parseCoord(t.coord);
     if (!pos) return;
-    const fill = terrainColorHex(t.type);
-    rects += `<rect x="${pos.c * cell + 2}" y="${pos.r * cell + 2}" width="${cell - 4}" height="${cell - 4}" rx="3" fill="${fill}"/>`;
+    rects += `<rect x="${pos.c * cell + 2}" y="${pos.r * cell + 2}" width="${cell - 4}" height="${cell - 4}" rx="3" fill="${terrainColorHex(t.type)}"/>`;
   });
   (grid.tokens || []).forEach(tk => {
     const pos = parseCoord(tk.coord);
@@ -282,6 +651,7 @@ function buildMiniGridSvg(grid) {
 }
 
 async function startSession() {
+  stopSpeech();
   const btn = document.getElementById("btnStartSession");
   btn.disabled = true;
   btn.textContent = "Loading...";
@@ -290,10 +660,15 @@ async function startSession() {
     applyState(data.state);
     const feed = document.getElementById("chatFeed");
     feed.innerHTML = "";
-    appendMessage("model", data.recap, [], "recap");
+    const recapCard = appendMessage("model", data.recap, [], "recap");
     (data.recent_messages || []).forEach(m => appendMessage(m.role, m.text, m.actions_taken || []));
     switchView("chat");
     showToast(`Session ${data.session_number} ready!`);
+    checkStaleSession(data.session_meta || data.state?.session_meta);
+    if (prefs.autoReadDm && recapCard) {
+      const readBtn = recapCard.querySelector("button");
+      speakText(data.recap, readBtn);
+    }
   } catch (e) {
     showToast(`Preload error: ${e.message}`, 4500);
   } finally {
@@ -315,14 +690,15 @@ function handleChatKey(e) {
   }
 }
 
-async function sendChat() {
+async function sendChat(overrideMsg = null, overrideSpeaker = null) {
+  stopSpeech();
   const input = document.getElementById("chatInput");
-  const msg = input.value.trim();
+  const msg = (overrideMsg !== null ? overrideMsg : input.value).trim();
   if (!msg) return;
-  const speaker = document.getElementById("speakerSelect").value || "Party";
+  const speaker = overrideSpeaker || document.getElementById("speakerSelect").value || "Party";
   const btn = document.getElementById("btnSend");
 
-  input.value = "";
+  if (overrideMsg === null) input.value = "";
   appendMessage("user", `[${speaker}]: ${msg}`);
   btn.disabled = true;
   btn.textContent = "...";
@@ -338,11 +714,15 @@ async function sendChat() {
     const data = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/chat`, "POST", {
       speaker,
       message: msg,
-      show_available_actions: false
+      show_available_actions: prefs.actionCoach
     });
     thinking.remove();
-    appendMessage("model", data.dm_reply, data.actions_taken || [], "", data.state?.active_grid || null);
+    const dmCard = appendMessage("model", data.dm_reply, data.actions_taken || [], "", data.state?.active_grid || null);
     if (data.state) applyState(data.state);
+    if (prefs.autoReadDm && dmCard) {
+      const readBtn = dmCard.querySelector("button");
+      speakText(data.dm_reply, readBtn);
+    }
   } catch (e) {
     thinking.remove();
     showToast(`DM turn failed: ${e.message}`, 5000);
@@ -352,8 +732,57 @@ async function sendChat() {
   }
 }
 
-async function endSession() {
-  if (!confirm("End the current session, archive a Markdown recap to Google Drive, and advance to the next session?")) return;
+function _stripLastTurnFromFeed() {
+  const feed = document.getElementById("chatFeed");
+  const nodes = [...feed.querySelectorAll(".msg:not(.recap)")];
+  for (let i = nodes.length - 1; i >= 0; i--) {
+    const role = nodes[i].dataset.role;
+    nodes[i].remove();
+    if (role === "user") break;
+  }
+}
+
+function _parseSpeakerMessage(raw) {
+  const m = /^\[([^\]]+)\]:\s*([\s\S]*)$/.exec(String(raw || "").trim());
+  if (m) return { speaker: m[1].trim(), text: m[2].trim() };
+  return { speaker: "Party", text: String(raw || "").trim() };
+}
+
+async function undoLastTurn(reroll = false) {
+  stopSpeech();
+  const promptText = reroll
+    ? "Undo the last DM reply and regenerate a fresh response for your last action?"
+    : "Undo the last player message and DM reply from the session log?";
+  if (!confirm(promptText)) return;
+
+  try {
+    const res = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/chat/undo`, "POST");
+    _stripLastTurnFromFeed();
+    if (res.state) applyState(res.state);
+
+    const removedUser = (res.removed || []).find(r => r.role === "user");
+    const parsed = removedUser ? _parseSpeakerMessage(removedUser.text) : null;
+
+    if (reroll && parsed && parsed.text) {
+      showToast("Rerolling DM response...");
+      await sendChat(parsed.text, parsed.speaker);
+    } else {
+      if (parsed && parsed.text) {
+        document.getElementById("chatInput").value = parsed.text;
+        document.getElementById("chatInput").focus();
+      }
+      showToast("Last turn undone — your text is back in the input box.", 4500);
+    }
+  } catch (e) {
+    showToast(`Undo failed: ${e.message}`, 4500);
+  }
+}
+
+async function endSession(skipConfirm = false) {
+  if (!skipConfirm && !confirm("End the current session, archive a Markdown recap to Google Drive, and advance to the next session?")) {
+    return false;
+  }
+  stopSpeech();
   const btn = document.getElementById("btnEndSession");
   btn.disabled = true;
   btn.textContent = "Archiving...";
@@ -363,12 +792,181 @@ async function endSession() {
     });
     showToast(`Archived Session ${data.archived_session}: "${data.session_title}"!`, 5500);
     await refreshState(true);
+    return true;
   } catch (e) {
     showToast(`Archive failed: ${e.message}`, 5000);
+    return false;
   } finally {
     btn.disabled = false;
     btn.textContent = "End & Archive";
   }
+}
+
+/* --------------------------------------------------------------------------
+   Digital Dice Tray (On-Demand — Physical Dice Stay Default)
+-------------------------------------------------------------------------- */
+
+function openDiceTray() {
+  renderDiceTray();
+  document.getElementById("diceModal").classList.add("open");
+}
+
+function closeDiceTray() {
+  document.getElementById("diceModal").classList.remove("open");
+}
+
+function selectDie(sides) {
+  diceState.sides = sides;
+  renderDiceTray();
+}
+
+function setDiceMode(mode) {
+  diceState.mode = mode;
+  renderDiceTray();
+}
+
+function renderDiceTray() {
+  document.querySelectorAll(".dice-btn").forEach(b => {
+    b.classList.toggle("selected", Number(b.dataset.sides) === diceState.sides);
+  });
+  document.querySelectorAll(".dice-mode-btn").forEach(b => {
+    b.classList.toggle("gold", b.dataset.mode === diceState.mode);
+  });
+  document.getElementById("diceCount").value = String(diceState.count);
+  document.getElementById("diceMod").value = String(diceState.mod);
+  const canAdv = diceState.sides === 20 && diceState.count === 1;
+  document.getElementById("diceModeRow").style.opacity = canAdv ? "1" : "0.45";
+}
+
+function rollDigitalDice() {
+  diceState.count = Math.max(1, Math.min(20, parseInt(document.getElementById("diceCount").value, 10) || 1));
+  diceState.mod = Math.max(-30, Math.min(50, parseInt(document.getElementById("diceMod").value, 10) || 0));
+  const reason = document.getElementById("diceReason").value.trim();
+
+  const useAdvDis = diceState.sides === 20 && diceState.count === 1 && diceState.mode !== "normal";
+  const rand = s => Math.floor(Math.random() * s) + 1;
+  let rolls = [];
+  let base = 0;
+
+  if (useAdvDis) {
+    const r1 = rand(20), r2 = rand(20);
+    rolls = [r1, r2];
+    base = diceState.mode === "adv" ? Math.max(r1, r2) : Math.min(r1, r2);
+  } else {
+    for (let i = 0; i < diceState.count; i++) rolls.push(rand(diceState.sides));
+    base = rolls.reduce((a, b) => a + b, 0);
+  }
+
+  const total = base + diceState.mod;
+  const modStr = diceState.mod ? fmtSigned(diceState.mod) : "";
+  const modeTag = useAdvDis ? ` ${diceState.mode.toUpperCase()}` : "";
+  const formula = `${diceState.count}d${diceState.sides}${modStr}${modeTag}`;
+  const natNote = (diceState.sides === 20 && diceState.count === 1)
+    ? (base === 20 ? " — NAT 20!" : base === 1 ? " — NAT 1!" : "")
+    : "";
+
+  diceState.lastFormatted = `[Digital Roll${reason ? ` — ${reason}` : ""}: ${formula} → [${rolls.join(", ")}]${modStr} = ${total}${natNote}]`;
+
+  document.getElementById("diceResultBox").innerHTML = `
+    <div class="dice-total">${total}</div>
+    <div class="meta-line" style="white-space:normal;">${escapeHtml(formula)} • Rolls: [${rolls.join(", ")}]${escapeHtml(natNote)}</div>
+  `;
+  document.getElementById("btnDiceInsert").disabled = false;
+  document.getElementById("btnDiceSend").disabled = false;
+}
+
+function insertDiceRoll() {
+  if (!diceState.lastFormatted) rollDigitalDice();
+  const input = document.getElementById("chatInput");
+  input.value = (input.value.trim() ? `${input.value.trim()} ` : "") + diceState.lastFormatted;
+  closeDiceTray();
+  switchView("chat");
+  input.focus();
+}
+
+async function sendDiceRollNow() {
+  if (!diceState.lastFormatted) rollDigitalDice();
+  const payload = diceState.lastFormatted;
+  closeDiceTray();
+  switchView("chat");
+  await sendChat(payload);
+}
+
+/* --------------------------------------------------------------------------
+   Art & Handouts Gallery + Fullscreen Lightbox
+-------------------------------------------------------------------------- */
+
+async function loadGallery() {
+  const listEl = document.getElementById("galleryList");
+  listEl.innerHTML = `<div class="empty">Loading campaign artwork index...</div>`;
+  try {
+    const res = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/art`);
+    galleryItems = res.items || [];
+    renderGallery();
+  } catch (e) {
+    listEl.innerHTML = `<div class="empty">Could not load gallery: ${escapeHtml(e.message)}</div>`;
+  }
+}
+
+function renderGallery() {
+  const listEl = document.getElementById("galleryList");
+  if (!galleryItems.length) {
+    listEl.innerHTML = `<div class="empty">No artwork archived yet. Paint a scene, portrait, or parchment map to build your campaign gallery!</div>`;
+    return;
+  }
+
+  listEl.innerHTML = galleryItems.map(item => {
+    const cached = galleryImageCache[item.art_id];
+    const kindLabel = item.kind === "portrait" ? "Portrait" : item.kind === "world_map" ? "Parchment Map" : "Scene Art";
+    const dateStr = item.created_at ? fmtDateUK(item.created_at) : "";
+    const thumbHtml = cached
+      ? `<img src="${cached}" alt="${escapeHtml(item.title)}" />`
+      : `<span>🖼 Tap to load from Drive</span>`;
+    return `
+      <div class="card">
+        <div class="gallery-thumb" onclick="openGalleryArt('${escapeHtml(item.art_id)}')">${thumbHtml}</div>
+        <div class="row-wrap between">
+          <strong style="color:var(--gold); font-size:0.86rem;">${escapeHtml(item.title || item.filename)}</strong>
+          <span class="badge">${kindLabel}</span>
+        </div>
+        <div class="row-wrap between">
+          <span class="meta-line">${dateStr}${item.session_number ? ` • S${item.session_number}` : ""}</span>
+          <button class="sm gold" onclick="openGalleryArt('${escapeHtml(item.art_id)}')">${cached ? "Fullscreen" : "Load & View"}</button>
+        </div>
+      </div>
+    `;
+  }).join("");
+}
+
+async function openGalleryArt(artId) {
+  const item = galleryItems.find(x => x.art_id === artId) || { art_id: artId, title: "Artwork" };
+  let dataUrl = galleryImageCache[artId];
+  if (!dataUrl) {
+    showToast("Fetching full-res image from Google Drive...", 6000);
+    try {
+      const res = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/art/${encodeURIComponent(artId)}/image`);
+      dataUrl = res.image_data_url;
+      galleryImageCache[artId] = dataUrl;
+      renderGallery();
+    } catch (e) {
+      showToast(`Load failed: ${e.message}`, 4500);
+      return;
+    }
+  }
+  openLightbox(dataUrl, item.title || "Campaign Artwork", item.filename || "artwork.png");
+}
+
+function openLightbox(dataUrl, title, filename = "artwork.png") {
+  document.getElementById("lightboxTitle").textContent = title;
+  document.getElementById("lightboxImg").src = dataUrl;
+  const dl = document.getElementById("lightboxDownload");
+  dl.href = dataUrl;
+  dl.download = filename;
+  document.getElementById("lightboxModal").classList.add("open");
+}
+
+function closeLightbox() {
+  document.getElementById("lightboxModal").classList.remove("open");
 }
 
 /* --------------------------------------------------------------------------
@@ -470,7 +1068,6 @@ function renderBattleGrid(grid) {
   stage.className = "battle-stage";
   stage.style.gridTemplateColumns = `26px repeat(${grid.width}, var(--tile-size))`;
 
-  // Top-left compass corner
   stage.innerHTML = `<div class="grid-hdr" title="North is Up">N↑</div>`;
   for (let c = 0; c < grid.width; c++) {
     stage.innerHTML += `<div class="grid-hdr">${colLabel(c)}</div>`;
@@ -511,10 +1108,7 @@ function renderBattleGrid(grid) {
 
   vp.innerHTML = "";
   vp.appendChild(stage);
-
-  if (selectedTileCoord) {
-    renderTileInspector(selectedTileCoord);
-  }
+  if (selectedTileCoord) renderTileInspector(selectedTileCoord);
 }
 
 function inspectTile(coord) {
@@ -701,7 +1295,7 @@ function downloadGridPng() {
 }
 
 /* --------------------------------------------------------------------------
-   Party Overview Cards + Full Live 5e Character Sheet Drawer
+   Party Overview Cards + Full Live 5e Character Sheet Modal
 -------------------------------------------------------------------------- */
 
 function renderParty(chars) {
@@ -814,7 +1408,9 @@ function renderFullSheet(c) {
 
   document.getElementById("sheetContent").innerHTML = `
     <div class="sheet-hero">
-      <div class="sheet-portrait">${portrait ? `<img src="${portrait}" alt="${escapeHtml(c.name)}" />` : initials}</div>
+      <div class="sheet-portrait" ${portrait ? `style="cursor:pointer;" onclick="openLightbox(portraitCache['${escapeHtml(c.char_id)}'], '${escapeHtml(c.name)}')"` : ""}>
+        ${portrait ? `<img src="${portrait}" alt="${escapeHtml(c.name)}" />` : initials}
+      </div>
       <div style="flex:1; min-width:200px;">
         <div class="row-wrap between">
           <h2 style="color:var(--gold); font-size:1.3rem;">${escapeHtml(c.name)}</h2>
@@ -993,7 +1589,7 @@ async function saveCharacter() {
 }
 
 /* --------------------------------------------------------------------------
-   Interactive Parchment World Map (Zoom, Crimson Party Flag, Trail & Pins)
+   Interactive Parchment World Map
 -------------------------------------------------------------------------- */
 
 function setWorldZoom(z) {
@@ -1025,14 +1621,13 @@ async function loadWorldMapView(forceReload = false) {
     ? `Party at: ${wm.location_label} (${wm.party_x}%, ${wm.party_y}%)`
     : "Drop official maps into Drive/Maps/ or generate a parchment map below.";
 
-  // Load Drive Maps/ folder file list for the switcher
   try {
     const listRes = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/world-map/files?drive_subpath=${encodeURIComponent(config.driveSubpath)}`);
     worldFilesCache = listRes.files || [];
     const sel = document.getElementById("worldMapSelect");
     sel.innerHTML = `<option value="">-- Select Drive Map (${worldFilesCache.length}) --</option>` +
       worldFilesCache.map(f => `<option value="${escapeHtml(f.file_id)}" ${wm?.drive_file_id === f.file_id ? "selected" : ""}>${escapeHtml(f.name)}</option>`).join("");
-  } catch { /* ignore if offline */ }
+  } catch { /* ignore */ }
 
   const activeFileId = wm?.drive_file_id || "";
   if (!activeFileId) {
@@ -1085,7 +1680,6 @@ function renderWorldMapOverlay() {
     ? `Party at: ${wm.location_label} (${wm.party_x}%, ${wm.party_y}%)`
     : "Tap 'Move Flag / Pin' to place the party on the map.";
 
-  // Dotted travel trail
   const trail = wm.trail || [];
   if (trail.length >= 2) {
     const pts = trail.map(p => `${p.x},${p.y}`).join(" ");
@@ -1096,9 +1690,7 @@ function renderWorldMapOverlay() {
 
   let html = "";
   (wm.pins || []).forEach(pin => {
-    html += `
-      <div class="map-pin" style="left:${pin.x}%; top:${pin.y}%;" title="${escapeHtml(pin.label)}" onclick="inspectWorldPin(event, '${escapeHtml(pin.pin_id)}')">✦</div>
-    `;
+    html += `<div class="map-pin" style="left:${pin.x}%; top:${pin.y}%;" title="${escapeHtml(pin.label)}" onclick="inspectWorldPin(event, '${escapeHtml(pin.pin_id)}')">✦</div>`;
   });
 
   if (wm.party_x != null && wm.party_y != null) {
@@ -1218,7 +1810,7 @@ async function generateParchmentMap() {
 }
 
 /* --------------------------------------------------------------------------
-   Pinch-to-Zoom Touch Support (iPhone & iPad)
+   Pinch-to-Zoom Touch Support
 -------------------------------------------------------------------------- */
 
 function attachPinchZoom(elementId, onScale) {
@@ -1303,6 +1895,7 @@ async function generateSceneArt() {
       use_grid_layout: true,
       drive_subpath: config.driveSubpath
     });
+    galleryImageCache[data.art_id] = data.image_data_url;
     const feed = document.getElementById("chatFeed");
     const card = document.createElement("div");
     card.className = "msg model";
@@ -1313,8 +1906,8 @@ async function generateSceneArt() {
     ].filter(Boolean).join(" • ");
     card.innerHTML = `
       <div class="msg-label">🎨 Scene Art — ${escapeHtml(data.title)}</div>
-      <img src="${data.image_data_url}" alt="${escapeHtml(data.title)}" style="width:100%; border-radius:8px; margin:6px 0;" />
-      <div class="meta-line">${escapeHtml(metaBadges)}</div>
+      <img src="${data.image_data_url}" alt="${escapeHtml(data.title)}" style="width:100%; border-radius:8px; margin:6px 0; cursor:pointer;" onclick="openLightbox(this.src, '${escapeHtml(data.title)}', '${escapeHtml(data.filename || "scene.png")}')" />
+      <div class="meta-line">${escapeHtml(metaBadges)} • Tap image for fullscreen</div>
     `;
     feed.appendChild(card);
     feed.scrollTop = feed.scrollHeight;
@@ -1335,6 +1928,7 @@ async function generatePortrait(charId, charName) {
       drive_subpath: config.driveSubpath
     });
     portraitCache[charId] = data.image_data_url;
+    galleryImageCache[data.art_id] = data.image_data_url;
     await refreshState(true);
     switchView("chat");
     const feed = document.getElementById("chatFeed");
@@ -1342,7 +1936,7 @@ async function generatePortrait(charId, charName) {
     card.className = "msg model";
     card.innerHTML = `
       <div class="msg-label">🎨 Character Portrait — ${escapeHtml(charName)}</div>
-      <img src="${data.image_data_url}" alt="${escapeHtml(charName)}" style="width:100%; max-width:340px; border-radius:8px; margin:6px 0;" />
+      <img src="${data.image_data_url}" alt="${escapeHtml(charName)}" style="width:100%; max-width:340px; border-radius:8px; margin:6px 0; cursor:pointer;" onclick="openLightbox(this.src, '${escapeHtml(charName)} — Portrait', '${escapeHtml(data.filename || "portrait.png")}')" />
       <div class="meta-line">${data.drive_saved ? "Saved to Drive/Art/Portraits" : escapeHtml(data.drive_error)}</div>
     `;
     feed.appendChild(card);
@@ -1358,6 +1952,12 @@ async function generatePortrait(charId, charName) {
 -------------------------------------------------------------------------- */
 
 window.addEventListener("DOMContentLoaded", () => {
+  updateCoachUi();
+  refreshVoices();
+  if ("speechSynthesis" in window) {
+    window.speechSynthesis.onvoiceschanged = refreshVoices;
+  }
+
   attachPinchZoom("battleViewport", ratio => setBattleZoom(battleTileSize * ratio));
   attachPinchZoom("worldViewport", ratio => setWorldZoom(worldZoom * ratio));
 

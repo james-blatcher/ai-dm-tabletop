@@ -11,7 +11,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/png" href="./icon-512.png" />
   <link rel="apple-touch-icon" href="./icon-512.png" />
-  <link rel="stylesheet" href="./styles.css?v=10.0" />
+  <link rel="stylesheet" href="./styles.css?v=11.0" />
 </head>
 <body data-view="chat">
 
@@ -19,7 +19,10 @@
   <div class="brand-wrap">
     <img class="brand-icon" src="./icon-512.png" alt="AI DM" onerror="this.style.display='none'" />
     <div class="title-wrap">
-      <h1 id="campTitle">AI Dungeon Master</h1>
+      <div class="title-row">
+        <span id="syncDot" class="sync-dot" onclick="manualSyncNow()" title="Live Co-Op Sync (tap to sync now)"></span>
+        <h1 id="campTitle">AI Dungeon Master</h1>
+      </div>
       <div class="meta-line" id="campMeta">Tap Settings to enter your PIN</div>
     </div>
   </div>
@@ -39,6 +42,8 @@
     <div id="chatFeed" class="chat-feed">
       <div class="empty">Tap <strong>Start / Recap</strong> to load your session opening and recent history.</div>
     </div>
+
+    <div id="coopBusyBar" class="coop-busy-bar"></div>
 
     <div class="composer">
       <div class="quick-chips">
@@ -65,14 +70,14 @@
   <section class="pane-side">
     <div class="side-tabs-desktop">
       <button class="active" data-side="grid" onclick="setSideTab('grid')">⚔ Battle Grid</button>
-      <button data-side="world" onclick="setSideTab('world')">🗺 World Map</button>
+      <button data-side="world" onclick="setSideTab('world')">🗺 Maps</button>
       <button data-side="party" onclick="setSideTab('party')">🛡 Party</button>
       <button data-side="gallery" onclick="setSideTab('gallery')">🖼 Gallery</button>
       <button data-side="lore" onclick="setSideTab('lore')">📖 Lore &amp; NPCs</button>
     </div>
 
     <div class="side-panels">
-      <!-- BATTLE GRID PANEL -->
+      <!-- BATTLE GRID PANEL (MICRO SCALE) -->
       <div id="panel-grid" class="panel active">
         <div class="map-toolbar">
           <div>
@@ -96,32 +101,37 @@
         <div id="tileInspector" class="tile-inspector"></div>
       </div>
 
-      <!-- PARCHMENT WORLD MAP PANEL -->
+      <!-- DUAL-SCALE MAPS PANEL (MACRO WORLD + MID-SCALE STREET/DISTRICT) -->
       <div id="panel-world" class="panel">
+        <div id="mapScaleTabs" class="subtab-bar">
+          <button class="active" data-scale="macro" onclick="setMapScale('macro')">🌍 World / Region</button>
+          <button data-scale="local" onclick="setMapScale('local')">🏘 Street / District</button>
+        </div>
+
         <div class="map-toolbar">
           <div>
             <strong id="worldTitle" style="color:var(--gold);">Parchment World Map</strong>
             <div id="worldSub" class="meta-line">Pinch or use − / + to zoom.</div>
           </div>
           <div class="row-wrap">
-            <button class="sm" onclick="setWorldZoom(worldZoom - 0.25)">−</button>
+            <button class="sm" onclick="setWorldZoom(mapCache[activeMapScale].zoom - 0.25)">−</button>
             <span id="worldZoomLbl" class="meta-line">100%</span>
-            <button class="sm" onclick="setWorldZoom(worldZoom + 0.25)">+</button>
+            <button class="sm" onclick="setWorldZoom(mapCache[activeMapScale].zoom + 0.25)">+</button>
             <button class="sm" onclick="setWorldZoom(1.0)">Fit</button>
             <button class="sm gold" id="btnPlaceFlag" onclick="toggleWorldPlaceMode()">🚩 Move Flag / Pin</button>
           </div>
         </div>
 
         <div class="row-wrap">
-          <select id="worldMapSelect" onchange="selectDriveWorldMap()" style="flex:1; min-width:190px; padding:7px 10px; font-size:0.84rem;">
+          <select id="worldMapSelect" onchange="selectDriveMap()" style="flex:1; min-width:190px; padding:7px 10px; font-size:0.84rem;">
             <option value="">-- Select Drive Map --</option>
           </select>
-          <button class="sm gold" id="btnGenWorldMap" onclick="generateParchmentMap()">🗺 Paint Parchment Map</button>
-          <button class="sm" onclick="loadWorldMapView(true)">↻</button>
+          <button class="sm gold" id="btnGenWorldMap" onclick="generateScaleMap()">🗺 Paint World Map</button>
+          <button class="sm" onclick="loadMapView(true)">↻</button>
         </div>
 
         <div id="worldViewport" class="world-viewport">
-          <div class="empty" style="padding:20px;">Open this tab to unroll your campaign parchment map.</div>
+          <div class="empty" style="padding:20px;">Open this tab to unroll your campaign map.</div>
         </div>
 
         <div id="worldPinList" class="card-grid"></div>
@@ -171,7 +181,7 @@
         <div class="row-wrap between">
           <div>
             <strong style="color:var(--gold);">Art &amp; Handouts Gallery</strong>
-            <div class="meta-line">Archived scenes, portraits, NPCs &amp; parchment maps from Google Drive.</div>
+            <div class="meta-line">Archived scenes, portraits, NPCs &amp; maps from Google Drive.</div>
           </div>
           <button class="sm" onclick="loadGallery()">↻ Refresh</button>
         </div>
@@ -188,7 +198,6 @@
           <button data-loretab="books" onclick="setLoreSubtab('books')">📖 Summary &amp; Books</button>
         </div>
 
-        <!-- SUB-TAB 1: DYNAMIC NPC DIRECTORY -->
         <div id="lore-sub-npcs" class="subpanel active">
           <div class="row-wrap between">
             <strong style="color:var(--gold);">Notable NPCs (Tap for Full Dossier)</strong>
@@ -199,7 +208,6 @@
           </div>
         </div>
 
-        <!-- SUB-TAB 2: QUEST LOG -->
         <div id="lore-sub-quests" class="subpanel">
           <strong style="color:var(--gold);">Active &amp; Completed Quests</strong>
           <div id="questList" class="card-grid">
@@ -207,7 +215,6 @@
           </div>
         </div>
 
-        <!-- SUB-TAB 3: ROLLING SUMMARY & RULEBOOK SEARCH -->
         <div id="lore-sub-books" class="subpanel">
           <div class="card">
             <strong style="color:var(--gold);">Search Indexed Rulebooks &amp; Campaign Book</strong>
@@ -237,7 +244,7 @@
 <nav class="bottom-nav">
   <button class="active" data-view="chat" onclick="switchView('chat')"><span class="nav-ico">💬</span>Table</button>
   <button data-view="grid" onclick="switchView('grid')"><span class="nav-ico">⚔</span>Grid</button>
-  <button data-view="world" onclick="switchView('world')"><span class="nav-ico">🗺</span>World</button>
+  <button data-view="world" onclick="switchView('world')"><span class="nav-ico">🗺</span>Maps</button>
   <button data-view="party" onclick="switchView('party')"><span class="nav-ico">🛡</span>Party</button>
   <button data-view="lore" onclick="switchView('lore')"><span class="nav-ico">📖</span>Lore</button>
 </nav>
@@ -360,9 +367,13 @@
       </div>
     </div>
 
-    <!-- TABLETOP OPTIONS, NPC PORTRAITS & DM READ-ALOUD -->
+    <!-- TABLETOP OPTIONS, CO-OP SYNC, NPC PORTRAITS & DM READ-ALOUD -->
     <div class="settings-section">
-      <h3>Tabletop, NPC Art &amp; DM Read-Aloud</h3>
+      <h3>Co-Op Sync, NPC Art &amp; DM Read-Aloud</h3>
+      <label class="toggle-row">
+        <span><strong>Live Co-Op Sync</strong> (auto-updates every 3s for remote players)</span>
+        <input id="cfgCoopSync" type="checkbox" checked />
+      </label>
       <label class="toggle-row">
         <span><strong>Auto-Paint NPC Portraits</strong> (paints notable NPCs as you meet them)</span>
         <input id="cfgAutoPaintNpc" type="checkbox" checked />
@@ -416,6 +427,6 @@
 </div>
 
 <div id="toast"></div>
-<script src="./app.js?v=10.0"></script>
+<script src="./app.js?v=11.0"></script>
 </body>
 </html>

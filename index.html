@@ -3,413 +3,49 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#1a141a" />
+  <meta name="theme-color" content="#18141b" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="AI DM" />
   <title>AI Dungeon Master</title>
   <link rel="manifest" href="./manifest.json" />
-  <style>
-    :root {
-      --bg: #0e0c0f;
-      --surface: #18141b;
-      --surface-2: #221c26;
-      --border: #332a3a;
-      --text: #ece7ef;
-      --muted: #a498ad;
-      --gold: #d9a441;
-      --crimson: #c93b4b;
-      --emerald: #34a870;
-      --sky: #4a90d9;
-      --radius: 12px;
-    }
-
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    html, body {
-      height: 100%;
-      background: var(--bg);
-      color: var(--text);
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      line-height: 1.5;
-      -webkit-font-smoothing: antialiased;
-    }
-
-    body {
-      display: flex;
-      flex-direction: column;
-      max-width: 1100px;
-      margin: 0 auto;
-      padding-top: env(safe-area-inset-top);
-      padding-bottom: env(safe-area-inset-bottom);
-    }
-
-    /* Header */
-    header {
-      background: var(--surface);
-      border-bottom: 1px solid var(--border);
-      padding: 12px 16px;
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-    }
-    .title-wrap h1 {
-      font-size: 1.05rem;
-      color: var(--gold);
-      letter-spacing: 0.02em;
-    }
-    .meta-line {
-      font-size: 0.78rem;
-      color: var(--muted);
-    }
-    .header-actions {
-      display: flex;
-      gap: 8px;
-      flex-wrap: wrap;
-    }
-
-    button {
-      background: var(--surface-2);
-      color: var(--text);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 8px 12px;
-      font-size: 0.85rem;
-      font-weight: 600;
-      cursor: pointer;
-      transition: background 0.15s, border-color 0.15s;
-    }
-    button:hover { border-color: var(--gold); }
-    button:disabled { opacity: 0.5; cursor: not-allowed; }
-    button.primary {
-      background: var(--crimson);
-      border-color: var(--crimson);
-      color: #fff;
-    }
-    button.gold {
-      background: #3a2d14;
-      border-color: var(--gold);
-      color: var(--gold);
-    }
-    button.sm { padding: 4px 8px; font-size: 0.75rem; }
-
-    /* Tabs */
-    nav.tabs {
-      display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      background: var(--surface);
-      border-bottom: 1px solid var(--border);
-    }
-    nav.tabs button {
-      border: none;
-      border-radius: 0;
-      background: transparent;
-      padding: 11px 6px;
-      color: var(--muted);
-      border-bottom: 2px solid transparent;
-      font-size: 0.85rem;
-    }
-    nav.tabs button.active {
-      color: var(--gold);
-      border-bottom-color: var(--gold);
-      background: rgba(217, 164, 65, 0.06);
-    }
-
-    /* Main panels */
-    main {
-      flex: 1;
-      overflow-y: auto;
-      padding: 14px 16px;
-      display: flex;
-      flex-direction: column;
-    }
-    .panel { display: none; flex-direction: column; gap: 14px; height: 100%; }
-    .panel.active { display: flex; }
-
-    /* Chat */
-    .chat-feed {
-      flex: 1;
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
-      overflow-y: auto;
-      padding-bottom: 12px;
-    }
-    .msg {
-      padding: 12px 14px;
-      border-radius: var(--radius);
-      border: 1px solid var(--border);
-      max-width: 92%;
-      font-size: 0.94rem;
-    }
-    .msg.model {
-      align-self: flex-start;
-      background: var(--surface);
-      border-left: 3px solid var(--gold);
-    }
-    .msg.user {
-      align-self: flex-end;
-      background: #281b2d;
-      border-color: #4b3157;
-    }
-    .msg.recap {
-      align-self: stretch;
-      max-width: 100%;
-      background: linear-gradient(135deg, #211820, #17131a);
-      border: 1px solid var(--gold);
-    }
-    .msg-label {
-      font-size: 0.72rem;
-      text-transform: uppercase;
-      letter-spacing: 0.06em;
-      color: var(--gold);
-      margin-bottom: 4px;
-      font-weight: 700;
-    }
-    .msg-body p { margin-bottom: 8px; }
-    .msg-body p:last-child { margin-bottom: 0; }
-    .msg-body ul { margin: 6px 0 6px 18px; }
-
-    details.tool-log {
-      margin-top: 10px;
-      background: var(--bg);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 6px 10px;
-      font-size: 0.78rem;
-      color: var(--muted);
-    }
-    details.tool-log summary {
-      cursor: pointer;
-      color: var(--gold);
-      font-weight: 600;
-    }
-    details.tool-log ul { margin: 6px 0 2px 16px; }
-
-    .composer {
-      border-top: 1px solid var(--border);
-      padding-top: 10px;
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-      background: var(--bg);
-    }
-    .composer-row {
-      display: flex;
-      gap: 8px;
-      align-items: flex-end;
-    }
-    select, input, textarea {
-      background: var(--surface);
-      color: var(--text);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 10px 12px;
-      font-size: 16px; /* Prevents iOS Safari auto-zoom */
-      font-family: inherit;
-    }
-    textarea {
-      flex: 1;
-      resize: vertical;
-      min-height: 46px;
-      max-height: 150px;
-    }
-    .quick-chips {
-      display: flex;
-      gap: 6px;
-      flex-wrap: wrap;
-    }
-
-    /* Cards & Grids */
-    .card-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
-      gap: 12px;
-    }
-    .card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 14px;
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-    }
-    .card-head {
-      display: flex;
-      justify-content: space-between;
-      align-items: baseline;
-      gap: 8px;
-    }
-    .card-head h3 { font-size: 1rem; color: var(--gold); }
-    .badge {
-      display: inline-block;
-      background: var(--surface-2);
-      border: 1px solid var(--border);
-      border-radius: 999px;
-      padding: 2px 8px;
-      font-size: 0.74rem;
-      color: var(--text);
-    }
-    .badge.cond { border-color: var(--crimson); color: #ff99a4; }
-    .hp-bar-wrap {
-      background: var(--bg);
-      border-radius: 6px;
-      height: 10px;
-      overflow: hidden;
-      border: 1px solid var(--border);
-    }
-    .hp-bar-fill {
-      height: 100%;
-      background: var(--emerald);
-      transition: width 0.25s;
-    }
-    .hp-bar-fill.low { background: var(--crimson); }
-    .hp-bar-fill.mid { background: var(--gold); }
-
-    /* Tactical Grid */
-    .grid-scroll {
-      overflow: auto;
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      background: var(--surface);
-      padding: 12px;
-    }
-    table.tac-grid {
-      border-collapse: collapse;
-      margin: 0 auto;
-    }
-    table.tac-grid th {
-      font-size: 0.72rem;
-      color: var(--muted);
-      padding: 4px 6px;
-      text-align: center;
-    }
-    table.tac-grid td {
-      width: 56px;
-      height: 56px;
-      min-width: 56px;
-      border: 1px solid var(--border);
-      background: #141118;
-      vertical-align: middle;
-      text-align: center;
-      padding: 3px;
-      font-size: 0.7rem;
-      position: relative;
-    }
-    table.tac-grid td.has-terrain { background: #23202a; }
-    .cell-coord {
-      position: absolute;
-      top: 2px;
-      left: 3px;
-      font-size: 0.58rem;
-      color: #5b5163;
-    }
-    .terrain-lbl {
-      font-size: 0.65rem;
-      color: var(--muted);
-      display: block;
-      line-height: 1.1;
-    }
-    .token-pill {
-      display: inline-block;
-      padding: 2px 5px;
-      border-radius: 6px;
-      font-weight: 700;
-      font-size: 0.68rem;
-      line-height: 1.15;
-      margin-top: 2px;
-      cursor: pointer;
-    }
-    .token-player { background: rgba(52, 168, 112, 0.25); border: 1px solid var(--emerald); color: #b8f5d6; }
-    .token-enemy { background: rgba(201, 59, 75, 0.28); border: 1px solid var(--crimson); color: #ffc2c9; }
-    .token-npc { background: rgba(217, 164, 65, 0.22); border: 1px solid var(--gold); color: #f7dfb0; }
-
-    /* Modal & Toast */
-    .modal-backdrop {
-      position: fixed;
-      inset: 0;
-      background: rgba(0, 0, 0, 0.75);
-      display: none;
-      align-items: center;
-      justify-content: center;
-      padding: 16px;
-      z-index: 50;
-    }
-    .modal-backdrop.open { display: flex; }
-    .modal {
-      background: var(--surface);
-      border: 1px solid var(--gold);
-      border-radius: var(--radius);
-      padding: 18px;
-      width: 100%;
-      max-width: 460px;
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
-      max-height: 90vh;
-      overflow-y: auto;
-    }
-    .field { display: flex; flex-direction: column; gap: 4px; }
-    .field label { font-size: 0.8rem; color: var(--muted); font-weight: 600; }
-
-    #toast {
-      position: fixed;
-      bottom: calc(16px + env(safe-area-inset-bottom));
-      left: 50%;
-      transform: translateX(-50%);
-      background: var(--surface-2);
-      border: 1px solid var(--gold);
-      color: var(--text);
-      padding: 10px 16px;
-      border-radius: 999px;
-      font-size: 0.85rem;
-      display: none;
-      z-index: 100;
-      max-width: 90vw;
-      text-align: center;
-    }
-    .empty { color: var(--muted); font-size: 0.9rem; padding: 12px 0; }
-    .row-wrap { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-  </style>
+  <link rel="icon" type="image/png" href="./icon-512.png" />
+  <link rel="apple-touch-icon" href="./icon-512.png" />
+  <link rel="stylesheet" href="./styles.css" />
 </head>
-<body>
+<body data-view="chat">
 
-<header>
-  <div class="title-wrap">
-    <h1 id="campTitle">AI Dungeon Master</h1>
-    <div class="meta-line" id="campMeta">Not connected — tap Settings to enter your PIN</div>
+<header class="topbar">
+  <div class="brand-wrap">
+    <img class="brand-icon" src="./icon-512.png" alt="AI DM" onerror="this.style.display='none'" />
+    <div class="title-wrap">
+      <h1 id="campTitle">AI Dungeon Master</h1>
+      <div class="meta-line" id="campMeta">Tap Settings to enter your PIN</div>
+    </div>
   </div>
   <div class="header-actions">
-    <button class="gold" id="btnStartSession" onclick="startSession()">Start / Recap</button>
-    <button id="btnEndSession" onclick="endSession()">End &amp; Archive</button>
-    <button onclick="openSettings()">⚙ Settings</button>
+    <button class="gold sm" id="btnStartSession" onclick="startSession()">Start / Recap</button>
+    <button class="sm" id="btnEndSession" onclick="endSession()">End &amp; Archive</button>
+    <button class="sm" onclick="openSettings()" title="Settings">⚙</button>
   </div>
 </header>
 
-<nav class="tabs">
-  <button class="active" data-tab="chat" onclick="switchTab('chat')">Table</button>
-  <button data-tab="party" onclick="switchTab('party')">Party</button>
-  <button data-tab="grid" onclick="switchTab('grid')">Grid</button>
-  <button data-tab="lore" onclick="switchTab('lore')">Lore &amp; Rules</button>
-</nav>
-
-<main>
-  <!-- TABLE / CHAT TAB -->
-  <section id="tab-chat" class="panel active">
+<div class="app-shell">
+  <!-- LEFT PANE (ALWAYS VISIBLE ON LAPTOP/IPAD, TAB 1 ON IPHONE) -->
+  <section class="pane-chat">
     <div id="chatFeed" class="chat-feed">
-      <div class="empty">Tap <strong>Start / Recap</strong> to open the current session and load your party's latest recap.</div>
+      <div class="empty">Tap <strong>Start / Recap</strong> to load your session opening and recent history.</div>
     </div>
 
     <div class="composer">
       <div class="quick-chips">
         <button class="sm" onclick="fillPrompt('We inspect the room carefully. What stands out?')">Inspect room</button>
-        <button class="sm" onclick="fillPrompt('Can you set up a 5ft tactical grid for this area so we can place our minis?')">Request grid</button>
+        <button class="sm" onclick="fillPrompt('Set up a 5ft tactical grid for this area so we can place our minis.')">Request grid</button>
         <button class="sm" onclick="fillPrompt('We take a short rest and tend our wounds.')">Short rest</button>
         <button class="sm gold" id="btnSceneArt" onclick="generateSceneArt()">🎨 Illustrate Scene</button>
       </div>
       <div class="composer-row">
-        <select id="speakerSelect" aria-label="Speaker" style="max-width: 130px;">
+        <select id="speakerSelect" aria-label="Speaker" style="max-width: 120px;">
           <option value="Party">Party</option>
         </select>
         <textarea id="chatInput" rows="1" placeholder="Declare your action..." onkeydown="handleChatKey(event)"></textarea>
@@ -418,97 +54,164 @@
     </div>
   </section>
 
-  <!-- PARTY TAB -->
-  <section id="tab-party" class="panel">
-    <div class="row-wrap" style="justify-content: space-between;">
-      <strong style="color: var(--gold);">Party Sheets (Live Firestore)</strong>
-      <div class="row-wrap">
-        <button class="sm" onclick="refreshState()">↻ Refresh</button>
-        <button class="sm gold" onclick="toggleAddChar()">+ Add Character</button>
-      </div>
+  <!-- RIGHT WORKSPACE PANE (SPLIT-SCREEN ON LAPTOP/IPAD, TABS 2-5 ON IPHONE) -->
+  <section class="pane-side">
+    <div class="side-tabs-desktop">
+      <button class="active" data-side="grid" onclick="setSideTab('grid')">⚔ Battle Grid</button>
+      <button data-side="world" onclick="setSideTab('world')">🗺 World Map</button>
+      <button data-side="party" onclick="setSideTab('party')">🛡 Party</button>
+      <button data-side="lore" onclick="setSideTab('lore')">📖 Lore &amp; Rules</button>
     </div>
 
-    <div id="addCharForm" class="card" style="display:none;">
-      <strong style="color: var(--gold);">Create / Update Character</strong>
-      <div class="row-wrap">
-        <input id="cName" placeholder="Name (e.g. Lyra)" style="flex:1; min-width:140px;" />
-        <input id="cClass" placeholder="Class (e.g. Paladin)" style="flex:1; min-width:140px;" />
+    <div class="side-panels">
+      <!-- BATTLE GRID PANEL -->
+      <div id="panel-grid" class="panel active">
+        <div class="map-toolbar">
+          <div>
+            <strong id="gridTitle" style="color:var(--gold);">Battle Grid</strong>
+            <div id="gridSub" class="meta-line">Pinch or tap − / + to zoom.</div>
+          </div>
+          <div class="row-wrap">
+            <button class="sm" onclick="setBattleZoom(battleTileSize - 10)">−</button>
+            <span id="gridZoomLbl" class="meta-line">100%</span>
+            <button class="sm" onclick="setBattleZoom(battleTileSize + 10)">+</button>
+            <button class="sm" onclick="fitBattleGrid()">Fit</button>
+            <button class="sm gold" onclick="downloadGridPng()">Save PNG</button>
+            <button class="sm" onclick="refreshState()">↻</button>
+          </div>
+        </div>
+
+        <div id="battleViewport" class="map-viewport">
+          <div class="empty">Loading battle map...</div>
+        </div>
+
+        <div id="tileInspector" class="tile-inspector"></div>
       </div>
-      <div class="row-wrap">
-        <input id="cLevel" type="number" placeholder="Level" value="1" style="width:85px;" />
-        <input id="cHp" type="number" placeholder="Max HP" value="12" style="width:95px;" />
-        <input id="cAc" type="number" placeholder="AC" value="15" style="width:85px;" />
-        <input id="cGold" type="number" placeholder="Gold" value="15" style="width:95px;" />
+
+      <!-- PARCHMENT WORLD MAP PANEL -->
+      <div id="panel-world" class="panel">
+        <div class="map-toolbar">
+          <div>
+            <strong id="worldTitle" style="color:var(--gold);">Parchment World Map</strong>
+            <div id="worldSub" class="meta-line">Pinch or use − / + to zoom.</div>
+          </div>
+          <div class="row-wrap">
+            <button class="sm" onclick="setWorldZoom(worldZoom - 0.25)">−</button>
+            <span id="worldZoomLbl" class="meta-line">100%</span>
+            <button class="sm" onclick="setWorldZoom(worldZoom + 0.25)">+</button>
+            <button class="sm" onclick="setWorldZoom(1.0)">Fit</button>
+            <button class="sm gold" id="btnPlaceFlag" onclick="toggleWorldPlaceMode()">🚩 Move Flag / Pin</button>
+          </div>
+        </div>
+
+        <div class="row-wrap">
+          <select id="worldMapSelect" onchange="selectDriveWorldMap()" style="flex:1; min-width:190px; padding:7px 10px; font-size:0.84rem;">
+            <option value="">-- Select Drive Map --</option>
+          </select>
+          <button class="sm gold" id="btnGenWorldMap" onclick="generateParchmentMap()">🗺 Paint Parchment Map</button>
+          <button class="sm" onclick="loadWorldMapView(true)">↻</button>
+        </div>
+
+        <div id="worldViewport" class="world-viewport">
+          <div class="empty" style="padding:20px;">Open this tab to unroll your campaign parchment map.</div>
+        </div>
+
+        <div id="worldPinList" class="card-grid"></div>
       </div>
-      <div class="row-wrap">
-        <input id="cSlots1" type="number" placeholder="L1 Slots" value="0" style="width:100px;" />
-        <input id="cSlots2" type="number" placeholder="L2 Slots" value="0" style="width:100px;" />
-        <input id="cSlots3" type="number" placeholder="L3 Slots" value="0" style="width:100px;" />
+
+      <!-- PARTY OVERVIEW PANEL -->
+      <div id="panel-party" class="panel">
+        <div class="row-wrap between">
+          <strong style="color:var(--gold);">Party Overview (Tap Any Hero for Full Sheet)</strong>
+          <div class="row-wrap">
+            <button class="sm" onclick="refreshState()">↻ Sync</button>
+            <button class="sm gold" onclick="toggleAddChar()">+ Add Character</button>
+          </div>
+        </div>
+
+        <div id="addCharForm" class="card" style="display:none;">
+          <strong style="color:var(--gold);">Create / Update Character</strong>
+          <div class="row-wrap">
+            <input id="cName" placeholder="Name (e.g. Lyra)" style="flex:1; min-width:130px;" />
+            <input id="cRace" placeholder="Race (e.g. Elf)" style="flex:1; min-width:110px;" />
+            <input id="cClass" placeholder="Class (e.g. Paladin)" style="flex:1; min-width:130px;" />
+          </div>
+          <div class="row-wrap">
+            <input id="cLevel" type="number" placeholder="Level" value="1" style="width:82px;" />
+            <input id="cHp" type="number" placeholder="Max HP" value="12" style="width:92px;" />
+            <input id="cAc" type="number" placeholder="AC" value="15" style="width:82px;" />
+            <input id="cGold" type="number" placeholder="Gold" value="15" style="width:92px;" />
+          </div>
+          <div class="row-wrap">
+            <input id="cSlots1" type="number" placeholder="L1 Slots" value="0" style="width:96px;" />
+            <input id="cSlots2" type="number" placeholder="L2 Slots" value="0" style="width:96px;" />
+            <input id="cSlots3" type="number" placeholder="L3 Slots" value="0" style="width:96px;" />
+          </div>
+          <input id="cInv" placeholder="Starting inventory (comma-separated)" />
+          <input id="cVis" placeholder="Visual appearance (for portraits &amp; scene art)" />
+          <div class="row-wrap">
+            <button class="primary" onclick="saveCharacter()">Save Character</button>
+            <button onclick="toggleAddChar()">Cancel</button>
+          </div>
+        </div>
+
+        <div id="partyList" class="card-grid"></div>
       </div>
-      <input id="cInv" placeholder="Starting inventory (comma-separated)" />
-      <input id="cVis" placeholder="Visual appearance (for portraits &amp; scene art)" />
-      <div class="row-wrap">
-        <button class="primary" onclick="saveCharacter()">Save Character</button>
-        <button onclick="toggleAddChar()">Cancel</button>
+
+      <!-- LORE & RULES PANEL -->
+      <div id="panel-lore" class="panel">
+        <div class="card">
+          <strong style="color:var(--gold);">Search Indexed Rulebooks &amp; Campaign Book</strong>
+          <div class="row-wrap">
+            <input id="bookQuery" placeholder="e.g. Goblin stats, Grappled condition, Elfsong Tavern..." style="flex:1; min-width:180px;" onkeydown="if(event.key==='Enter') searchBooks()" />
+            <select id="bookScope" style="padding:8px;">
+              <option value="all">All Books</option>
+              <option value="core_rules">Core Rules</option>
+              <option value="campaign">Adventure</option>
+            </select>
+            <button class="gold" id="btnSearchBooks" onclick="searchBooks()">Search</button>
+          </div>
+          <div id="bookAnswer" class="empty" style="padding:4px 0 0;"></div>
+        </div>
+
+        <div class="card">
+          <strong style="color:var(--gold);">Rolling Campaign Summary</strong>
+          <div id="masterSummary" class="empty">No summary recorded yet.</div>
+        </div>
+
+        <div class="card-grid">
+          <div class="card">
+            <strong style="color:var(--gold);">Known NPCs</strong>
+            <div id="npcList" class="empty">None logged yet.</div>
+          </div>
+          <div class="card">
+            <strong style="color:var(--gold);">Quests</strong>
+            <div id="questList" class="empty">None logged yet.</div>
+          </div>
+        </div>
       </div>
     </div>
-
-    <div id="partyList" class="card-grid"></div>
   </section>
+</div>
 
-  <!-- TACTICAL GRID TAB -->
-  <section id="tab-grid" class="panel">
-    <div class="row-wrap" style="justify-content: space-between;">
-      <div>
-        <strong id="gridTitle" style="color: var(--gold);">Tactical Grid</strong>
-        <div id="gridSub" class="meta-line">Tap any token on the map to move it or adjust HP.</div>
-      </div>
-      <button class="sm" onclick="refreshState()">↻ Refresh</button>
-    </div>
-    <div id="gridContainer" class="grid-scroll">
-      <div class="empty">No active combat grid yet.</div>
-    </div>
-    <div id="gridLegend" class="card-grid"></div>
-  </section>
+<!-- IPHONE BOTTOM NAVIGATION -->
+<nav class="bottom-nav">
+  <button class="active" data-view="chat" onclick="switchView('chat')"><span class="nav-ico">💬</span>Table</button>
+  <button data-view="grid" onclick="switchView('grid')"><span class="nav-ico">⚔</span>Grid</button>
+  <button data-view="world" onclick="switchView('world')"><span class="nav-ico">🗺</span>World</button>
+  <button data-view="party" onclick="switchView('party')"><span class="nav-ico">🛡</span>Party</button>
+  <button data-view="lore" onclick="switchView('lore')"><span class="nav-ico">📖</span>Lore</button>
+</nav>
 
-  <!-- LORE & RULES TAB -->
-  <section id="tab-lore" class="panel">
-    <div class="card">
-      <strong style="color: var(--gold);">Search Indexed Rulebooks &amp; Campaign Book</strong>
-      <div class="row-wrap">
-        <input id="bookQuery" placeholder="e.g. Goblin stats, Grappled condition, Elfsong Tavern..." style="flex:1; min-width:200px;" onkeydown="if(event.key==='Enter') searchBooks()" />
-        <select id="bookScope">
-          <option value="all">All Books</option>
-          <option value="core_rules">Core Rules</option>
-          <option value="campaign">Adventure Book</option>
-        </select>
-        <button class="gold" id="btnSearchBooks" onclick="searchBooks()">Search</button>
-      </div>
-      <div id="bookAnswer" class="empty" style="padding:4px 0 0;"></div>
-    </div>
-
-    <div class="card">
-      <strong style="color: var(--gold);">Rolling Campaign Summary</strong>
-      <div id="masterSummary" class="empty">No summary recorded yet.</div>
-    </div>
-
-    <div class="card-grid">
-      <div class="card">
-        <strong style="color: var(--gold);">Known NPCs</strong>
-        <div id="npcList" class="empty">None logged yet.</div>
-      </div>
-      <div class="card">
-        <strong style="color: var(--gold);">Quests</strong>
-        <div id="questList" class="empty">None logged yet.</div>
-      </div>
-    </div>
-  </section>
-</main>
+<!-- FULL LIVE 5E CHARACTER SHEET MODAL -->
+<div id="sheetModal" class="modal-backdrop" onclick="if(event.target===this) closeCharacterSheet()">
+  <div class="modal sheet-modal" id="sheetContent"></div>
+</div>
 
 <!-- SETTINGS MODAL -->
-<div id="settingsModal" class="modal-backdrop">
+<div id="settingsModal" class="modal-backdrop" onclick="if(event.target===this) closeSettings()">
   <div class="modal">
-    <h2 style="color: var(--gold); font-size: 1.1rem;">Connection Settings</h2>
+    <h2 style="color:var(--gold); font-size:1.1rem;">Connection Settings</h2>
     <div class="field">
       <label for="cfgUrl">Cloud Run API URL</label>
       <input id="cfgUrl" type="url" />
@@ -525,7 +228,7 @@
       <label for="cfgDrive">Google Drive Campaign Subpath</label>
       <input id="cfgDrive" type="text" />
     </div>
-    <div class="row-wrap" style="justify-content: flex-end; margin-top: 6px;">
+    <div class="row-wrap" style="justify-content:flex-end; margin-top:6px;">
       <button onclick="closeSettings()">Cancel</button>
       <button class="primary" onclick="saveSettings()">Save &amp; Connect</button>
     </div>
@@ -533,539 +236,6 @@
 </div>
 
 <div id="toast"></div>
-
-<script>
-  const DEFAULTS = {
-    apiUrl: "https://james-niall-ai-dnd-287440827217.europe-west1.run.app",
-    apiPin: "",
-    campaignId: "descent_into_avernus_01",
-    driveSubpath: "Campaigns/Descent_into_Avernus_01_Main"
-  };
-
-  let config = loadConfig();
-  let currentState = null;
-
-  function loadConfig() {
-    return {
-      apiUrl: (localStorage.getItem("aidm_url") || DEFAULTS.apiUrl).replace(/\/+$/, ""),
-      apiPin: localStorage.getItem("aidm_pin") || "",
-      campaignId: localStorage.getItem("aidm_camp") || DEFAULTS.campaignId,
-      driveSubpath: localStorage.getItem("aidm_drive") || DEFAULTS.driveSubpath
-    };
-  }
-
-  function showToast(msg, ms = 3200) {
-    const el = document.getElementById("toast");
-    el.textContent = msg;
-    el.style.display = "block";
-    clearTimeout(el._timer);
-    el._timer = setTimeout(() => { el.style.display = "none"; }, ms);
-  }
-
-  function escapeHtml(str) {
-    return String(str || "")
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;")
-      .replace(/'/g, "&#39;");
-  }
-
-  function renderMarkdown(text) {
-    let safe = escapeHtml(text);
-    safe = safe.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
-    safe = safe.replace(/\*(.+?)\*/g, "<em>$1</em>");
-    const blocks = safe.split(/\n{2,}/);
-    return blocks.map(b => {
-      const lines = b.split("\n");
-      if (lines.every(l => /^\s*[-*]\s+/.test(l))) {
-        return "<ul>" + lines.map(l => `<li>${l.replace(/^\s*[-*]\s+/, "")}</li>`).join("") + "</ul>";
-      }
-      return `<p>${lines.join("<br>")}</p>`;
-    }).join("");
-  }
-
-  async function apiFetch(path, method = "GET", body = null) {
-    if (!config.apiPin) {
-      openSettings();
-      throw new Error("Please enter your API PIN in Settings first.");
-    }
-    const opts = {
-      method,
-      headers: {
-        "Content-Type": "application/json",
-        "X-API-PIN": config.apiPin
-      }
-    };
-    if (body !== null) opts.body = JSON.stringify(body);
-    const res = await fetch(`${config.apiUrl}${path}`, opts);
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      throw new Error(data.detail || `HTTP ${res.status}`);
-    }
-    return data;
-  }
-
-  function switchTab(name) {
-    document.querySelectorAll("nav.tabs button").forEach(b => b.classList.toggle("active", b.dataset.tab === name));
-    document.querySelectorAll("main .panel").forEach(p => p.classList.toggle("active", p.id === `tab-${name}`));
-  }
-
-  function openSettings() {
-    document.getElementById("cfgUrl").value = config.apiUrl;
-    document.getElementById("cfgPin").value = config.apiPin;
-    document.getElementById("cfgCamp").value = config.campaignId;
-    document.getElementById("cfgDrive").value = config.driveSubpath;
-    document.getElementById("settingsModal").classList.add("open");
-  }
-
-  function closeSettings() {
-    document.getElementById("settingsModal").classList.remove("open");
-  }
-
-  async function saveSettings() {
-    config = {
-      apiUrl: document.getElementById("cfgUrl").value.trim().replace(/\/+$/, ""),
-      apiPin: document.getElementById("cfgPin").value.trim(),
-      campaignId: document.getElementById("cfgCamp").value.trim(),
-      driveSubpath: document.getElementById("cfgDrive").value.trim()
-    };
-    localStorage.setItem("aidm_url", config.apiUrl);
-    localStorage.setItem("aidm_pin", config.apiPin);
-    localStorage.setItem("aidm_camp", config.campaignId);
-    localStorage.setItem("aidm_drive", config.driveSubpath);
-    closeSettings();
-    await refreshState();
-  }
-
-  async function refreshState() {
-    try {
-      const state = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/state`);
-      applyState(state);
-      showToast("Campaign state synced.");
-    } catch (e) {
-      showToast(`Sync failed: ${e.message}`, 4500);
-    }
-  }
-
-  function applyState(state) {
-    currentState = state;
-    const camp = state.campaign || {};
-    document.getElementById("campTitle").textContent = camp.name || config.campaignId;
-    document.getElementById("campMeta").textContent =
-      `Session ${camp.current_session || 1} • ${camp.active_location || "Unknown location"} • ${camp.world_clock || "Day 1"}`;
-
-    // Populate speaker dropdown
-    const sel = document.getElementById("speakerSelect");
-    const prev = sel.value;
-    sel.innerHTML = `<option value="Party">Party</option>` +
-      (state.characters || []).map(c => `<option value="${escapeHtml(c.name)}">${escapeHtml(c.name)}</option>`).join("");
-    if ([...sel.options].some(o => o.value === prev)) sel.value = prev;
-
-    renderParty(state.characters || []);
-    renderGrid(state.active_grid);
-    renderLore(state);
-  }
-
-  function appendMessage(role, text, actions = [], extraClass = "") {
-    const feed = document.getElementById("chatFeed");
-    const empty = feed.querySelector(".empty");
-    if (empty) empty.remove();
-
-    const div = document.createElement("div");
-    div.className = `msg ${role} ${extraClass}`.trim();
-
-    let label = role === "model" ? "Dungeon Master" : "Player";
-    if (extraClass === "recap") label = `Previously on Session ${(currentState?.campaign?.current_session) || ""}...`;
-
-    let toolsHtml = "";
-    if (actions && actions.length) {
-      const items = actions.map(a => `<li><strong>${escapeHtml(a.tool)}:</strong> ${escapeHtml(a.summary)}</li>`).join("");
-      toolsHtml = `<details class="tool-log"><summary>🎲 DM Tool Log (${actions.length})</summary><ul>${items}</ul></details>`;
-    }
-
-    div.innerHTML = `<div class="msg-label">${escapeHtml(label)}</div><div class="msg-body">${renderMarkdown(text)}</div>${toolsHtml}`;
-    feed.appendChild(div);
-    feed.scrollTop = feed.scrollHeight;
-  }
-
-  async function startSession() {
-    const btn = document.getElementById("btnStartSession");
-    btn.disabled = true;
-    btn.textContent = "Loading...";
-    try {
-      const data = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/session/start`, "POST");
-      applyState(data.state);
-      const feed = document.getElementById("chatFeed");
-      feed.innerHTML = "";
-      appendMessage("model", data.recap, [], "recap");
-      (data.recent_messages || []).forEach(m => appendMessage(m.role, m.text, m.actions_taken || []));
-      switchTab("chat");
-      showToast(`Session ${data.session_number} ready!`);
-    } catch (e) {
-      showToast(`Preload error: ${e.message}`, 4500);
-    } finally {
-      btn.disabled = false;
-      btn.textContent = "Start / Recap";
-    }
-  }
-
-  function fillPrompt(text) {
-    const input = document.getElementById("chatInput");
-    input.value = text;
-    input.focus();
-  }
-
-  function handleChatKey(e) {
-    if (e.key === "Enter" && !e.shiftKey && window.innerWidth > 768) {
-      e.preventDefault();
-      sendChat();
-    }
-  }
-
-  async function sendChat() {
-    const input = document.getElementById("chatInput");
-    const msg = input.value.trim();
-    if (!msg) return;
-    const speaker = document.getElementById("speakerSelect").value || "Party";
-    const btn = document.getElementById("btnSend");
-
-    input.value = "";
-    appendMessage("user", `[${speaker}]: ${msg}`);
-    btn.disabled = true;
-    btn.textContent = "...";
-
-    const feed = document.getElementById("chatFeed");
-    const thinking = document.createElement("div");
-    thinking.className = "msg model";
-    thinking.innerHTML = `<div class="msg-label">Dungeon Master</div><div class="meta-line">Consulting rulebooks &amp; rolling dice...</div>`;
-    feed.appendChild(thinking);
-    feed.scrollTop = feed.scrollHeight;
-
-    try {
-      const data = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/chat`, "POST", {
-        speaker,
-        message: msg
-      });
-      thinking.remove();
-      appendMessage("model", data.dm_reply, data.actions_taken || []);
-      if (data.state) applyState(data.state);
-    } catch (e) {
-      thinking.remove();
-      showToast(`DM turn failed: ${e.message}`, 5000);
-    } finally {
-      btn.disabled = false;
-      btn.textContent = "Send";
-    }
-  }
-
-  async function endSession() {
-    if (!confirm("End the current session, archive a Markdown recap to Google Drive, and advance to the next session?")) return;
-    const btn = document.getElementById("btnEndSession");
-    btn.disabled = true;
-    btn.textContent = "Archiving...";
-    try {
-      const data = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/session/end`, "POST", {
-        drive_subpath: config.driveSubpath
-      });
-      showToast(`Archived Session ${data.archived_session}: "${data.session_title}" to Google Drive!`, 6000);
-      await refreshState();
-    } catch (e) {
-      showToast(`Archive failed: ${e.message}`, 5000);
-    } finally {
-      btn.disabled = false;
-      btn.textContent = "End & Archive";
-    }
-  }
-
-  /* PARTY RENDER & ACTIONS */
-  function renderParty(chars) {
-    const el = document.getElementById("partyList");
-    if (!chars.length) {
-      el.innerHTML = `<div class="empty">No characters yet. Tap <strong>+ Add Character</strong> to build your party.</div>`;
-      return;
-    }
-    el.innerHTML = chars.map(c => {
-      const pct = Math.max(0, Math.min(100, Math.round((c.hp / Math.max(1, c.max_hp)) * 100)));
-      const hpClass = pct <= 25 ? "low" : pct <= 55 ? "mid" : "";
-      const slots = Object.entries(c.spell_slots || {}).sort(([a], [b]) => Number(a) - Number(b))
-        .map(([lvl, s]) => `<span class="badge">L${lvl}: ${s.current}/${s.max}</span>`).join(" ");
-      const conds = (c.conditions || []).map(x => `<span class="badge cond">${escapeHtml(x)}</span>`).join(" ");
-      const inv = (c.inventory || []).map(x => `<span class="badge">${escapeHtml(x)}</span>`).join(" ");
-
-      return `
-        <div class="card">
-          <div class="card-head">
-            <h3>${escapeHtml(c.name)}</h3>
-            <span class="badge">Lvl ${c.level || 1} ${escapeHtml(c.char_class || "")}</span>
-          </div>
-          <div class="row-wrap" style="justify-content:space-between; font-size:0.85rem;">
-            <span><strong>HP:</strong> ${c.hp}/${c.max_hp}</span>
-            <span><strong>AC:</strong> ${c.ac || 10}</span>
-            <span><strong>Gold:</strong> ${c.gold || 0} gp</span>
-            <span><strong>XP:</strong> ${c.xp || 0}</span>
-          </div>
-          <div class="hp-bar-wrap"><div class="hp-bar-fill ${hpClass}" style="width:${pct}%"></div></div>
-          <div class="row-wrap">
-            <button class="sm" onclick="nudgeChar('${escapeHtml(c.char_id)}', {hp_delta:-5})">-5 HP</button>
-            <button class="sm" onclick="nudgeChar('${escapeHtml(c.char_id)}', {hp_delta:-1})">-1</button>
-            <button class="sm" onclick="nudgeChar('${escapeHtml(c.char_id)}', {hp_delta:1})">+1</button>
-            <button class="sm" onclick="nudgeChar('${escapeHtml(c.char_id)}', {hp_delta:5})">+5 HP</button>
-            <button class="sm gold" onclick="nudgeChar('${escapeHtml(c.char_id)}', {hp_delta:999, restore_all_slots:true})">Long Rest</button>
-            <button class="sm" onclick="generatePortrait('${escapeHtml(c.char_id)}', '${escapeHtml(c.name)}')">🎨 Portrait</button>
-          </div>
-          ${slots ? `<div class="row-wrap"><span class="meta-line">Slots:</span> ${slots}</div>` : ""}
-          ${conds ? `<div class="row-wrap"><span class="meta-line">Conditions:</span> ${conds}</div>` : ""}
-          <div class="row-wrap"><span class="meta-line">Gear:</span> ${inv || "<span class='meta-line'>Empty</span>"}</div>
-        </div>
-      `;
-    }).join("");
-  }
-
-  async function nudgeChar(charId, delta) {
-    try {
-      await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/characters/${encodeURIComponent(charId)}`, "PATCH", delta);
-      await refreshState();
-    } catch (e) {
-      showToast(`Update failed: ${e.message}`, 4000);
-    }
-  }
-
-  function toggleAddChar() {
-    const f = document.getElementById("addCharForm");
-    f.style.display = f.style.display === "none" ? "flex" : "none";
-  }
-
-  async function saveCharacter() {
-    const name = document.getElementById("cName").value.trim();
-    if (!name) return showToast("Character name is required.");
-    const charId = name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
-    const maxHp = parseInt(document.getElementById("cHp").value, 10) || 10;
-    const spellSlots = {};
-    [["1", "cSlots1"], ["2", "cSlots2"], ["3", "cSlots3"]].forEach(([lvl, id]) => {
-      const n = parseInt(document.getElementById(id).value, 10) || 0;
-      if (n > 0) spellSlots[lvl] = { current: n, max: n };
-    });
-    const inv = document.getElementById("cInv").value.split(",").map(s => s.trim()).filter(Boolean);
-
-    try {
-      await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/characters`, "POST", {
-        char_id: charId,
-        name,
-        char_class: document.getElementById("cClass").value.trim() || "Adventurer",
-        level: parseInt(document.getElementById("cLevel").value, 10) || 1,
-        hp: maxHp,
-        max_hp: maxHp,
-        ac: parseInt(document.getElementById("cAc").value, 10) || 10,
-        gold: parseInt(document.getElementById("cGold").value, 10) || 0,
-        xp: 0,
-        spell_slots: spellSlots,
-        inventory: inv,
-        conditions: [],
-        visual_description: document.getElementById("cVis").value.trim()
-      });
-      toggleAddChar();
-      await refreshState();
-      showToast(`Saved ${name}!`);
-    } catch (e) {
-      showToast(`Save failed: ${e.message}`, 4500);
-    }
-  }
-
-  /* TACTICAL GRID RENDER & TOKEN MOVE */
-  function colLabel(idx) {
-    let label = "";
-    let n = idx;
-    while (n >= 0) {
-      label = String.fromCharCode(65 + (n % 26)) + label;
-      n = Math.floor(n / 26) - 1;
-    }
-    return label;
-  }
-
-  function renderGrid(grid) {
-    const container = document.getElementById("gridContainer");
-    const legend = document.getElementById("gridLegend");
-    if (!grid || !grid.width || !grid.height) {
-      document.getElementById("gridTitle").textContent = "Tactical Grid";
-      container.innerHTML = `<div class="empty">No active combat grid yet. Ask the DM to set up a grid when combat or room exploration begins.</div>`;
-      legend.innerHTML = "";
-      return;
-    }
-
-    document.getElementById("gridTitle").textContent = `${grid.room_name || "Active Encounter"} (${grid.width}×${grid.height} squares • 5ft/sq)`;
-    const terrainMap = {};
-    (grid.terrain || []).forEach(t => { terrainMap[String(t.coord || "").toUpperCase()] = t; });
-    const tokenMap = {};
-    (grid.tokens || []).forEach(tk => {
-      const key = String(tk.coord || "").toUpperCase();
-      if (!tokenMap[key]) tokenMap[key] = [];
-      tokenMap[key].push(tk);
-    });
-
-    let html = `<table class="tac-grid"><thead><tr><th></th>`;
-    for (let c = 0; c < grid.width; c++) html += `<th>${colLabel(c)}</th>`;
-    html += `</tr></thead><tbody>`;
-
-    for (let r = 1; r <= grid.height; r++) {
-      html += `<tr><th>${r}</th>`;
-      for (let c = 0; c < grid.width; c++) {
-        const coord = `${colLabel(c)}${r}`;
-        const ter = terrainMap[coord];
-        const tks = tokenMap[coord] || [];
-        const terHtml = ter ? `<span class="terrain-lbl">${escapeHtml(ter.label || ter.type)}</span>` : "";
-        const tkHtml = tks.map(tk => {
-          const kindCls = tk.kind === "enemy" ? "token-enemy" : tk.kind === "player" ? "token-player" : "token-npc";
-          const hpTxt = tk.hp !== null && tk.hp !== undefined ? ` (${tk.hp})` : "";
-          return `<span class="token-pill ${kindCls}" onclick="promptMoveToken('${escapeHtml(tk.token_id)}','${escapeHtml(tk.name)}','${coord}')">${escapeHtml(tk.name)}${hpTxt}</span>`;
-        }).join("<br>");
-        html += `<td class="${ter ? "has-terrain" : ""}"><span class="cell-coord">${coord}</span>${terHtml}${tkHtml}</td>`;
-      }
-      html += `</tr>`;
-    }
-    html += `</tbody></table>`;
-    container.innerHTML = html;
-
-    const tkList = (grid.tokens || []).map(tk =>
-      `<div><strong>${escapeHtml(tk.coord)}</strong> — ${escapeHtml(tk.name)} (${escapeHtml(tk.kind)}${tk.hp != null ? `, HP ${tk.hp}` : ""})</div>`
-    ).join("") || "<div class='meta-line'>No tokens placed.</div>";
-
-    const terList = (grid.terrain || []).map(t =>
-      `<div><strong>${escapeHtml(t.coord)}</strong> — ${escapeHtml(t.label || t.type)}</div>`
-    ).join("") || "<div class='meta-line'>Open floor.</div>";
-
-    legend.innerHTML = `
-      <div class="card"><strong style="color:var(--gold);">Miniatures / Tokens</strong>${tkList}</div>
-      <div class="card"><strong style="color:var(--gold);">Terrain &amp; Tiles</strong>${terList}</div>
-    `;
-  }
-
-  async function promptMoveToken(tokenId, name, currentCoord) {
-    const nextCoord = prompt(`Move ${name} (currently at ${currentCoord}) to new square (e.g. D4), or leave blank to keep position:`, currentCoord);
-    if (nextCoord === null) return;
-    const hpStr = prompt(`HP change for ${name} (e.g. -6 for damage, 0 for none, or type REMOVE to delete token):`, "0");
-    if (hpStr === null) return;
-
-    const remove = hpStr.trim().toUpperCase() === "REMOVE";
-    const hpDelta = remove ? 0 : (parseInt(hpStr, 10) || 0);
-    try {
-      await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/grid/token`, "PATCH", {
-        token_id: tokenId,
-        coord: nextCoord.trim().toUpperCase() || null,
-        hp_delta: hpDelta,
-        remove
-      });
-      await refreshState();
-      showToast(`Updated ${name}.`);
-    } catch (e) {
-      showToast(`Grid update failed: ${e.message}`, 4500);
-    }
-  }
-
-  /* LORE & BOOK SEARCH */
-  function renderLore(state) {
-    const summary = state.campaign?.master_summary;
-    document.getElementById("masterSummary").innerHTML = summary ? renderMarkdown(summary) : "No rolling summary recorded yet.";
-
-    const npcs = state.npcs || [];
-    document.getElementById("npcList").innerHTML = npcs.length
-      ? npcs.map(n => `<p><strong>${escapeHtml(n.name || n.entity_id)}</strong> (${escapeHtml(n.status || "Unknown")}): ${escapeHtml(n.notes || "")}</p>`).join("")
-      : "No NPCs logged yet.";
-
-    const quests = state.quests || [];
-    document.getElementById("questList").innerHTML = quests.length
-      ? quests.map(q => `<p><strong>${escapeHtml(q.name || q.entity_id)}</strong> [${escapeHtml(q.status || "Active")}]: ${escapeHtml(q.notes || "")}</p>`).join("")
-      : "No quests logged yet.";
-  }
-
-  async function searchBooks() {
-    const query = document.getElementById("bookQuery").value.trim();
-    if (!query) return;
-    const scope = document.getElementById("bookScope").value;
-    const btn = document.getElementById("btnSearchBooks");
-    const out = document.getElementById("bookAnswer");
-    btn.disabled = true;
-    out.textContent = "Searching indexed D&D library...";
-    try {
-      const data = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/search-books`, "POST", { query, scope });
-      const srcs = (data.sources || []).map(s => `<span class="badge">${escapeHtml(s)}</span>`).join(" ");
-      out.innerHTML = `<div class="msg-body">${renderMarkdown(data.answer || "No answer returned.")}</div>` +
-        (srcs ? `<div class="row-wrap" style="margin-top:8px;">${srcs}</div>` : "");
-    } catch (e) {
-      out.textContent = `Search failed: ${e.message}`;
-    } finally {
-      btn.disabled = false;
-    }
-  }
-
-  /* STAGE 5: SCENE ART & CHARACTER PORTRAITS */
-  async function generateSceneArt() {
-    const custom = prompt("Leave blank to illustrate the latest DM scene automatically, or type a custom visual prompt:", "");
-    if (custom === null) return;
-    const btn = document.getElementById("btnSceneArt");
-    btn.disabled = true;
-    btn.textContent = "🎨 Painting...";
-    try {
-      const data = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/art/scene`, "POST", {
-        prompt: custom.trim(),
-        aspect_ratio: "16:9",
-        include_party: true,
-        drive_subpath: config.driveSubpath
-      });
-      const feed = document.getElementById("chatFeed");
-      const card = document.createElement("div");
-      card.className = "msg model";
-      const driveNote = data.drive_saved
-        ? `Saved to Drive (${escapeHtml(data.filename)})`
-        : `Generated (Drive warning: ${escapeHtml(data.drive_error || "not saved")})`;
-      card.innerHTML = `
-        <div class="msg-label">🎨 Scene Art — ${escapeHtml(data.title)}</div>
-        <img src="${data.image_data_url}" alt="${escapeHtml(data.title)}" style="width:100%; border-radius:8px; margin:6px 0;" />
-        <div class="meta-line">${driveNote}</div>
-      `;
-      feed.appendChild(card);
-      feed.scrollTop = feed.scrollHeight;
-      showToast(data.drive_saved ? "Scene painted & archived to Drive!" : "Scene painted (check Drive bridge).");
-    } catch (e) {
-      showToast(`Art failed: ${e.message}`, 5000);
-    } finally {
-      btn.disabled = false;
-      btn.textContent = "🎨 Illustrate Scene";
-    }
-  }
-
-  async function generatePortrait(charId, charName) {
-    showToast(`Painting portrait for ${charName}...`, 8000);
-    try {
-      const data = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/art/portrait/${encodeURIComponent(charId)}`, "POST", {
-        aspect_ratio: "1:1",
-        drive_subpath: config.driveSubpath
-      });
-      switchTab("chat");
-      const feed = document.getElementById("chatFeed");
-      const card = document.createElement("div");
-      card.className = "msg model";
-      card.innerHTML = `
-        <div class="msg-label">🎨 Character Portrait — ${escapeHtml(charName)}</div>
-        <img src="${data.image_data_url}" alt="${escapeHtml(charName)}" style="width:100%; max-width:360px; border-radius:8px; margin:6px 0;" />
-        <div class="meta-line">${data.drive_saved ? "Saved to Drive/Art/Portraits" : escapeHtml(data.drive_error)}</div>
-      `;
-      feed.appendChild(card);
-      feed.scrollTop = feed.scrollHeight;
-      showToast(`${charName}'s portrait is ready!`);
-    } catch (e) {
-      showToast(`Portrait failed: ${e.message}`, 5000);
-    }
-  }
-
-  /* BOOT */
-  window.addEventListener("DOMContentLoaded", () => {
-    if (!config.apiPin) {
-      openSettings();
-    } else {
-      refreshState();
-    }
-  });
-</script>
+<script src="./app.js"></script>
 </body>
 </html>

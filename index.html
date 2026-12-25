@@ -11,7 +11,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/png" href="./icon-512.png" />
   <link rel="apple-touch-icon" href="./icon-512.png" />
-  <link rel="stylesheet" href="./styles.css?v=9.1" />
+  <link rel="stylesheet" href="./styles.css?v=10.0" />
 </head>
 <body data-view="chat">
 
@@ -34,7 +34,6 @@
 <div class="app-shell">
   <!-- LEFT PANE (ALWAYS VISIBLE ON LAPTOP/IPAD, TAB 1 ON IPHONE) -->
   <section class="pane-chat">
-    <!-- PINNED COMBAT INITIATIVE BAR (AUTO-SHOWS DURING COMBAT) -->
     <div id="combatBar" class="combat-bar"></div>
 
     <div id="chatFeed" class="chat-feed">
@@ -69,7 +68,7 @@
       <button data-side="world" onclick="setSideTab('world')">🗺 World Map</button>
       <button data-side="party" onclick="setSideTab('party')">🛡 Party</button>
       <button data-side="gallery" onclick="setSideTab('gallery')">🖼 Gallery</button>
-      <button data-side="lore" onclick="setSideTab('lore')">📖 Lore &amp; Rules</button>
+      <button data-side="lore" onclick="setSideTab('lore')">📖 Lore &amp; NPCs</button>
     </div>
 
     <div class="side-panels">
@@ -172,7 +171,7 @@
         <div class="row-wrap between">
           <div>
             <strong style="color:var(--gold);">Art &amp; Handouts Gallery</strong>
-            <div class="meta-line">Archived scenes, portraits &amp; parchment maps from Google Drive.</div>
+            <div class="meta-line">Archived scenes, portraits, NPCs &amp; parchment maps from Google Drive.</div>
           </div>
           <button class="sm" onclick="loadGallery()">↻ Refresh</button>
         </div>
@@ -181,35 +180,52 @@
         </div>
       </div>
 
-      <!-- LORE & RULES PANEL -->
+      <!-- LORE, NPCS & RULES PANEL (WITH SUB-TABS) -->
       <div id="panel-lore" class="panel">
-        <div class="card">
-          <strong style="color:var(--gold);">Search Indexed Rulebooks &amp; Campaign Book</strong>
-          <div class="row-wrap">
-            <input id="bookQuery" placeholder="e.g. Goblin stats, Grappled condition, Elfsong Tavern..." style="flex:1; min-width:180px;" onkeydown="if(event.key==='Enter') searchBooks()" />
-            <select id="bookScope" style="padding:8px;">
-              <option value="all">All Books</option>
-              <option value="core_rules">Core Rules</option>
-              <option value="campaign">Adventure</option>
-            </select>
-            <button class="gold" id="btnSearchBooks" onclick="searchBooks()">Search</button>
-          </div>
-          <div id="bookAnswer" class="empty" style="padding:4px 0 0;"></div>
+        <div id="loreSubtabs" class="subtab-bar">
+          <button class="active" data-loretab="npcs" onclick="setLoreSubtab('npcs')">🎭 NPCs<span id="npcCountBadge"></span></button>
+          <button data-loretab="quests" onclick="setLoreSubtab('quests')">📜 Quests<span id="questCountBadge"></span></button>
+          <button data-loretab="books" onclick="setLoreSubtab('books')">📖 Summary &amp; Books</button>
         </div>
 
-        <div class="card">
-          <strong style="color:var(--gold);">Rolling Campaign Summary</strong>
-          <div id="masterSummary" class="empty">No summary recorded yet.</div>
+        <!-- SUB-TAB 1: DYNAMIC NPC DIRECTORY -->
+        <div id="lore-sub-npcs" class="subpanel active">
+          <div class="row-wrap between">
+            <strong style="color:var(--gold);">Notable NPCs (Tap for Full Dossier)</strong>
+            <button class="sm" onclick="refreshState()">↻ Sync</button>
+          </div>
+          <div id="npcList" class="card-grid">
+            <div class="empty">No notable NPCs logged yet.</div>
+          </div>
         </div>
 
-        <div class="card-grid">
-          <div class="card">
-            <strong style="color:var(--gold);">Known NPCs</strong>
-            <div id="npcList" class="empty">None logged yet.</div>
+        <!-- SUB-TAB 2: QUEST LOG -->
+        <div id="lore-sub-quests" class="subpanel">
+          <strong style="color:var(--gold);">Active &amp; Completed Quests</strong>
+          <div id="questList" class="card-grid">
+            <div class="empty">No quests logged yet.</div>
           </div>
+        </div>
+
+        <!-- SUB-TAB 3: ROLLING SUMMARY & RULEBOOK SEARCH -->
+        <div id="lore-sub-books" class="subpanel">
           <div class="card">
-            <strong style="color:var(--gold);">Quests</strong>
-            <div id="questList" class="empty">None logged yet.</div>
+            <strong style="color:var(--gold);">Search Indexed Rulebooks &amp; Campaign Book</strong>
+            <div class="row-wrap">
+              <input id="bookQuery" placeholder="e.g. Goblin stats, Grappled condition, Elfsong Tavern..." style="flex:1; min-width:180px;" onkeydown="if(event.key==='Enter') searchBooks()" />
+              <select id="bookScope" style="padding:8px;">
+                <option value="all">All Books</option>
+                <option value="core_rules">Core Rules</option>
+                <option value="campaign">Adventure</option>
+              </select>
+              <button class="gold" id="btnSearchBooks" onclick="searchBooks()">Search</button>
+            </div>
+            <div id="bookAnswer" class="empty" style="padding:4px 0 0;"></div>
+          </div>
+
+          <div class="card">
+            <strong style="color:var(--gold);">Rolling Campaign Summary</strong>
+            <div id="masterSummary" class="empty">No summary recorded yet.</div>
           </div>
         </div>
       </div>
@@ -229,6 +245,11 @@
 <!-- FULL LIVE 5E CHARACTER SHEET MODAL -->
 <div id="sheetModal" class="modal-backdrop" onclick="if(event.target===this) closeCharacterSheet()">
   <div class="modal sheet-modal" id="sheetContent"></div>
+</div>
+
+<!-- FULL DYNAMIC NPC DOSSIER MODAL -->
+<div id="npcModal" class="modal-backdrop" onclick="if(event.target===this) closeNpcDossier()">
+  <div class="modal sheet-modal" id="npcModalContent"></div>
 </div>
 
 <!-- DIGITAL DICE TRAY MODAL -->
@@ -311,10 +332,10 @@
 
 <!-- SETTINGS, CAMPAIGN SWITCHER & READ-ALOUD MODAL -->
 <div id="settingsModal" class="modal-backdrop" onclick="if(event.target===this) closeSettings()">
-  <div class="modal">
+  <form class="modal" onsubmit="saveSettings(event)">
     <div class="row-wrap between">
       <h2 style="color:var(--gold); font-size:1.1rem;">⚙ Tabletop Settings</h2>
-      <button class="sm" onclick="closeSettings()">✕</button>
+      <button type="button" class="sm" onclick="closeSettings()">✕</button>
     </div>
 
     <!-- CAMPAIGN SWITCHER -->
@@ -324,7 +345,7 @@
         <select id="cfgCampSelect" onchange="onSelectSavedCampaign()" style="flex:1; min-width:180px; padding:8px; font-size:0.86rem;">
           <option value="">-- Loading saved campaigns... --</option>
         </select>
-        <button class="sm gold" onclick="toggleNewCampaignForm()">+ New</button>
+        <button type="button" class="sm gold" onclick="toggleNewCampaignForm()">+ New</button>
       </div>
 
       <div id="newCampForm" class="card" style="display:none; padding:10px;">
@@ -333,15 +354,19 @@
         <input id="newCampId" placeholder="Campaign ID slug (optional, auto-filled)" />
         <input id="newCampStyle" placeholder="Art Style (default: dark fantasy oil painting)" />
         <div class="row-wrap">
-          <button class="sm primary" onclick="createNewCampaign()">Create Campaign</button>
-          <button class="sm" onclick="toggleNewCampaignForm()">Cancel</button>
+          <button type="button" class="sm primary" onclick="createNewCampaign()">Create Campaign</button>
+          <button type="button" class="sm" onclick="toggleNewCampaignForm()">Cancel</button>
         </div>
       </div>
     </div>
 
-    <!-- TABLETOP OPTIONS & DM READ-ALOUD -->
+    <!-- TABLETOP OPTIONS, NPC PORTRAITS & DM READ-ALOUD -->
     <div class="settings-section">
-      <h3>DM Read-Aloud &amp; Action Coach</h3>
+      <h3>Tabletop, NPC Art &amp; DM Read-Aloud</h3>
+      <label class="toggle-row">
+        <span><strong>Auto-Paint NPC Portraits</strong> (paints notable NPCs as you meet them)</span>
+        <input id="cfgAutoPaintNpc" type="checkbox" checked />
+      </label>
       <label class="toggle-row">
         <span><strong>Show Available Actions</strong> (Action Coach — off by default)</span>
         <input id="cfgCoach" type="checkbox" />
@@ -357,20 +382,21 @@
       <div class="row-wrap between">
         <label for="cfgRate" style="font-size:0.8rem; color:var(--muted);">Voice Speed: <strong id="cfgRateVal">1.00×</strong></label>
         <input id="cfgRate" type="range" min="0.75" max="1.35" step="0.05" value="1.0" oninput="document.getElementById('cfgRateVal').textContent=Number(this.value).toFixed(2)+'×'" style="width:140px; padding:0;" />
-        <button class="sm" onclick="testTtsVoice()">🔊 Test</button>
+        <button type="button" class="sm" onclick="testTtsVoice()">🔊 Test</button>
       </div>
     </div>
 
-    <!-- CONNECTION -->
+    <!-- CONNECTION (PASSWORD MANAGER AUTOFILL READY) -->
     <div class="settings-section">
       <h3>Cloud Connection</h3>
+      <input type="text" name="username" value="AI Dungeon Master" autocomplete="username" style="display:none;" readonly />
       <div class="field">
         <label for="cfgUrl">Cloud Run API URL</label>
         <input id="cfgUrl" type="url" />
       </div>
       <div class="field">
-        <label for="cfgPin">API PIN (saved only on this device)</label>
-        <input id="cfgPin" type="password" placeholder="Enter your X-API-PIN" />
+        <label for="cfgPin">API PIN (saved on device • supports Face ID / Passwords)</label>
+        <input id="cfgPin" name="password" type="password" autocomplete="current-password" placeholder="Enter your X-API-PIN" />
       </div>
       <div class="field">
         <label for="cfgCamp">Active Campaign ID</label>
@@ -383,13 +409,13 @@
     </div>
 
     <div class="row-wrap" style="justify-content:flex-end; margin-top:4px;">
-      <button onclick="closeSettings()">Cancel</button>
-      <button class="primary" onclick="saveSettings()">Save &amp; Connect</button>
+      <button type="button" onclick="closeSettings()">Cancel</button>
+      <button type="submit" class="primary">Save &amp; Connect</button>
     </div>
-  </div>
+  </form>
 </div>
 
 <div id="toast"></div>
-<script src="./app.js?v=9.1"></script>
+<script src="./app.js?v=10.0"></script>
 </body>
 </html>

@@ -9,7 +9,11 @@ let config = loadConfig();
 let prefs = loadPrefs();
 let currentState = null;
 let currentSideTab = "grid";
+let currentLoreSubtab = "npcs";
+
 let portraitCache = {};
+let npcPortraitCache = {};
+let npcPaintingInFlight = new Set();
 let galleryItems = [];
 let galleryImageCache = {};
 let campaignsCache = [];
@@ -42,6 +46,7 @@ function loadPrefs() {
   return {
     actionCoach: localStorage.getItem("aidm_coach") === "true",
     autoReadDm: localStorage.getItem("aidm_autoread") === "true",
+    autoPaintNpc: localStorage.getItem("aidm_autopaint_npc") !== "false",
     ttsVoiceName: localStorage.getItem("aidm_voice") || "",
     ttsRate: parseFloat(localStorage.getItem("aidm_rate") || "1.0")
   };
@@ -50,6 +55,7 @@ function loadPrefs() {
 function savePrefs() {
   localStorage.setItem("aidm_coach", String(prefs.actionCoach));
   localStorage.setItem("aidm_autoread", String(prefs.autoReadDm));
+  localStorage.setItem("aidm_autopaint_npc", String(prefs.autoPaintNpc));
   localStorage.setItem("aidm_voice", prefs.ttsVoiceName);
   localStorage.setItem("aidm_rate", String(prefs.ttsRate));
   updateCoachUi();
@@ -119,7 +125,7 @@ async function apiFetch(path, method = "GET", body = null) {
 }
 
 /* --------------------------------------------------------------------------
-   Navigation & Settings (Including Campaign Switcher & New Campaign)
+   Navigation, Sub-Tabs & Settings
 -------------------------------------------------------------------------- */
 
 function switchView(view) {
@@ -140,6 +146,18 @@ function setSideTab(tab) {
   });
   if (tab === "world") loadWorldMapView();
   if (tab === "gallery") loadGallery();
+  if (tab === "lore" && currentState) warmNpcPortraits(currentState.npcs || []);
+}
+
+function setLoreSubtab(tab) {
+  currentLoreSubtab = tab;
+  document.querySelectorAll("#loreSubtabs button").forEach(b => {
+    b.classList.toggle("active", b.dataset.loretab === tab);
+  });
+  document.querySelectorAll("#panel-lore .subpanel").forEach(p => {
+    p.classList.toggle("active", p.id === `lore-sub-${tab}`);
+  });
+  if (tab === "npcs" && currentState) warmNpcPortraits(currentState.npcs || []);
 }
 
 function updateCoachUi() {
@@ -169,14 +187,13 @@ async function openSettings() {
   document.getElementById("cfgDrive").value = config.driveSubpath;
   document.getElementById("cfgCoach").checked = prefs.actionCoach;
   document.getElementById("cfgAutoRead").checked = prefs.autoReadDm;
+  document.getElementById("cfgAutoPaintNpc").checked = prefs.autoPaintNpc;
   document.getElementById("cfgRate").value = String(prefs.ttsRate);
   document.getElementById("cfgRateVal").textContent = `${prefs.ttsRate.toFixed(2)}×`;
   populateVoiceSelect();
   document.getElementById("settingsModal").classList.add("open");
 
-  if (config.apiPin) {
-    loadCampaignList();
-  }
+  if (config.apiPin) loadCampaignList();
 }
 
 function closeSettings() {
@@ -238,7 +255,8 @@ async function createNewCampaign() {
   }
 }
 
-async function saveSettings() {
+async function saveSettings(event) {
+  if (event) event.preventDefault();
   const prevCamp = config.campaignId;
   config = {
     apiUrl: document.getElementById("cfgUrl").value.trim().replace(/\/+$/, ""),
@@ -253,12 +271,15 @@ async function saveSettings() {
 
   prefs.actionCoach = document.getElementById("cfgCoach").checked;
   prefs.autoReadDm = document.getElementById("cfgAutoRead").checked;
+  prefs.autoPaintNpc = document.getElementById("cfgAutoPaintNpc").checked;
   prefs.ttsVoiceName = document.getElementById("cfgVoice").value;
   prefs.ttsRate = parseFloat(document.getElementById("cfgRate").value || "1.0");
   savePrefs();
 
   if (prevCamp !== config.campaignId) {
     portraitCache = {};
+    npcPortraitCache = {};
+    npcPaintingInFlight.clear();
     galleryItems = [];
     galleryImageCache = {};
     worldMapDataUrl = null;
@@ -273,7 +294,7 @@ async function saveSettings() {
 }
 
 /* --------------------------------------------------------------------------
-   DM Read-Aloud (TTS Only — Tuned for iOS Safari & Chrome)
+   DM Read-Aloud (TTS Only)
 -------------------------------------------------------------------------- */
 
 function refreshVoices() {
@@ -304,7 +325,7 @@ function populateVoiceSelect() {
 
 function cleanTextForSpeech(raw) {
   return String(raw || "")
-    .replace(/\*\*AVAILABLE[\s\S]*$/i, "") // Don't read Action Coach footer aloud
+    .replace(/\*\*AVAILABLE[\s\S]*$/i, "")
     .replace(/\*\*(.+?)\*\*/g, "$1")
     .replace(/\*(.+?)\*/g, "$1")
     .replace(/[`#_~>]/g, "")
@@ -390,7 +411,7 @@ function testTtsVoice() {
 }
 
 /* --------------------------------------------------------------------------
-   Stale-Session Failsafe Prompt ("Forgot to Press End & Archive")
+   Stale-Session Failsafe Prompt
 -------------------------------------------------------------------------- */
 
 function checkStaleSession(sessionMeta) {
@@ -430,9 +451,7 @@ async function archiveFromStalePrompt() {
   dismissedStaleKey = modal.dataset.staleKey || "archived";
   modal.classList.remove("open");
   const ok = await endSession(true);
-  if (ok) {
-    await startSession();
-  }
+  if (ok) await startSession();
 }
 
 /* --------------------------------------------------------------------------
@@ -469,11 +488,18 @@ function applyState(state) {
   renderLore(state);
   renderWorldMapOverlay();
   warmPortraits(state.characters || []);
+  warmNpcPortraits(state.npcs || []);
 
   const openSheetCharId = document.getElementById("sheetModal").dataset.charId;
   if (openSheetCharId && document.getElementById("sheetModal").classList.contains("open")) {
     const freshChar = (state.characters || []).find(c => c.char_id === openSheetCharId);
     if (freshChar) renderFullSheet(freshChar);
+  }
+
+  const openNpcId = document.getElementById("npcModal").dataset.npcId;
+  if (openNpcId && document.getElementById("npcModal").classList.contains("open")) {
+    const freshNpc = (state.npcs || []).find(n => (n.npc_id || n.entity_id) === openNpcId);
+    if (freshNpc) renderNpcDossier(freshNpc);
   }
 }
 
@@ -555,6 +581,363 @@ async function warmPortraits(chars) {
       if (freshChar) renderFullSheet(freshChar);
     }
   }
+}
+
+async function warmNpcPortraits(npcs) {
+  let updated = false;
+  await Promise.all(npcs.map(async n => {
+    const id = n.npc_id || n.entity_id;
+    if (!id || npcPortraitCache[id] !== undefined) return;
+    if (!n.portrait_drive_file_id && !n.portrait_art_id) {
+      npcPortraitCache[id] = null;
+      return;
+    }
+    try {
+      const res = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/npcs/${encodeURIComponent(id)}/portrait`);
+      npcPortraitCache[id] = res.has_portrait ? res.image_data_url : null;
+      if (res.has_portrait) updated = true;
+    } catch {
+      npcPortraitCache[id] = null;
+    }
+  }));
+  if (updated && currentState) {
+    renderNpcDirectory(currentState.npcs || []);
+    const openNpcId = document.getElementById("npcModal").dataset.npcId;
+    if (openNpcId && document.getElementById("npcModal").classList.contains("open")) {
+      const freshNpc = (currentState.npcs || []).find(n => (n.npc_id || n.entity_id) === openNpcId);
+      if (freshNpc) renderNpcDossier(freshNpc);
+    }
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Stage 10B: Dynamic NPC Directory, Inline Encounter Cards & Dossier Modal
+-------------------------------------------------------------------------- */
+
+function friendlinessBadgeClass(score) {
+  const s = Number(score ?? 1);
+  if (s <= -1) return "disp-hostile";
+  if (s >= 2) return "disp-friendly";
+  return "disp-wary";
+}
+
+function appendInlineNpcCard(npcUpdate) {
+  const feed = document.getElementById("chatFeed");
+  const npcId = npcUpdate.npc_id;
+  const cachedImg = npcPortraitCache[npcId];
+  const willAutoPaint = Boolean(npcUpdate.needs_portrait && prefs.autoPaintNpc && !cachedImg);
+  const initials = escapeHtml((npcUpdate.name || "?").slice(0, 2).toUpperCase());
+  const dispCls = friendlinessBadgeClass(npcUpdate.friendliness_score);
+  const headerTag = npcUpdate.is_new ? "🆕 New NPC Profile" : "🎭 NPC Updated";
+
+  const card = document.createElement("div");
+  card.className = "inline-npc-card";
+  card.dataset.npcCardId = npcId;
+
+  let thumbInner = initials;
+  let thumbExtraCls = "";
+  if (cachedImg) {
+    thumbInner = `<img src="${cachedImg}" alt="${escapeHtml(npcUpdate.name)}" onclick="openLightbox(npcPortraitCache['${escapeHtml(npcId)}'], '${escapeHtml(npcUpdate.name)}')" />`;
+  } else if (willAutoPaint) {
+    thumbExtraCls = "shimmer-box";
+    thumbInner = "Painting<br>portrait...";
+  }
+
+  card.innerHTML = `
+    <div class="npc-thumb-lg ${thumbExtraCls}" data-npc-thumb="${escapeHtml(npcId)}">${thumbInner}</div>
+    <div style="flex:1; min-width:0; display:flex; flex-direction:column; gap:4px;">
+      <div class="row-wrap between">
+        <span class="msg-label" style="margin:0;">${headerTag}</span>
+        <span class="badge ${dispCls}">${escapeHtml(npcUpdate.friendliness_label || "Neutral")}</span>
+      </div>
+      <div style="font-weight:700; font-size:0.96rem; color:var(--text);">
+        ${escapeHtml(npcUpdate.name)}${npcUpdate.role ? ` <span class="meta-line">• ${escapeHtml(npcUpdate.role)}</span>` : ""}
+      </div>
+      ${npcUpdate.short_description ? `<div class="meta-line" style="white-space:normal;">${escapeHtml(npcUpdate.short_description)}</div>` : ""}
+      <div class="row-wrap" style="margin-top:2px;">
+        <button class="xs gold" onclick="openNpcDossier('${escapeHtml(npcId)}')">Open Dossier →</button>
+        ${(!cachedImg && !willAutoPaint && npcUpdate.needs_portrait) ? `<button class="xs" onclick="paintNpcPortrait('${escapeHtml(npcId)}', false)">🎨 Paint Portrait</button>` : ""}
+      </div>
+    </div>
+  `;
+
+  feed.appendChild(card);
+  feed.scrollTop = feed.scrollHeight;
+
+  if (willAutoPaint) {
+    triggerNpcPortraitGeneration(npcId, "", true);
+  }
+}
+
+async function triggerNpcPortraitGeneration(npcId, customPrompt = "", silentStart = false) {
+  if (npcPaintingInFlight.has(npcId)) return;
+  npcPaintingInFlight.add(npcId);
+  if (!silentStart) showToast("Painting NPC environmental portrait...", 8000);
+
+  // Put shimmer on any visible inline cards for this NPC
+  document.querySelectorAll(`[data-npc-thumb="${npcId}"]`).forEach(el => {
+    el.classList.add("shimmer-box");
+    el.innerHTML = "Painting<br>portrait...";
+  });
+
+  try {
+    const res = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/art/npc/${encodeURIComponent(npcId)}`, "POST", {
+      custom_prompt: customPrompt,
+      aspect_ratio: "1:1",
+      drive_subpath: config.driveSubpath
+    });
+    npcPortraitCache[npcId] = res.image_data_url;
+    if (res.art_id) galleryImageCache[res.art_id] = res.image_data_url;
+
+    // Update any inline encounter card thumbs in chat
+    const npcName = res.npc?.name || npcId;
+    document.querySelectorAll(`[data-npc-thumb="${npcId}"]`).forEach(el => {
+      el.classList.remove("shimmer-box");
+      el.innerHTML = `<img src="${res.image_data_url}" alt="${escapeHtml(npcName)}" onclick="openLightbox(npcPortraitCache['${escapeHtml(npcId)}'], '${escapeHtml(npcName)}')" />`;
+    });
+
+    // Patch in-memory state cleanly
+    if (currentState && res.npc) {
+      const idx = (currentState.npcs || []).findIndex(n => (n.npc_id || n.entity_id) === npcId);
+      if (idx >= 0) currentState.npcs[idx] = res.npc;
+      renderNpcDirectory(currentState.npcs || []);
+      const openNpcId = document.getElementById("npcModal").dataset.npcId;
+      if (openNpcId === npcId && document.getElementById("npcModal").classList.contains("open")) {
+        renderNpcDossier(res.npc);
+      }
+    }
+    showToast(`Portrait painted for ${npcName}!`);
+  } catch (e) {
+    document.querySelectorAll(`[data-npc-thumb="${npcId}"]`).forEach(el => {
+      el.classList.remove("shimmer-box");
+      el.innerHTML = "🎨";
+    });
+    showToast(`NPC portrait failed: ${e.message}`, 4500);
+  } finally {
+    npcPaintingInFlight.delete(npcId);
+  }
+}
+
+async function paintNpcPortrait(npcId, isRepaint = false) {
+  const npc = (currentState?.npcs || []).find(n => (n.npc_id || n.entity_id) === npcId);
+  let custom = "";
+  if (isRepaint) {
+    const currentCue = npc?.portrait_prompt || "";
+    const entered = prompt("Optional scene/action cue for the new portrait (leave as-is or edit):", currentCue);
+    if (entered === null) return;
+    custom = entered.trim();
+  }
+  await triggerNpcPortraitGeneration(npcId, custom, false);
+}
+
+function renderNpcDirectory(npcs) {
+  const badge = document.getElementById("npcCountBadge");
+  if (badge) badge.textContent = npcs.length ? ` (${npcs.length})` : "";
+
+  const el = document.getElementById("npcList");
+  if (!el) return;
+  if (!npcs.length) {
+    el.innerHTML = `<div class="empty">No notable NPCs logged yet. When you meet someone worth remembering, the DM will automatically build their dossier here.</div>`;
+    return;
+  }
+
+  el.innerHTML = npcs.map(n => {
+    const id = n.npc_id || n.entity_id;
+    const img = npcPortraitCache[id];
+    const initials = escapeHtml((n.name || "?").slice(0, 2).toUpperCase());
+    const dispCls = friendlinessBadgeClass(n.friendliness_score);
+    const painting = npcPaintingInFlight.has(id);
+    const thumbHtml = img
+      ? `<img src="${img}" alt="${escapeHtml(n.name)}" />`
+      : painting
+        ? `<span style="font-size:0.62rem; text-align:center;">Painting...</span>`
+        : initials;
+    const questsCount = (n.associated_quests || []).length;
+    const factsCount = (n.known_facts || []).length;
+
+    return `
+      <div class="card party-card" onclick="openNpcDossier('${escapeHtml(id)}')">
+        <div class="party-top">
+          <div class="avatar-thumb ${painting ? "shimmer-box" : ""}">${thumbHtml}</div>
+          <div style="min-width:0; flex:1;">
+            <div class="row-wrap between">
+              <strong style="color:var(--gold); font-size:0.96rem;">${escapeHtml(n.name)}</strong>
+              <span class="badge ${dispCls}">${escapeHtml(n.friendliness_label || "Neutral")}</span>
+            </div>
+            <div class="meta-line">${escapeHtml([n.role, n.location].filter(Boolean).join(" • ") || n.status || "Alive")}</div>
+            <div class="row-wrap" style="margin-top:4px;">
+              <span class="badge">${escapeHtml(n.status || "Alive")}</span>
+              ${questsCount ? `<span class="badge gold">📜 ${questsCount} Quest${questsCount > 1 ? "s" : ""}</span>` : ""}
+              ${factsCount ? `<span class="badge">📝 ${factsCount} Clue${factsCount > 1 ? "s" : ""}</span>` : ""}
+            </div>
+          </div>
+        </div>
+        ${n.short_description ? `<div class="meta-line" style="white-space:normal;">${escapeHtml(n.short_description)}</div>` : ""}
+        <div class="row-wrap between" onclick="event.stopPropagation()">
+          <button class="xs gold" onclick="openNpcDossier('${escapeHtml(id)}')">Full Dossier →</button>
+          ${!img ? `<button class="xs" onclick="paintNpcPortrait('${escapeHtml(id)}', false)">🎨 Paint</button>` : ""}
+        </div>
+      </div>
+    `;
+  }).join("");
+}
+
+function openNpcDossier(npcId) {
+  const npc = (currentState?.npcs || []).find(n => (n.npc_id || n.entity_id) === npcId);
+  if (!npc) return showToast("NPC dossier not found.");
+  const modal = document.getElementById("npcModal");
+  modal.dataset.npcId = npcId;
+  renderNpcDossier(npc);
+  modal.classList.add("open");
+}
+
+function closeNpcDossier() {
+  document.getElementById("npcModal").classList.remove("open");
+}
+
+function renderNpcDossier(n) {
+  const id = n.npc_id || n.entity_id;
+  const img = npcPortraitCache[id];
+  const initials = escapeHtml((n.name || "?").slice(0, 2).toUpperCase());
+  const score = Number(n.friendliness_score ?? 1);
+  const dispCls = friendlinessBadgeClass(score);
+  const painting = npcPaintingInFlight.has(id);
+
+  // 6-segment friendliness meter (-2, -1, 0, 1, 2, 3)
+  const litClass = score <= -1 ? "lit-hostile" : score >= 2 ? "lit-friendly" : "lit-wary";
+  const meterBars = [-2, -1, 0, 1, 2, 3].map(step =>
+    `<div class="friend-step ${step <= score ? litClass : ""}" title="${step}"></div>`
+  ).join("");
+
+  const factsHtml = (n.known_facts || []).length
+    ? (n.known_facts || []).map((f, idx) => `
+        <div class="fact-row">
+          <span>• ${escapeHtml(f)}</span>
+          <button class="xs" onclick="removeNpcFact('${escapeHtml(id)}', ${idx})" title="Remove">✕</button>
+        </div>
+      `).join("")
+    : `<div class="meta-line">No clues recorded yet.</div>`;
+
+  const questsHtml = (n.associated_quests || []).length
+    ? `<div class="row-wrap">` + (n.associated_quests || []).map((q, idx) => `
+        <span class="badge gold" style="display:inline-flex; align-items:center; gap:5px;">
+          📜 ${escapeHtml(q)}
+          <span style="cursor:pointer; opacity:0.8;" onclick="removeNpcQuest('${escapeHtml(id)}', ${idx})" title="Unlink">✕</span>
+        </span>
+      `).join("") + `</div>`
+    : `<div class="meta-line">No quests linked yet.</div>`;
+
+  document.getElementById("npcModalContent").innerHTML = `
+    <div class="sheet-hero">
+      <div class="sheet-portrait ${painting ? "shimmer-box" : ""}" ${img ? `style="cursor:pointer;" onclick="openLightbox(npcPortraitCache['${escapeHtml(id)}'], '${escapeHtml(n.name)}')"` : ""}>
+        ${img ? `<img src="${img}" alt="${escapeHtml(n.name)}" />` : (painting ? `<span style="font-size:0.75rem; text-align:center;">Painting...</span>` : initials)}
+      </div>
+      <div style="flex:1; min-width:200px;">
+        <div class="row-wrap between">
+          <h2 style="color:var(--gold); font-size:1.25rem;">${escapeHtml(n.name)}</h2>
+          <button class="sm" onclick="closeNpcDossier()">✕ Close</button>
+        </div>
+        <div class="meta-line" style="font-size:0.85rem; white-space:normal;">
+          ${escapeHtml([n.role, n.location].filter(Boolean).join(" • ") || "Notable NPC")}
+        </div>
+        <div class="row-wrap" style="margin-top:7px;">
+          <span class="badge ${dispCls}">${escapeHtml(n.friendliness_label || "Neutral")}</span>
+          <span class="badge">${escapeHtml(n.status || "Alive")}</span>
+          <button class="xs" onclick="promptNpcStatus('${escapeHtml(id)}')">Edit Status</button>
+        </div>
+        <div class="row-wrap" style="margin-top:8px;">
+          <button class="sm gold" onclick="paintNpcPortrait('${escapeHtml(id)}', ${Boolean(img)})">${img ? "🎨 Repaint Portrait" : "🎨 Paint Portrait"}</button>
+          ${img ? `<button class="sm" onclick="openLightbox(npcPortraitCache['${escapeHtml(id)}'], '${escapeHtml(n.name)}')">🔍 Fullscreen</button>` : ""}
+        </div>
+      </div>
+    </div>
+
+    <div class="sheet-section">
+      <div class="row-wrap between">
+        <h4 style="border:none; padding:0;">Friendliness: ${escapeHtml(n.friendliness_label || "Neutral")} (${score >= 0 ? "+" : ""}${score})</h4>
+        <div class="row-wrap">
+          <button class="xs" onclick="nudgeNpcFriendliness('${escapeHtml(id)}', -1)" ${score <= -2 ? "disabled" : ""}>− More Hostile</button>
+          <button class="xs emerald" onclick="nudgeNpcFriendliness('${escapeHtml(id)}', 1)" ${score >= 3 ? "disabled" : ""}>+ More Friendly</button>
+        </div>
+      </div>
+      <div class="friend-meter">${meterBars}</div>
+      <div class="row-wrap between" style="font-size:0.66rem; color:var(--muted);">
+        <span>Hostile</span><span>Unfriendly</span><span>Wary</span><span>Neutral</span><span>Friendly</span><span>Allied</span>
+      </div>
+    </div>
+
+    <div class="sheet-section">
+      <h4>Short Description</h4>
+      <div style="font-size:0.87rem;">${escapeHtml(n.short_description || "No description logged yet.")}</div>
+    </div>
+
+    <div class="sheet-section">
+      <div class="row-wrap between">
+        <h4 style="border:none; padding:0;">What We Know So Far</h4>
+        <button class="xs gold" onclick="promptNpcAddFact('${escapeHtml(id)}')">+ Add Fact</button>
+      </div>
+      ${factsHtml}
+    </div>
+
+    <div class="sheet-section">
+      <div class="row-wrap between">
+        <h4 style="border:none; padding:0;">Associated Quests</h4>
+        <button class="xs gold" onclick="promptNpcAddQuest('${escapeHtml(id)}')">+ Link Quest</button>
+      </div>
+      ${questsHtml}
+    </div>
+  `;
+}
+
+async function patchNpcRecord(npcId, payload) {
+  try {
+    const updated = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/npcs/${encodeURIComponent(npcId)}`, "PATCH", payload);
+    if (currentState) {
+      const idx = (currentState.npcs || []).findIndex(n => (n.npc_id || n.entity_id) === npcId);
+      if (idx >= 0) currentState.npcs[idx] = updated;
+      renderNpcDirectory(currentState.npcs || []);
+      renderNpcDossier(updated);
+    }
+  } catch (e) {
+    showToast(`NPC update failed: ${e.message}`, 4000);
+  }
+}
+
+async function nudgeNpcFriendliness(npcId, delta) {
+  await patchNpcRecord(npcId, { friendliness_delta: delta });
+}
+
+async function promptNpcStatus(npcId) {
+  const npc = (currentState?.npcs || []).find(n => (n.npc_id || n.entity_id) === npcId);
+  const val = prompt("NPC Status (e.g. Alive, Missing, Imprisoned, Dead):", npc?.status || "Alive");
+  if (val === null || !val.trim()) return;
+  await patchNpcRecord(npcId, { status: val.trim() });
+}
+
+async function promptNpcAddFact(npcId) {
+  const val = prompt("Add a new clue or fact the party discovered about this NPC:", "");
+  if (!val || !val.trim()) return;
+  await patchNpcRecord(npcId, { add_known_fact: val.trim() });
+}
+
+async function removeNpcFact(npcId, idx) {
+  const npc = (currentState?.npcs || []).find(n => (n.npc_id || n.entity_id) === npcId);
+  const fact = npc?.known_facts?.[idx];
+  if (!fact) return;
+  await patchNpcRecord(npcId, { remove_known_fact: fact });
+}
+
+async function promptNpcAddQuest(npcId) {
+  const val = prompt("Quest title associated with this NPC:", "");
+  if (!val || !val.trim()) return;
+  await patchNpcRecord(npcId, { add_quest: val.trim() });
+}
+
+async function removeNpcQuest(npcId, idx) {
+  const npc = (currentState?.npcs || []).find(n => (n.npc_id || n.entity_id) === npcId);
+  const quest = npc?.associated_quests?.[idx];
+  if (!quest) return;
+  await patchNpcRecord(npcId, { remove_quest: quest });
 }
 
 /* --------------------------------------------------------------------------
@@ -719,6 +1102,14 @@ async function sendChat(overrideMsg = null, overrideSpeaker = null) {
     thinking.remove();
     const dmCard = appendMessage("model", data.dm_reply, data.actions_taken || [], "", data.state?.active_grid || null);
     if (data.state) applyState(data.state);
+
+    // Stage 10B: Drop inline NPC encounter cards and auto-paint portraits in parallel
+    (data.npc_updates || []).forEach(u => {
+      if (u.is_new || u.needs_portrait) {
+        appendInlineNpcCard(u);
+      }
+    });
+
     if (prefs.autoReadDm && dmCard) {
       const readBtn = dmCard.querySelector("button");
       speakText(data.dm_reply, readBtn);
@@ -734,7 +1125,7 @@ async function sendChat(overrideMsg = null, overrideSpeaker = null) {
 
 function _stripLastTurnFromFeed() {
   const feed = document.getElementById("chatFeed");
-  const nodes = [...feed.querySelectorAll(".msg:not(.recap)")];
+  const nodes = [...feed.querySelectorAll(".msg:not(.recap), .inline-npc-card")];
   for (let i = nodes.length - 1; i >= 0; i--) {
     const role = nodes[i].dataset.role;
     nodes[i].remove();
@@ -803,7 +1194,7 @@ async function endSession(skipConfirm = false) {
 }
 
 /* --------------------------------------------------------------------------
-   Digital Dice Tray (On-Demand — Physical Dice Stay Default)
+   Digital Dice Tray
 -------------------------------------------------------------------------- */
 
 function openDiceTray() {
@@ -911,13 +1302,17 @@ async function loadGallery() {
 function renderGallery() {
   const listEl = document.getElementById("galleryList");
   if (!galleryItems.length) {
-    listEl.innerHTML = `<div class="empty">No artwork archived yet. Paint a scene, portrait, or parchment map to build your campaign gallery!</div>`;
+    listEl.innerHTML = `<div class="empty">No artwork archived yet. Paint a scene, NPC portrait, or parchment map to build your campaign gallery!</div>`;
     return;
   }
 
   listEl.innerHTML = galleryItems.map(item => {
     const cached = galleryImageCache[item.art_id];
-    const kindLabel = item.kind === "portrait" ? "Portrait" : item.kind === "world_map" ? "Parchment Map" : "Scene Art";
+    const kindLabel =
+      item.kind === "portrait" ? "Party Portrait"
+      : item.kind === "npc_portrait" ? "NPC Portrait"
+      : item.kind === "world_map" ? "Parchment Map"
+      : "Scene Art";
     const dateStr = item.created_at ? fmtDateUK(item.created_at) : "";
     const thumbHtml = cached
       ? `<img src="${cached}" alt="${escapeHtml(item.title)}" />`
@@ -1090,7 +1485,7 @@ function renderBattleGrid(grid) {
         ? `<div class="tile-tokens">` + tks.map(tk => {
             const kindCls = tk.kind === "enemy" ? "kind-enemy" : tk.kind === "player" ? "kind-player" : "kind-npc";
             const multiCls = tks.length > 1 ? "multi" : "";
-            const portrait = portraitCache[tk.token_id];
+            const portrait = portraitCache[tk.token_id] || npcPortraitCache[tk.token_id];
             const initials = escapeHtml((tk.name || "?").slice(0, 2).toUpperCase());
             const hpBadge = tk.hp !== null && tk.hp !== undefined ? `<span class="mini-hp-tag">${tk.hp}</span>` : "";
             return `<div class="mini-token ${kindCls} ${multiCls}" title="${escapeHtml(tk.name)}">${portrait ? `<img src="${portrait}" alt="" />` : initials}${hpBadge}</div>`;
@@ -1843,22 +2238,29 @@ function attachPinchZoom(elementId, onScale) {
 }
 
 /* --------------------------------------------------------------------------
-   Lore, Book Search & Scene/Portrait Art Triggers
+   Lore Sub-Tabs, Book Search & Scene/Portrait Art Triggers
 -------------------------------------------------------------------------- */
 
 function renderLore(state) {
-  const summary = state.campaign?.master_summary;
-  document.getElementById("masterSummary").innerHTML = summary ? renderMarkdown(summary) : "No rolling summary recorded yet.";
-
-  const npcs = state.npcs || [];
-  document.getElementById("npcList").innerHTML = npcs.length
-    ? npcs.map(n => `<p style="margin-bottom:6px;"><strong>${escapeHtml(n.name || n.entity_id)}</strong> (${escapeHtml(n.status || "Unknown")}): ${escapeHtml(n.notes || "")}</p>`).join("")
-    : "No NPCs logged yet.";
+  renderNpcDirectory(state.npcs || []);
 
   const quests = state.quests || [];
+  const qBadge = document.getElementById("questCountBadge");
+  if (qBadge) qBadge.textContent = quests.length ? ` (${quests.length})` : "";
   document.getElementById("questList").innerHTML = quests.length
-    ? quests.map(q => `<p style="margin-bottom:6px;"><strong>${escapeHtml(q.name || q.entity_id)}</strong> [${escapeHtml(q.status || "Active")}]: ${escapeHtml(q.notes || "")}</p>`).join("")
-    : "No quests logged yet.";
+    ? quests.map(q => `
+        <div class="card" style="padding:11px;">
+          <div class="row-wrap between">
+            <strong style="color:var(--gold);">${escapeHtml(q.name || q.entity_id)}</strong>
+            <span class="badge gold">${escapeHtml(q.status || "Active")}</span>
+          </div>
+          <div style="font-size:0.86rem;">${escapeHtml(q.notes || "No quest notes yet.")}</div>
+        </div>
+      `).join("")
+    : `<div class="empty">No quests logged yet.</div>`;
+
+  const summary = state.campaign?.master_summary;
+  document.getElementById("masterSummary").innerHTML = summary ? renderMarkdown(summary) : "No rolling summary recorded yet.";
 }
 
 async function searchBooks() {
@@ -1882,7 +2284,7 @@ async function searchBooks() {
 }
 
 async function generateSceneArt() {
-  const custom = prompt("Leave blank to illustrate the latest DM scene automatically (matching party portraits & room grid), or enter a custom scene prompt:", "");
+  const custom = prompt("Leave blank to illustrate the latest DM scene automatically (matching party & NPC portraits + room grid), or enter a custom scene prompt:", "");
   if (custom === null) return;
   const btn = document.getElementById("btnSceneArt");
   btn.disabled = true;
@@ -1916,7 +2318,7 @@ async function generateSceneArt() {
     showToast(`Art failed: ${e.message}`, 5000);
   } finally {
     btn.disabled = false;
-    btn.textContent = "🎨 Illustrate Scene";
+    btn.textContent = "🎨 Illustrate";
   }
 }
 

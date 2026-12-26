@@ -873,6 +873,8 @@ function populateVoiceSelect() {
 
 function cleanTextForSpeech(raw) {
   return String(raw || "")
+    .replace(/🎲/gu, "")
+    .replace(/\b(\d+)\s*[x×]\s*(?=d\d)/gi, "$1 ") // "2x D6" is read as "2 D6"
     .replace(/\*\*AVAILABLE[\s\S]*$/i, "")
     .replace(/\*\*(.+?)\*\*/g, "$1")
     .replace(/\*(.+?)\*/g, "$1")
@@ -4081,7 +4083,8 @@ function openConcentrationSave(charId, checkId = "") {
     <div>${escapeHtml(c.name)} took <strong>${Number(check.damage)}</strong> damage while concentrating on <strong>${escapeHtml(check.spell)}</strong>.</div>
     ${checks.length > 1 ? `<div class="popup-note">${checks.length} saves are waiting, one for each hit. If several were really the same hit, skip the extras.</div>` : ""}
     <div class="field">
-      <label for="concTotal">Your total: d20 ${fmtSigned(check.save_bonus)}</label>
+      <div>🎲 Roll <strong>1x D20</strong>, then ${bonusText(check.save_bonus)}.</div>
+      <label for="concTotal">Your total</label>
       <div class="row-wrap">
         <input id="concTotal" type="number" inputmode="numeric" style="width:110px;" />
         <button onclick="rollConcentrationSave(${Number(check.save_bonus)})">🎲 Roll for me</button>
@@ -4093,6 +4096,12 @@ function openConcentrationSave(charId, checkId = "") {
       <button onclick="sendConcentration(tablePopup.charId, { action: 'dismiss', check_id: tablePopup.checkId })">Skip, no save needed</button>
     </div>
   `);
+}
+
+// The bonus on a roll, in words: "add 3" or "take away 1"
+function bonusText(bonus) {
+  const n = Number(bonus) || 0;
+  return n < 0 ? `take away ${-n}` : `add ${n}`;
 }
 
 function rollConcentrationSave(bonus) {
@@ -4152,6 +4161,7 @@ async function openShortRest(charId) {
         <select id="restDie" onchange="fillRestCounts()">${pools.map(p => `<option value="${p.die}">d${p.die} (${p.current} of ${p.max} left)</option>`).join("")}</select></div>
       <div class="field"><label for="restCount">How many?</label><select id="restCount" onchange="renderRestRolls()"></select></div>
     </div>
+    <div id="restDice"></div>
     <div id="restRolls" class="row-wrap"></div>
     <div id="restPreview" class="popup-note"></div>`;
 
@@ -4184,6 +4194,8 @@ function fillRestCounts() {
 function renderRestRolls() {
   const count = Number(document.getElementById("restCount").value);
   const die = Number(document.getElementById("restDie").value);
+  document.getElementById("restDice").innerHTML = count
+    ? `🎲 Roll <strong>${count}x D${die}</strong>` : "";
   document.getElementById("restRolls").innerHTML = Array.from({ length: count }, (_, i) =>
     `<input class="rest-roll" type="number" inputmode="numeric" min="1" max="${die}" aria-label="Roll ${i + 1}" placeholder="d${die}" oninput="previewRest()" />`
   ).join("") + (count ? `<button onclick="rollRestDice()">🎲 Roll for me</button>` : "");
@@ -4258,7 +4270,8 @@ async function openLevelUp(charId, className = "") {
       <div>${escapeHtml(p.class_name)} level ${p.class_level}${prof.after !== prof.before ? `. Proficiency bonus ${fmtSigned(prof.after)}` : ""}${slotsChanged ? `. Spell slots ${slotText}` : ""}.</div></div>
 
     <div class="popup-section"><h4>Hit points</h4>
-      <div class="field"><label for="lvlHp">Your d${p.hit_die} roll, or leave empty for the average (${p.average_hp_roll})</label>
+      <div class="field"><div>🎲 Roll <strong>1x D${p.hit_die}</strong>, or leave this empty for the average (${p.average_hp_roll}).</div>
+        <label for="lvlHp">Your roll</label>
         <div class="row-wrap"><input id="lvlHp" type="number" inputmode="numeric" min="1" max="${p.hit_die}" style="width:110px;" />
           <button onclick="document.getElementById('lvlHp').value = Math.floor(Math.random() * ${p.hit_die}) + 1">🎲 Roll for me</button></div></div>
       <div class="popup-note">CON (${fmtSigned(p.con_mod)}) is added for you.</div></div>

@@ -52,21 +52,31 @@ function openExtractor() {
       <label class="toggle-row"><span>Maps</span><input id="exMaps" type="checkbox" checked /></label>
       <label class="toggle-row"><span>Characters and objects</span><input id="exPeople" type="checkbox" checked /></label>
     </div>
-    <details class="popup-section">
-      <summary>If something was missed</summary>
-      <div class="field" style="margin-top:10px;">
-        <label for="exPages">Only look at these pages</label>
-        <input id="exPages" autocomplete="off" placeholder="e.g. 12, 45-47" />
-        <div class="popup-small">Count from the PDF's first page. If the AI finds nothing on one of them, the whole page is saved as a map.</div>
+    <div class="popup-section" id="exRedo" style="display:none;">
+      <h4>To redo or add pictures</h4>
+      <div class="field">
+        <label for="exPages">Redo only these pages</label>
+        <input id="exPages" autocomplete="off" placeholder="e.g. 12, 45-47" oninput="labelExtractStart()" />
+        <div class="popup-small">Any pictures saved from them are replaced. Count from the PDF's first page. If the AI finds nothing on one of them, the whole page is saved as a map.</div>
       </div>
-      <label class="toggle-row"><span>Do the pictures again, replacing the saved ones</span><input id="exAgain" type="checkbox" /></label>
-    </details>
+      <label class="toggle-row"><span>Or redo every page in the book</span><input id="exAgain" type="checkbox" onchange="labelExtractStart()" /></label>
+    </div>
     <button class="gold" id="btnExtract" onclick="startExtraction()">Start</button>
   `);
   const popup = tablePopup;
   fillBookSelect(document.getElementById("exBook"), mine, "+ A new book").then(() => {
     if (tablePopup === popup) checkExtractBook();
   });
+}
+
+// The button says what it's about to do, so a missed box shows before it's pressed
+function labelExtractStart() {
+  const pages = parsePages(fieldValue("exPages"));
+  const saved = document.getElementById("exRedo").dataset.saved === "yes";
+  document.getElementById("btnExtract").textContent = !pages ? "Write the pages like 12, 45-47"
+    : pages.length ? `Redo ${plural(pages.length, "page")}`
+    : document.getElementById("exAgain").checked ? "Redo every page"
+    : saved ? "Look for anything not saved yet" : "Start";
 }
 
 async function checkExtractBook() {
@@ -80,6 +90,12 @@ async function checkExtractBook() {
   text.checked = true;
   label.textContent = "Text, for the DM to search";
   note.textContent = "";
+  const redo = document.getElementById("exRedo");
+  redo.style.display = bookId ? "" : "none";
+  redo.dataset.saved = "";
+  document.getElementById("exPages").value = "";
+  document.getElementById("exAgain").checked = false;
+  labelExtractStart();
   if (!bookId) return;
   note.textContent = "Checking what's already done...";
   try {
@@ -90,7 +106,9 @@ async function checkExtractBook() {
       text.disabled = true;
       label.textContent = "Text: already searchable";
     }
-    note.textContent = s.saved.length ? `${plural(s.saved.length, "picture")} already saved from this book. Starting again carries on from there.` : "No pictures saved from this book yet.";
+    note.textContent = s.saved.length ? `${plural(s.saved.length, "picture")} already saved from this book. They're left as they are unless you redo them below.` : "No pictures saved from this book yet.";
+    redo.dataset.saved = s.saved.length ? "yes" : "";
+    labelExtractStart();
   } catch (e) {
     if (tablePopup === popup) note.textContent = `Couldn't check this book: ${e.message}`;
   }
@@ -149,6 +167,7 @@ function renderExtraction() {
     <div role="status"><strong>${job.failed ? "It stopped early" : job.stop ? "Stopped" : problems.length ? "Finished, with some missing" : "Finished"}</strong></div>
     ${job.failed ? `<div class="popup-warning">${escapeHtml(job.failed)}</div>` : ""}
     <div>${got ? `Saved this time: ${got}.` : "Nothing new was saved."}${job.skipped ? ` ${plural(job.skipped, "picture")} had been saved before.` : ""}</div>
+    ${!got && job.skipped ? `<div class="popup-warning">No pages were chosen to redo, so the saved pictures were left as they were. To replace some, press Do another and fill in "Redo only these pages".</div>` : ""}
     ${problems.length ? `<div class="popup-warning">${plural(problems.length, "part")} couldn't be saved. Start it again to retry just those.<br />${problems.slice(0, 5).map(escapeHtml).join("<br />")}</div>` : ""}
     <div class="popup-note">The DM uses all of this from now on. Maps stay hidden until your party reaches them. For a new campaign, choose <strong>${escapeHtml(job.title)}</strong> as its adventure book.</div>
     <button class="gold" onclick="openExtractor()">${job.failed || job.stop || problems.length ? "Start again" : "Do another"}</button>

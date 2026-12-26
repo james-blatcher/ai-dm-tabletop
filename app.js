@@ -1808,7 +1808,7 @@ function appendMessage(role, text, actions = [], extraClass = "", gridSnapshot =
   }
 
   let gridCardHtml = "";
-  const touchedGrid = (actions || []).some(a => a.tool === "set_combat_grid" || a.tool === "move_grid_token");
+  const touchedGrid = (actions || []).some(a => a.tool === "set_combat_grid" || a.tool === "extend_combat_grid" || a.tool === "move_grid_token");
   if (touchedGrid && gridSnapshot && gridSnapshot.width && gridSnapshot.height) {
     const thumbSvg = buildMiniGridSvg(gridSnapshot);
     gridCardHtml = `
@@ -2823,6 +2823,43 @@ function tapFogBrush(coord) {
   const from = squareName(grid, Math.max(0, c - 1), Math.max(0, r - 1));
   const to = squareName(grid, Math.min(grid.width - 1, c + 1), Math.min(grid.height - 1, r + 1));
   return patchGridFog({ reveal_areas: [`${from}:${to}`] });
+}
+
+/* --- Extending the grid --- */
+
+const GRID_SIDES = { up: "Top", left: "Left", right: "Right", down: "Bottom" };
+
+function openExtendGrid() {
+  const grid = currentState?.active_grid;
+  if (!grid?.width) return showToast("There's no battle grid yet. Ask the DM to set one up.");
+  if (currentState.campaign?.archived) return showToast("This campaign is archived, so its grid can't change.");
+  openTablePopup("Extend the grid", { kind: "grid-extend" }, `
+    <div>Adds squares to the edges for everyone. Every square there now keeps its name, so you only need to add to your real table.${grid.fog_enabled ? " The new squares start hidden by the fog." : ""}</div>
+    <div class="number-grid">${Object.entries(GRID_SIDES).map(([side, name]) => `
+      <div class="field"><label for="extend_${side}">${name}</label><input id="extend_${side}" type="number" min="0" max="59" inputmode="numeric" placeholder="0" oninput="previewExtendGrid()" /></div>`).join("")}
+    </div>
+    <div id="extendPreview" class="popup-note"></div>
+    <button class="primary" onclick="submitExtendGrid()">Extend it</button>
+    <div class="popup-note">The DM can also do this, and fill in what's there, when you explore past the edge.</div>`);
+  previewExtendGrid();
+}
+
+function extendSizes() {
+  return Object.fromEntries(Object.keys(GRID_SIDES).map(side => [side, parseInt(document.getElementById(`extend_${side}`).value, 10) || 0]));
+}
+
+function previewExtendGrid() {
+  const grid = currentState.active_grid;
+  const add = extendSizes();
+  document.getElementById("extendPreview").textContent =
+    `X will go from ${grid.min_x - add.left} to ${grid.max_x + add.right}, and Y from ${grid.min_y - add.down} to ${grid.max_y + add.up}. The most is 61 squares each way.`;
+}
+
+async function submitExtendGrid() {
+  const res = await runTableAction(() => apiFetch(campaignPath("/grid/extend"), "POST", extendSizes()));
+  if (!res) return;
+  closeTablePopup();
+  showToast(`The grid is now ${res.width}×${res.height} squares.`);
 }
 
 function fogRevealOrHideAll(reveal) {
@@ -7503,6 +7540,13 @@ function planSvg(grid, pieces) {
   return bigGridSvg(grid, false).replace("</svg>", `${outlines}</svg>`);
 }
 
+function gridMiddleText(grid) {
+  const [x, y] = [grid.min_x + grid.max_x, grid.min_y + grid.max_y];
+  if (x === 0 && y === 0) return "<strong>X0 Y0</strong> is the centre.";
+  if ((x === 0 || x === 1) && (y === 0 || y === 1)) return "<strong>X0 Y0</strong> is the middle, with the spare squares on the right or at the top.";
+  return "<strong>X0 Y0</strong> is the centre of the part you started with.";
+}
+
 function openBuildGuide() {
   if (!currentState?.active_grid?.width) return showToast("There's no battle grid yet. Ask the DM to set one up.");
   openTablePopup("🏰 Build guide", { kind: "build" }, "");
@@ -7522,7 +7566,7 @@ function renderBuildGuide() {
   const hasMinis = models.some(m => m.kind === "mini");
   const drawn = Object.entries(draw);
   setTablePopupBody(`
-    <div><strong>${escapeHtml(grid.room_name || "The grid")}</strong>: ${grid.width} squares across by ${grid.height} down${cm ? `, about ${Math.round(grid.width * cm)} × ${Math.round(grid.height * cm)} cm` : ""}. <strong>X0 Y0</strong> is the ${grid.width % 2 && grid.height % 2 ? "centre" : "middle, with the spare squares on the right or at the top"}. X goes from ${grid.min_x} to ${grid.max_x} (left to right) and Y from ${grid.min_y} to ${grid.max_y} (bottom to top). North is up.</div>
+    <div><strong>${escapeHtml(grid.room_name || "The grid")}</strong>: ${grid.width} squares across by ${grid.height} down${cm ? `, about ${Math.round(grid.width * cm)} × ${Math.round(grid.height * cm)} cm` : ""}. ${gridMiddleText(grid)} X goes from ${grid.min_x} to ${grid.max_x} (left to right) and Y from ${grid.min_y} to ${grid.max_y} (bottom to top). North is up.</div>
     ${tooBig ? `<div class="popup-warning">This is bigger than your real grid (${settings.board_width || "?"} × ${settings.board_depth || "?"}). Build the part you need first.</div>` : ""}
     <div class="plan-wrap">${planSvg(grid, pieces)}</div>
     <div class="popup-section"><h4>Place these</h4>

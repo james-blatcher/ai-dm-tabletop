@@ -11,7 +11,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/png" href="./icon-512.png" />
   <link rel="apple-touch-icon" href="./icon-512.png" />
-  <link rel="stylesheet" href="./styles.css?v=20.3" />
+  <link rel="stylesheet" href="./styles.css?v=20.4" />
 </head>
 <body data-view="chat">
 
@@ -106,6 +106,7 @@
             <span id="gridZoomLbl" class="meta-line">100%</span>
             <button class="sm" onclick="setBattleZoom(battleTileSize + 10)">+</button>
             <button class="sm" onclick="fitBattleGrid()">Fit</button>
+            <button class="sm" onclick="openExtendGrid()" title="Add squares to the edges">➕ Extend</button>
             <button class="sm gold" onclick="downloadGridPng()">Save PNG</button>
             <button class="sm" onclick="refreshState()">↻</button>
           </div>
@@ -587,6 +588,6 @@
 </div>
 
 <div id="toast"></div>
-<script src="./app.js?v=20.3"></script>
+<script src="./app.js?v=20.4"></script>
 </body>
 </html>

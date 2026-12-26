@@ -767,6 +767,7 @@ function clearCampaignCaches() {
   lastMessagesFingerprint = "";
   dismissedStaleKey = null;
   whisperMode = false;
+  clearStage17();
   clearGridOverlay(false);
   updateWhisperUi();
   closeCharacterSheet();
@@ -1054,6 +1055,7 @@ function applyState(state) {
     else closeNpcDossier();
   }
   refreshStage14(state);
+  refreshStage17(state);
 }
 
 function renderCombatBar(combat) {
@@ -1072,13 +1074,15 @@ function renderCombatBar(combat) {
   const chips = list.map((c, idx) => {
     const activeCls = idx === activeIdx ? "active-turn" : "";
     const kindCls = c.kind === "enemy" ? "kind-enemy" : "kind-player";
-    const hpStr = c.hp != null ? ` (${c.hp}${c.max_hp ? `/${c.max_hp}` : ""})` : "";
+    const hero = findChar(c.id); // a hero's HP changes on their sheet, not here
+    const hp = hero ? hero.hp : c.hp;
+    const hpStr = hp != null ? ` (${hp}${c.max_hp ? `/${c.max_hp}` : ""})` : "";
     return `<span class="init-chip ${kindCls} ${activeCls}">${idx === activeIdx ? "▶ " : ""}<strong>${c.initiative}</strong> ${escapeHtml(c.name)}${hpStr}</span>`;
   }).join("");
 
   bar.innerHTML = `
     <div class="row-wrap between">
-      <strong style="color:var(--gold); font-size:0.8rem;">⚔ ROUND ${combat.round || 1} — ${escapeHtml(current.name)}'s Turn</strong>
+      <strong style="color:var(--gold); font-size:0.8rem;">⚔ ROUND ${combat.round || 1} — ${escapeHtml(current.name)}'s Turn${FIGHT_DIFFICULTIES[combat.difficulty] ? ` <span class="badge">${FIGHT_DIFFICULTIES[combat.difficulty][0]} fight</span>` : ""}</strong>
       <div class="row-wrap">
         <button class="xs gold" onclick="nextCombatTurn()">Next Turn →</button>
         <button class="xs" onclick="endCombatNow()">End Combat</button>
@@ -1188,6 +1192,7 @@ function visualCategoryMeta(category) {
   if (cat === "item") return { icon: "🗡", label: "Special Item", folder: "Art/Items" };
   if (cat === "handout") return { icon: "📜", label: "In-World Handout", folder: "Art/Handouts" };
   if (cat === "landmark") return { icon: "🏛", label: "Landmark", folder: "Art/Landmarks" };
+  if (cat === "boss") return { icon: "👑", label: "Boss Entrance", folder: "Art/Bosses" };
   return { icon: "🎨", label: "Visual Illustration", folder: "Art" };
 }
 
@@ -1208,6 +1213,7 @@ function _applyVisualImageToDom(artId, dataUrl, title, filename, folderLabel) {
       `;
     }
   });
+  fillMomentPicture();
 }
 
 function appendInlineVisualCard(req, allowAutoPaint = true, isPrivate = false) {
@@ -2177,7 +2183,8 @@ function _galleryKindLabel(kind) {
     session_recap: "Session Recap",
     local_map: "Street Map",
     world_map: "World Map",
-    scene: "Scene Art"
+    scene: "Scene Art",
+    boss: "Boss Entrance"
   };
   return map[kind] || "Artwork";
 }
@@ -2188,7 +2195,7 @@ function _matchesGalleryFilter(item) {
   if (currentGalleryFilter === "item") return k === "item";
   if (currentGalleryFilter === "handout") return k === "handout";
   if (currentGalleryFilter === "landmark") return k === "landmark";
-  if (currentGalleryFilter === "scenes") return k === "scene" || k === "session_recap";
+  if (currentGalleryFilter === "scenes") return k === "scene" || k === "session_recap" || k === "boss";
   if (currentGalleryFilter === "characters") return k === "portrait" || k === "npc_portrait";
   if (currentGalleryFilter === "maps") return k === "world_map" || k === "local_map";
   return true;
@@ -4730,6 +4737,7 @@ function renderManageCampaign() {
   document.getElementById("manageCampArchived").style.display = camp.archived ? "" : "none";
   document.getElementById("btnArchiveCamp").textContent = camp.archived ? "↩ Restore" : "🗄 Archive";
   document.getElementById("btnResetCamp").style.display = camp.archived ? "none" : "";
+  document.getElementById("btnFightDifficulty").style.display = camp.archived ? "none" : "";
 }
 
 function showMissingCampaign() {
@@ -5282,6 +5290,395 @@ function clearChroniclePrint() {
 /* --------------------------------------------------------------------------
    Boot
 -------------------------------------------------------------------------- */
+
+/* --------------------------------------------------------------------------
+   Stage 17: Boss Moments, Chases, War Machines & Fight Difficulty
+-------------------------------------------------------------------------- */
+
+const FIGHT_DIFFICULTIES = {
+  easy: ["Easy", "The heroes should win without much trouble."],
+  medium: ["Medium", "A scare or two, but nobody should die. The usual choice."],
+  hard: ["Hard", "Someone may drop, and careless play could be deadly."],
+  deadly: ["Deadly", "Characters could die. Plan ahead or run."]
+};
+const RECENT_ENTRANCE_MS = 15 * 60 * 1000;
+
+let bossPhases = {}; // the phase each boss was in at the last sync, so a change can be announced
+let momentTimer = null;
+
+function refreshStage17(state) {
+  renderBossBar(state.bosses || []);
+  renderChaseBar(state.chase);
+  renderVehicles(state.vehicles || []);
+  announceBosses(state.bosses || []);
+  if (tablePopup?.kind === "vehicle") renderVehiclePopup();
+}
+
+function clearStage17() {
+  bossPhases = {};
+  closeMoment();
+}
+
+/* ---- Bosses ---- */
+
+// "Seen" is kept on the device, so reopening the app doesn't replay an old entrance
+function _seenBosses() {
+  try { return JSON.parse(localStorage.getItem(`aidm_bosses_${config.campaignId}`)) || []; } catch { return []; }
+}
+
+function announceBosses(bosses) {
+  const seen = _seenBosses();
+  bosses.forEach(b => {
+    const key = `${b.boss_id}@${b.created_at}`;
+    const before = bossPhases[key];
+    bossPhases[key] = b.phase;
+    if (b.status !== "active") return;
+    if (!seen.includes(key)) {
+      localStorage.setItem(`aidm_bosses_${config.campaignId}`, JSON.stringify([...seen, key].slice(-20)));
+      if (Date.now() - new Date(b.created_at).getTime() < RECENT_ENTRANCE_MS) {
+        return showMoment({ artId: b.art_id, title: b.name, sub: b.epithet, text: b.entrance });
+      }
+    }
+    if (before && b.phase > before) {
+      showMoment({ artId: b.art_id, title: b.phase_name, sub: b.name, text: b.phase_text, seconds: 8 });
+    }
+  });
+}
+
+function showMoment({ artId, title, sub, text, seconds = 0 }) {
+  const el = document.getElementById("bossMoment");
+  clearTimeout(momentTimer);
+  el.dataset.artId = artId || "";
+  document.getElementById("bossMomentTitle").textContent = title;
+  document.getElementById("bossMomentSub").textContent = sub || "";
+  document.getElementById("bossMomentText").textContent = text || "";
+  fillMomentPicture();
+  el.classList.add("open");
+  if (seconds) momentTimer = setTimeout(closeMoment, seconds * 1000);
+}
+
+// The painting usually arrives after the title, so this runs again whenever a picture loads
+function fillMomentPicture() {
+  const el = document.getElementById("bossMoment");
+  const url = galleryImageCache[el.dataset.artId];
+  const img = document.getElementById("bossMomentImg");
+  if (url) img.src = url;
+  else img.removeAttribute("src");
+  el.classList.toggle("has-img", Boolean(url));
+}
+
+function closeMoment() {
+  clearTimeout(momentTimer);
+  document.getElementById("bossMoment").classList.remove("open");
+}
+
+function bossHtml(b) {
+  const pct = Math.max(0, Math.min(100, Math.round((b.hp / Math.max(1, b.max_hp)) * 100)));
+  const art = galleryImageCache[b.art_id];
+  const pips = Array.from({ length: b.legendary_max || 0 }, (_, i) => `<span class="${i < b.legendary_left ? "" : "used"}">◆</span>`).join("");
+  const down = b.status === "defeated";
+  return `
+    <div class="boss-row${down ? " defeated" : ""}">
+      ${art ? `<img src="${art}" alt="" data-title="${escapeHtml(b.name)}" onclick="openLightboxFromImg(this)" />` : ""}
+      <div class="boss-info">
+        <div class="row-wrap between">
+          <strong>${down ? "☠" : "👑"} ${escapeHtml(b.name)}${b.phase_name && !down ? ` <span class="badge cond">${escapeHtml(b.phase_name)}</span>` : ""}</strong>
+          <span class="boss-pips" title="Legendary actions left this round" aria-label="${Number(b.legendary_left)} legendary actions left">${down ? "" : pips}</span>
+        </div>
+        <div class="hp-bar-wrap"><div class="hp-bar-fill low" style="width:${pct}%"></div></div>
+        <div class="meta-line">${down ? "Defeated" : `HP ${b.hp}/${b.max_hp}`}${b.epithet ? ` • ${escapeHtml(b.epithet)}` : ""}</div>
+      </div>
+    </div>`;
+}
+
+function renderBossBar(bosses) {
+  // A beaten boss stays up until the fight ends
+  bosses = bosses.filter(b => b.status === "active" || currentState?.combat?.active);
+  const bar = document.getElementById("bossBar");
+  bar.innerHTML = bosses.map(bossHtml).join("");
+  bar.classList.toggle("active", bosses.length > 0);
+  bosses.forEach(b => {
+    const ready = (currentState?.recent_art || []).find(a => a.art_id === b.art_id && a.drive_file_id);
+    if (ready && !galleryImageCache[b.art_id]) {
+      fetchVisualArtifactImage(b.art_id, b.name, "boss").then(() => {
+        if (galleryImageCache[b.art_id]) renderBossBar(currentState?.bosses || []);
+      });
+    }
+  });
+}
+
+/* ---- Chases ---- */
+
+function chaseGapText(chase) {
+  if (chase.gap_ft == null) return "One side has stopped";
+  if (chase.gap_ft <= 0) return "Caught up!";
+  return `${chase.gap_ft} ft apart${chase.gap_ft >= chase.escape_ft ? " • getting away!" : ` • escapes at ${chase.escape_ft} ft`}`;
+}
+
+function chaseLanesHtml(chase) {
+  const spots = chase.runners.map(r => r.position_ft);
+  const start = Math.min(...spots);
+  const span = Math.max(chase.escape_ft, Math.max(...spots) - start);
+  return chase.runners.map(r => {
+    const pct = Math.round(((r.position_ft - start) / span) * 100);
+    const icon = r.kind === "vehicle" ? "🛞" : r.side === "quarry" ? "🏃" : r.kind === "player" ? "🗡" : "👹";
+    const dashes = r.dashes_left == null ? "" : ` • ${r.dashes_left} dash${r.dashes_left === 1 ? "" : "es"} left`;
+    return `
+      <div class="chase-lane ${r.side}${r.running ? "" : " out"}">
+        <div class="meta-line"><strong>${escapeHtml(r.name)}</strong> ${r.side === "quarry" ? "fleeing" : "chasing"}${r.running ? dashes : " • out"}</div>
+        <div class="chase-track"><span style="left:${pct}%">${icon}</span></div>
+      </div>`;
+  }).join("");
+}
+
+function renderChaseBar(chase) {
+  const bar = document.getElementById("chaseBar");
+  bar.classList.toggle("active", Boolean(chase));
+  if (!chase) {
+    bar.innerHTML = "";
+    return;
+  }
+  // Shut to begin with on a phone, where it would push the chat off the screen
+  const open = bar.querySelector("details") ? bar.querySelector("details").open : window.innerWidth >= 900;
+  const last = chase.log?.[chase.log.length - 1];
+  bar.innerHTML = `
+    <details ${open ? "open" : ""}>
+      <summary>🏁 <strong>${escapeHtml(chase.title)}</strong> • Round ${Number(chase.round)} • ${escapeHtml(chaseGapText(chase))}</summary>
+      ${chaseLanesHtml(chase)}
+      ${last ? `<div class="popup-small">${escapeHtml(last.text)}</div>` : ""}
+      <div class="row-wrap chase-prompts">
+        <button class="xs" onclick="fillPrompt('I dash!')">Dash</button>
+        <button class="xs" onclick="fillPrompt('I keep moving, and use my action to ')">Move and act</button>
+        <button class="xs" onclick="fillPrompt('I try to lose them by ')">Lose them</button>
+      </div>
+    </details>`;
+}
+
+/* ---- War machines ---- */
+
+function findVehicle(id) {
+  return (currentState?.vehicles || []).find(v => v.vehicle_id === id);
+}
+
+function vehiclePath(id, tail = "") {
+  return campaignPath(`/vehicles/${encodeURIComponent(id)}${tail}`);
+}
+
+function fmtHours(h) {
+  return `${Math.round(Number(h) * 10) / 10} h`;
+}
+
+function soulCoins(c) {
+  return (c?.inventory || []).reduce((n, item) => {
+    if (!/\bsoul coins?\b/i.test(item)) return n;
+    const count = /\d+/.exec(item);
+    return n + (count ? Number(count[0]) : 1);
+  }, 0);
+}
+
+function renderVehicles(vehicles) {
+  document.getElementById("vehicleList").innerHTML = vehicles.map(v => {
+    const pct = Math.max(0, Math.min(100, Math.round((v.hp / Math.max(1, v.max_hp)) * 100)));
+    const crew = v.stations.filter(s => s.crew.name).map(s => `${s.crew.name} (${s.name})`);
+    return `
+      <div class="card vehicle-card${v.side === "enemy" ? " enemy" : ""}">
+        <div class="row-wrap between">
+          <strong>🛞 ${escapeHtml(v.name)}</strong>
+          <span class="badge${v.status === "wrecked" || v.side === "enemy" ? " cond" : ""}">${v.status === "wrecked" ? "Wrecked" : v.side === "enemy" ? "Enemy" : escapeHtml(v.kind || "Vehicle")}</span>
+        </div>
+        <div class="hp-bar-wrap"><div class="hp-bar-fill ${pct <= 25 ? "low" : pct <= 55 ? "mid" : ""}" style="width:${pct}%"></div></div>
+        <div class="row-wrap" style="font-size:0.8rem;">
+          <span><strong>HP</strong> ${v.hp}/${v.max_hp}</span><span><strong>AC</strong> ${v.ac}</span><span><strong>Speed</strong> ${v.speed_ft} ft</span>
+          ${v.uses_soul_coins ? `<span class="${v.fuel_hours > 0 ? "" : "fuel-empty"}"><strong>Fuel</strong> ${v.fuel_hours > 0 ? fmtHours(v.fuel_hours) : "empty"}</span>` : ""}
+        </div>
+        ${crew.length ? `<div class="popup-small">${escapeHtml(crew.join(", "))}</div>` : ""}
+        ${v.mishaps.length ? `<div><span class="badge cond">⚠ ${v.mishaps.length} mishap${v.mishaps.length === 1 ? "" : "s"}</span></div>` : ""}
+        <button class="sm" data-vehicle="${escapeHtml(v.vehicle_id)}" onclick="openVehicle(this.dataset.vehicle)">Crew, fuel &amp; repairs</button>
+      </div>`;
+  }).join("");
+}
+
+function openVehicle(id) {
+  const v = findVehicle(id);
+  if (!v) return showToast("That vehicle is gone.");
+  const chars = currentState?.characters || [];
+  const me = chars.find(c => c.name === getActiveSpeaker()) || chars[0];
+  openTablePopup(`🛞 ${v.name}`, { kind: "vehicle", vehicleId: id, charId: me?.char_id || "" }, "");
+  renderVehiclePopup();
+}
+
+function renderVehiclePopup() {
+  const v = findVehicle(tablePopup.vehicleId);
+  if (!v) return setTablePopupBody(`<div class="popup-note">This vehicle is gone.</div><button onclick="closeTablePopup()">Done</button>`);
+  const chars = currentState?.characters || [];
+  const me = chars.find(c => c.char_id === tablePopup.charId) || chars[0];
+  const canAct = !currentState?.campaign?.archived;
+  const canBoard = canAct && me && v.side !== "enemy";
+  const isMe = seat => Boolean(me && seat.char_id === me.char_id);
+  const aboard = v.stations.some(s => isMe(s.crew)) || v.passengers.some(isMe);
+  const coins = soulCoins(me);
+
+  const stations = v.stations.map(s => `
+    <div class="offer-row">
+      <div class="offer-text"><strong>${escapeHtml(s.name)}</strong>
+        ${s.action ? `<div class="popup-note">${escapeHtml(s.action)}</div>` : ""}</div>
+      ${s.crew.name ? `<span class="badge${isMe(s.crew) ? " gold" : ""}">${escapeHtml(s.crew.name)}</span>`
+        : canBoard ? `<button data-station="${escapeHtml(s.station_id)}" onclick="seatVehicle(this.dataset.station)">Take it</button>` : `<span class="badge">Empty</span>`}
+    </div>`).join("");
+
+  setTablePopupBody(`
+    ${v.description ? `<div>${escapeHtml(v.description)}</div>` : ""}
+    <div class="stat-strip">
+      <div class="stat-box"><div class="lbl">HP</div><div class="val">${v.hp}/${v.max_hp}</div></div>
+      <div class="stat-box"><div class="lbl">AC</div><div class="val">${v.ac}</div></div>
+      <div class="stat-box"><div class="lbl">Speed</div><div class="val">${v.speed_ft} ft</div></div>
+      ${v.uses_soul_coins ? `<div class="stat-box"><div class="lbl">Fuel</div><div class="val">${fmtHours(v.fuel_hours)}</div></div>` : ""}
+    </div>
+    ${v.damage_threshold || v.mishap_threshold ? `<div class="popup-note">${[
+      v.damage_threshold ? `Ignores any hit under ${v.damage_threshold} damage.` : "",
+      v.mishap_threshold ? `A hit of ${v.mishap_threshold} or more breaks something.` : ""].filter(Boolean).join(" ")}</div>` : ""}
+    ${canAct && chars.length ? `<div class="field"><label for="vehicleChar">Acting as</label>
+      <select id="vehicleChar" onchange="tablePopup.charId = this.value; renderVehiclePopup()">${chars.map(c =>
+        `<option value="${escapeHtml(c.char_id)}" ${c === me ? "selected" : ""}>${escapeHtml(charLabel(c))}</option>`).join("")}</select></div>` : ""}
+    ${stations}
+    ${v.passenger_seats || v.passengers.length ? `<div class="offer-row"><div class="offer-text"><strong>Passengers</strong>
+      <div class="popup-note">${escapeHtml(v.passengers.map(p => p.name).join(", ") || "Nobody")} (${v.passengers.length} of ${v.passenger_seats})</div></div>
+      ${canBoard && v.passengers.length < v.passenger_seats && !v.passengers.some(isMe) ? `<button onclick="seatVehicle('passenger')">Ride</button>` : ""}</div>` : ""}
+    ${canBoard && aboard ? `<button class="sm" onclick="seatVehicle('')">${escapeHtml(me.name)} climbs out</button>` : ""}
+    ${v.uses_soul_coins && canAct && me ? `<div class="popup-section"><h4>Furnace</h4>
+      <div class="popup-note">Each soul coin burns for ${v.hours_per_coin} hours. ${escapeHtml(me.name)} has ${coins}.</div>
+      <div class="row-wrap">
+        <button class="gold" onclick="feedVehicle()" ${coins ? "" : "disabled"}>🪙 Feed in a soul coin</button>
+        <button onclick="driveVehicle()" ${v.fuel_hours > 0 ? "" : "disabled"}>Use fuel...</button>
+      </div></div>` : ""}
+    ${v.mishaps.map(m => `<div class="offer-row"><div class="offer-text">⚠ ${escapeHtml(m.text)}</div>
+      ${canAct ? `<button data-mishap="${escapeHtml(m.mishap_id)}" onclick="fixVehicle(this.dataset.mishap)">Fixed</button>` : ""}</div>`).join("")}
+    ${canAct ? `<div class="row-wrap">
+      <button onclick="hitVehicle(1)">Take damage...</button>
+      <button class="emerald" onclick="hitVehicle(-1)">Repair...</button>
+    </div>` : ""}
+    ${v.log?.length ? `<div class="popup-section"><h4>So far</h4>${v.log.slice(-5).reverse().map(l => `<div class="popup-note">${escapeHtml(l.text)}</div>`).join("")}</div>` : ""}
+    ${canAct ? `<div class="row-wrap">
+      <button class="sm" onclick="openVehicleForm(tablePopup.vehicleId)">Edit</button>
+      <button class="sm danger" onclick="openRemoveVehicle()">Remove</button>
+    </div>` : ""}
+  `);
+}
+
+async function useVehicle(tail, body) {
+  const res = await runTableAction(() => apiFetch(vehiclePath(tablePopup.vehicleId, tail), "POST", body));
+  if (res?.changes?.length) showToast(res.changes.join(" • "), 4000);
+  return res;
+}
+
+function seatVehicle(stationId) {
+  return useVehicle("/crew", { who: tablePopup.charId, station_id: stationId });
+}
+
+function feedVehicle() {
+  return useVehicle("/soul-coin", { char_id: tablePopup.charId });
+}
+
+function _askNumber(question) {
+  const typed = prompt(question);
+  if (typed === null) return 0;
+  const n = parseFloat(typed);
+  if (n > 0) return n;
+  showToast("Enter a number above 0.");
+  return 0;
+}
+
+function driveVehicle() {
+  const hours = _askNumber("How many hours did you drive?");
+  if (hours) return useVehicle("/tend", { hours_driven: hours });
+}
+
+function fixVehicle(mishapId) {
+  return useVehicle("/tend", { fix_mishap: mishapId });
+}
+
+async function hitVehicle(sign) {
+  const amount = Math.round(_askNumber(sign > 0 ? "How much damage did this one hit do?" : "How many hit points were repaired?"));
+  if (!amount) return;
+  const res = await useVehicle("/damage", { amount: amount * sign });
+  if (res?.mishap) fillPrompt(`${res.vehicle.name} took ${amount} damage in one hit. What breaks?`);
+}
+
+function openVehicleForm(id = "") {
+  const v = id ? findVehicle(id) : null;
+  const num = (field, label, value) => `<div class="field"><label for="${field}">${label}</label><input id="${field}" type="number" min="0" inputmode="numeric" value="${value}" /></div>`;
+  openTablePopup(v ? `Edit ${v.name}` : "Add a vehicle", { kind: "vehicle-form", vehicleId: id }, `
+    <div class="popup-note">The DM adds war machines when they turn up in the story. Use this to add one yourself or correct its numbers.</div>
+    <div class="field"><label for="vehName">Name</label><input id="vehName" maxlength="80" value="${escapeHtml(v?.name || "")}" ${v ? "readonly" : ""} /></div>
+    <div class="field"><label for="vehKind">Type (optional)</label><input id="vehKind" maxlength="80" value="${escapeHtml(v?.kind || "")}" /></div>
+    <div class="number-grid">
+      ${num("vehHp", "Max HP", v?.max_hp ?? 30)}${num("vehAc", "AC", v?.ac ?? 15)}${num("vehSpeed", "Speed (ft)", v?.speed_ft ?? 60)}
+      ${num("vehDt", "Damage threshold", v?.damage_threshold ?? 0)}${num("vehMt", "Mishap threshold", v?.mishap_threshold ?? 0)}${num("vehSeats", "Passenger seats", v?.passenger_seats ?? 0)}
+    </div>
+    <label class="split-name"><input id="vehCoins" type="checkbox" ${v && !v.uses_soul_coins ? "" : "checked"} /> Runs on soul coins</label>
+    ${num("vehHours", "Hours one soul coin lasts", v?.hours_per_coin ?? 24)}
+    <div class="field"><label for="vehStations">Crew stations, one per line, as "Name: what they can do"</label>
+      <textarea id="vehStations" rows="4">${escapeHtml(v ? v.stations.map(s => s.action ? `${s.name}: ${s.action}` : s.name).join("\n") : "Helm: Drive and steer")}</textarea></div>
+    <button class="primary" onclick="submitVehicle()">Save</button>
+  `);
+}
+
+async function submitVehicle() {
+  const text = id => document.getElementById(id).value.trim();
+  const num = id => Math.max(0, parseInt(text(id), 10) || 0);
+  const old = findVehicle(tablePopup.vehicleId);
+  if (!text("vehName") || !num("vehHp")) return showToast("Give it a name and hit points.");
+  if (!old && (currentState?.vehicles || []).some(v => sameName(v.name, text("vehName")))) return showToast("There's already a vehicle with that name.");
+  const res = await runTableAction(() => apiFetch(campaignPath("/vehicles"), "POST", {
+    vehicle_id: old?.vehicle_id || "", name: text("vehName"), kind: text("vehKind"), description: old?.description || "",
+    side: old?.side || "party",
+    max_hp: num("vehHp"), ac: num("vehAc"), speed_ft: num("vehSpeed"), damage_threshold: num("vehDt"),
+    mishap_threshold: num("vehMt"), passenger_seats: num("vehSeats"), hours_per_coin: Math.max(1, num("vehHours")),
+    uses_soul_coins: document.getElementById("vehCoins").checked,
+    stations: text("vehStations").split("\n").map(line => line.trim()).filter(Boolean).map(line => {
+      const [name, ...rest] = line.split(":");
+      return { name: name.trim(), action: rest.join(":").trim() };
+    })
+  }));
+  if (res) openVehicle(res.vehicle_id);
+}
+
+function openRemoveVehicle() {
+  const v = findVehicle(tablePopup.vehicleId);
+  if (!v) return;
+  openTablePopup(`Remove ${v.name}?`, { kind: "vehicle-remove", vehicleId: v.vehicle_id }, `
+    <div>This removes the vehicle, its fuel and its crew list for everyone. The characters aboard, and their soul coins, are kept.</div>
+    ${confirmFieldHtml(v.name, "Remove it", "submitRemoveVehicle()")}
+  `);
+}
+
+async function submitRemoveVehicle() {
+  const path = `${vehiclePath(tablePopup.vehicleId)}?confirm=${encodeURIComponent(typedName())}`;
+  if (await runTableAction(() => apiFetch(path, "DELETE"))) closeTablePopup();
+}
+
+/* ---- How tough fights should be ---- */
+
+function openFightDifficulty() {
+  const camp = openCampaign();
+  if (!camp) return;
+  closeSettings();
+  const now = camp.fight_difficulty || "medium";
+  openTablePopup("⚔ Fight Difficulty", { kind: "difficulty" }, `
+    <div class="popup-note">The DM checks each planned fight against your party before it starts, and aims for this. It can still go harder for a big moment, or if you pick a fight you shouldn't.</div>
+    ${Object.entries(FIGHT_DIFFICULTIES).map(([id, [name, about]]) => `
+      <button class="choice-wide ${id === now ? "gold" : ""}" aria-pressed="${id === now}" onclick="saveFightDifficulty('${id}')"><strong>${name}</strong><br />${about}</button>`).join("")}
+  `);
+}
+
+function saveFightDifficulty(level) {
+  return runCampaignAction(async () => {
+    await apiFetch(campaignPath(), "PATCH", { fight_difficulty: level });
+    closeTablePopup();
+    await refreshState(true);
+    showToast(`Fights will aim for ${FIGHT_DIFFICULTIES[level][0].toLowerCase()}.`);
+  });
+}
 
 window.addEventListener("DOMContentLoaded", () => {
   updateCoachUi();

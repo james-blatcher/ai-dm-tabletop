@@ -11,7 +11,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/png" href="./icon-512.png" />
   <link rel="apple-touch-icon" href="./icon-512.png" />
-  <link rel="stylesheet" href="./styles.css?v=16.0" />
+  <link rel="stylesheet" href="./styles.css?v=17.0" />
 </head>
 <body data-view="chat">
 
@@ -38,6 +38,8 @@
   <!-- LEFT PANE (ALWAYS VISIBLE ON LAPTOP/IPAD, TAB 1 ON IPHONE) -->
   <section class="pane-chat">
     <div id="combatBar" class="combat-bar"></div>
+    <div id="bossBar" class="boss-bar"></div>
+    <div id="chaseBar" class="chase-bar"></div>
 
     <div id="chatFeed" class="chat-feed">
       <div class="empty">Tap <strong>Start / Recap</strong> to load your session opening and recent history.</div>
@@ -202,6 +204,7 @@
           <strong style="color:var(--gold);">Party Overview (Tap Any Hero for Full Sheet)</strong>
           <div class="row-wrap">
             <button class="sm" onclick="refreshState()">↻ Sync</button>
+            <button class="sm" onclick="openVehicleForm()">+ Vehicle</button>
             <button class="sm gold" onclick="toggleAddChar()">+ Add Character</button>
           </div>
         </div>
@@ -234,6 +237,7 @@
 
         <div id="openOffers"></div>
         <div id="partyList" class="card-grid"></div>
+        <div id="vehicleList" class="card-grid"></div>
       </div>
 
       <!-- ART & HANDOUTS GALLERY PANEL -->
@@ -356,6 +360,17 @@
       <button onclick="closeTablePopup()">✕ Close</button>
     </div>
     <div id="tablePopupBody" class="table-popup-body"></div>
+  </div>
+</div>
+
+<!-- STAGE 17: A BOSS'S ENTRANCE, OR A CHANGE OF PHASE -->
+<div id="bossMoment" class="boss-moment" role="dialog" aria-modal="true" aria-labelledby="bossMomentTitle" onclick="closeMoment()">
+  <img id="bossMomentImg" alt="" />
+  <div class="boss-moment-text">
+    <div id="bossMomentSub"></div>
+    <h2 id="bossMomentTitle"></h2>
+    <p id="bossMomentText"></p>
+    <button>Continue</button>
   </div>
 </div>
 
@@ -487,6 +502,7 @@
       <div class="row-wrap">
         <button type="button" class="sm gold" onclick="openChronicle()">📖 Chronicle</button>
         <button type="button" class="sm" onclick="openAdventureBook()">📚 Adventure Book</button>
+        <button type="button" class="sm" id="btnFightDifficulty" onclick="openFightDifficulty()">⚔ Fight Difficulty</button>
         <button type="button" class="sm" id="btnArchiveCamp" onclick="openArchiveCampaign()"></button>
         <button type="button" class="sm danger" id="btnResetCamp" onclick="openResetCampaign()">♻ Reset</button>
         <button type="button" class="sm danger" onclick="openDeleteCampaign()">🗑 Delete</button>
@@ -557,6 +573,6 @@
 </div>
 
 <div id="toast"></div>
-<script src="./app.js?v=16.0"></script>
+<script src="./app.js?v=17.0"></script>
 </body>
 </html>

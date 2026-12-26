@@ -1466,7 +1466,7 @@ details.tool-log ul { margin: 6px 0 2px 16px; }
 .archived-banner { display: none; align-items: center; justify-content: space-between; gap: 10px; font-size: 0.86rem; padding: 4px 2px; }
 .archived-banner button { flex-shrink: 0; min-height: 40px; }
 body.archived .archived-banner { display: flex; }
-body.archived .quick-chips, body.archived .composer-row, body.archived #btnStartSession, body.archived #btnEndSession { display: none; }
+body.archived .quick-chips, body.archived .chase-prompts, body.archived .composer-row, body.archived #btnStartSession, body.archived #btnEndSession { display: none; }
 .sheet-housekeeping { justify-content: flex-end; border-top: 1px solid var(--border); padding-top: 12px; }
 .table-popup-body label strong { color: var(--text); }
 .table-popup-body progress { width: 100%; height: 10px; accent-color: var(--gold); }
@@ -1506,6 +1506,67 @@ body.archived .quick-chips, body.archived .composer-row, body.archived #btnStart
 .contract-small-print { font-style: italic; font-size: 0.9rem; }
 .contract-seal { align-self: flex-end; color: #8a1f2b; border: 2px solid #8a1f2b; border-radius: 6px; padding: 2px 9px; font-weight: 700; font-size: 0.82rem; }
 
+/* Stage 17: Bosses, chases & war machines */
+.boss-bar, .chase-bar { display: none; flex-direction: column; gap: 8px; border-bottom: 1px solid var(--border); padding: 8px 12px; flex-shrink: 0; max-height: 26vh; overflow-y: auto; }
+.boss-bar.active, .chase-bar.active { display: flex; }
+.boss-bar { background: linear-gradient(90deg, #33101a, #1c1016); }
+.boss-row { display: flex; gap: 10px; align-items: center; flex-shrink: 0; }
+.boss-row img { width: 46px; height: 46px; object-fit: cover; border-radius: 8px; border: 1px solid var(--crimson); cursor: pointer; flex-shrink: 0; }
+.boss-row strong { color: #ffb3bd; font-size: 0.86rem; min-width: 0; overflow-wrap: anywhere; }
+.boss-row.defeated { opacity: 0.6; }
+.boss-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.boss-pips { color: var(--gold); letter-spacing: 2px; font-size: 0.8rem; }
+.boss-pips .used { opacity: 0.25; }
+.chase-bar { background: #191521; font-size: 0.84rem; }
+.chase-bar summary { cursor: pointer; }
+.chase-bar summary strong { color: var(--gold); }
+.chase-lane { margin-top: 6px; }
+.chase-lane.out { opacity: 0.45; }
+.chase-track { position: relative; height: 22px; border-radius: 11px; background: var(--bg); border: 1px solid var(--border); margin: 2px 0; padding: 0 12px; }
+.chase-lane.quarry .chase-track { border-color: var(--gold); }
+.chase-track span { position: absolute; top: 50%; transform: translate(-50%, -50%); font-size: 0.95rem; line-height: 1; margin-left: 12px; transition: left 0.6s; }
+.chase-prompts { margin-top: 6px; }
+.chase-prompts button { min-height: 32px; }
+#vehicleList:empty { display: none; }
+.vehicle-card strong { color: var(--gold); overflow-wrap: anywhere; }
+.vehicle-card .row-wrap span strong { color: var(--text); }
+.vehicle-card.enemy { border-color: var(--crimson); }
+.vehicle-card button { min-height: 36px; }
+.fuel-empty { color: #ffa3ad; }
+.number-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px; align-items: end; }
+.number-grid input { width: 100%; }
+.choice-wide { text-align: left; font-weight: 400; padding: 10px 12px; }
+.boss-moment {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: none;
+  align-items: flex-end;
+  justify-content: center;
+  background: radial-gradient(circle at 50% 35%, #5a1420, #0a0508 70%);
+  cursor: pointer;
+}
+.boss-moment.open { display: flex; animation: momentIn 0.5s ease-out; }
+.boss-moment img { display: none; position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.boss-moment.has-img img { display: block; animation: momentPicture 1.6s ease-out; }
+.boss-moment-text {
+  position: relative;
+  width: 100%;
+  max-height: 100%;
+  overflow-y: auto;
+  padding: calc(90px + env(safe-area-inset-top, 0px)) calc(20px + env(safe-area-inset-right, 0px)) calc(28px + env(safe-area-inset-bottom, 0px)) calc(20px + env(safe-area-inset-left, 0px));
+  background: linear-gradient(transparent, rgba(5, 2, 4, 0.92) 45%);
+  text-align: center;
+}
+.boss-moment h2 { font-family: Georgia, "Times New Roman", serif; font-size: clamp(2rem, 9vw, 4.6rem); line-height: 1.1; color: #ffd9a0; text-shadow: 0 0 24px rgba(220, 50, 40, 0.9); overflow-wrap: anywhere; }
+#bossMomentSub { color: #ffb3bd; letter-spacing: 0.08em; font-size: 1.05rem; }
+.boss-moment p { max-width: 640px; margin: 12px auto 18px; font-size: 1.05rem; }
+.boss-moment button { min-height: 44px; min-width: 130px; }
+@keyframes momentIn { from { opacity: 0; } }
+@keyframes momentPicture { from { opacity: 0; transform: scale(1.12); } }
+@media (prefers-reduced-motion: reduce) {
+  .boss-moment.open, .boss-moment.has-img img { animation: none; }
+}
 #chroniclePrint { display: none; }
 @media print {
   @page { margin: 15mm; }

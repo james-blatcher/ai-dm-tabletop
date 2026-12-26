@@ -3387,6 +3387,49 @@ function openAddCharacter(start = {}) {
     ${portraitTickHtml(start.portrait)}
     <button id="heroCreate" class="primary" onclick="submitAiCharacter()">✨ Create character</button>
     <button onclick="openManualCharacter()">📝 Character sheet manual entry</button>
+    <button id="heroImport" onclick="document.getElementById('heroPdf').click()">📄 Import a character sheet PDF</button>
+    <input id="heroPdf" type="file" accept="application/pdf,.pdf" hidden onchange="importCharacterPdf(this)" />
+    <div class="popup-small">On D&amp;D Beyond's website, open the character, click Manage near their name, then Export to PDF. You can check everything before it's saved.</div>
+  `);
+}
+
+// Reads the PDF into the manual form. Nothing is saved until they press Save there.
+async function importCharacterPdf(input) {
+  const file = input.files[0];
+  input.value = ""; // so the same file can be chosen again
+  if (!file) return;
+  const popup = tablePopup;
+  const campaignId = config.campaignId;
+  const portrait = portraitTicked();
+  const button = document.getElementById("heroImport");
+  button.textContent = "📄 Reading the PDF, this can take up to a minute...";
+  const found = await runTableAction(async () => {
+    const res = await fetch(`${config.apiUrl}${campaignPath("/characters/read-pdf")}`, {
+      method: "POST", headers: { "Content-Type": "application/pdf", "X-API-PIN": config.apiPin }, body: file
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+    return data;
+  });
+  button.textContent = "📄 Import a character sheet PDF";
+  if (found && tablePopup === popup && config.campaignId === campaignId) openImportedCharacter(found, portrait);
+}
+
+function openImportedCharacter({ name, sheet, notes }, portrait) {
+  const start = {
+    ...sheet,
+    saving_throws: Object.fromEntries((sheet.saving_throws || []).map(ab => [ab, { proficient: true }])),
+    skills: Object.fromEntries(Object.entries(sheet.skills || {}).map(([k, how]) => [k, { proficient: true, expertise: how === "expertise" }])),
+    spell_slots: Object.fromEntries(Object.entries(sheet.spell_slots || {}).map(([k, max]) => [k, { max }]))
+  };
+  openTablePopup("Check your imported hero", { kind: "manual-char", keepOpen: true, extras: sheet.bonus_extras }, `
+    <div class="popup-note">This is what the PDF says. Nothing is saved yet, so change anything that's wrong, then press Save at the bottom.</div>
+    ${notes.length ? `<div class="popup-section"><h4>Worth checking</h4><ul class="import-notes">${notes.map(n => `<li>${escapeHtml(n)}</li>`).join("")}</ul></div>` : ""}
+    <div class="field"><label for="heroName">Name</label><input id="heroName" maxlength="80" autocomplete="off" value="${escapeHtml(name)}" /></div>
+    ${sheetFormHtml(start)}
+    ${portraitTickHtml(portrait)}
+    <button class="primary" onclick="submitManualCharacter()">Save character</button>
+    <button onclick="openAddCharacter()">Start again</button>
   `);
 }
 
@@ -3402,7 +3445,7 @@ async function submitAiCharacter() {
   button.textContent = "✨ Create character";
 }
 
-// Used by both ways of adding a hero. Opens the finished sheet, unless they've moved on to something else.
+// Used by every way of adding a hero. Opens the finished sheet, unless they've moved on to something else.
 async function addCharacter(route, body) {
   const popup = tablePopup;
   const campaignId = config.campaignId;
@@ -3460,6 +3503,7 @@ async function submitManualCharacter() {
   // Leave blanks out, so the server knows to work them out
   const sheet = Object.fromEntries(Object.entries(readSheetForm()).filter(([, v]) =>
     v !== null && v !== "" && (typeof v !== "object" || Object.keys(v).length)));
+  if (tablePopup.extras) sheet.bonus_extras = tablePopup.extras; // what a magic item adds to a save or skill has no box on the form
   await addCharacter("manual", { name, sheet, drive_base: config.driveSubpath });
 }
 

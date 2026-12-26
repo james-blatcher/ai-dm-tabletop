@@ -1452,6 +1452,7 @@ details.tool-log ul { margin: 6px 0 2px 16px; }
 
 .popup-note { font-size: 0.82rem; color: var(--muted); overflow-wrap: anywhere; }
 .popup-small { font-size: 0.72rem; color: var(--muted); }
+.import-notes { margin: 0; padding-left: 18px; display: grid; gap: 6px; font-size: 0.82rem; overflow-wrap: anywhere; }
 .popup-section {
   background: var(--bg);
   border: 1px solid var(--border);

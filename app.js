@@ -1085,6 +1085,25 @@ function applyState(state) {
   refreshStage19(state);
 }
 
+// The health of anyone in a fight, by their token or turn order id. Heroes, bosses and vehicles keep their own record.
+// Null when it isn't being tracked.
+function healthOf(id) {
+  const token = (currentState?.active_grid?.tokens || []).find(t => t.token_id === id);
+  const turn = currentState?.combat?.active ? (currentState.combat.combatants || []).find(c => c.id === id) : null;
+  const own = findChar(id) || (currentState?.bosses || []).find(b => b.boss_id === id) || findVehicle(id);
+  const hp = own?.hp ?? token?.hp ?? turn?.hp;
+  if (hp == null) return null;
+  const max = Math.max(1, hp, own?.max_hp || turn?.max_hp || token?.max_hp || 0);
+  const pct = Math.max(0, Math.min(100, Math.round((hp / max) * 100)));
+  return { hp, max, pct, level: pct <= 25 ? "low" : pct <= 55 ? "mid" : "" };
+}
+
+const HEALTH_COLOURS = { "": "#217d52", mid: "#8a6316", low: "#a82434" }; // for drawings, dark enough for white numbers
+
+function healthBarHtml(health) {
+  return `<div class="hp-bar-wrap"><div class="hp-bar-fill ${health.level}" style="width:${health.pct}%"></div></div>`;
+}
+
 function renderCombatBar(combat) {
   const bar = document.getElementById("combatBar");
   if (!bar) return;
@@ -1098,13 +1117,18 @@ function renderCombatBar(combat) {
   const activeIdx = Math.max(0, Math.min(combat.turn_index || 0, list.length - 1));
   const current = list[activeIdx];
 
+  // Fog hides how healthy a lurking creature is
+  const grid = currentState?.active_grid;
+  const seen = new Set(fogView(grid).tokens.map(tk => tk.token_id));
+  const inFog = new Set((grid?.tokens || []).map(tk => tk.token_id).filter(id => !seen.has(id)));
+
   const chips = list.map((c, idx) => {
     const activeCls = idx === activeIdx ? "active-turn" : "";
     const kindCls = c.kind === "enemy" ? "kind-enemy" : "kind-player";
-    const hero = findChar(c.id); // a hero's HP changes on their sheet, not here
-    const hp = hero ? hero.hp : c.hp;
-    const hpStr = hp != null ? ` (${hp}${c.max_hp ? `/${c.max_hp}` : ""})` : "";
-    return `<span class="init-chip ${kindCls} ${activeCls}">${idx === activeIdx ? "▶ " : ""}<strong>${c.initiative}</strong> ${escapeHtml(c.name)}${hpStr}</span>`;
+    const health = inFog.has(c.id) ? null : healthOf(c.id);
+    const hpStr = health ? ` (${health.hp}/${health.max})` : "";
+    return `<div class="init-chip ${kindCls} ${activeCls}${health?.hp === 0 ? " down" : ""}">
+      <span>${idx === activeIdx ? "▶ " : ""}<strong>${c.initiative}</strong> ${escapeHtml(c.name)}${hpStr}</span>${health ? healthBarHtml(health) : ""}</div>`;
   }).join("");
 
   bar.innerHTML = `
@@ -2497,8 +2521,10 @@ function renderBattleGrid(grid) {
             const multiCls = tks.length > 1 ? "multi" : "";
             const portrait = portraitCache[tk.token_id] || npcPortraitCache[tk.token_id];
             const initials = escapeHtml((tk.name || "?").slice(0, 2).toUpperCase());
-            const hpBadge = tk.hp !== null && tk.hp !== undefined ? `<span class="mini-hp-tag">${tk.hp}</span>` : "";
-            return `<div class="mini-token ${kindCls} ${multiCls}" title="${escapeHtml(tk.name)}">${portrait ? `<img src="${portrait}" alt="" />` : initials}${hpBadge}</div>`;
+            const health = healthOf(tk.token_id);
+            const bar = health ? `<div class="token-hp">${healthBarHtml(health)}<span>${health.hp}${multiCls ? "" : `/${health.max}`}</span></div>` : "";
+            return `<div class="token-stack ${multiCls}${health?.hp === 0 ? " down" : ""}" title="${escapeHtml(tk.name)}${health ? `, HP ${health.hp}/${health.max}` : ""}">
+              <div class="mini-token ${kindCls} ${multiCls}">${portrait ? `<img src="${portrait}" alt="" />` : initials}</div>${bar}</div>`;
           }).join("") + `</div>`
         : "";
 
@@ -2842,18 +2868,19 @@ function renderTileInspector(coord) {
 
   if (tks.length) {
     body += tks.map(tk => {
-      const hpTxt = tk.hp !== null && tk.hp !== undefined ? `HP: ${tk.hp}` : "No HP tracked";
+      const health = healthOf(tk.token_id);
       return `
         <div class="card" style="padding:10px;">
           <div class="row-wrap between">
             <strong>${escapeHtml(tk.name)} <span class="badge">${escapeHtml(tk.kind)}</span></strong>
-            <span class="meta-line">${hpTxt}</span>
+            <span class="meta-line">${health ? `HP ${health.hp}/${health.max}` : "No HP tracked"}</span>
           </div>
+          ${health ? healthBarHtml(health) : ""}
           <div class="row-wrap">
             <button class="sm gold" onclick="quickMoveToken('${escapeHtml(tk.token_id)}','${escapeHtml(tk.name)}','${coord}')">Move</button>
-            <button class="sm" onclick="patchGridToken('${escapeHtml(tk.token_id)}', {hp_delta:-5})">-5 HP</button>
-            <button class="sm" onclick="patchGridToken('${escapeHtml(tk.token_id)}', {hp_delta:-1})">-1</button>
-            <button class="sm" onclick="patchGridToken('${escapeHtml(tk.token_id)}', {hp_delta:5})">+5 HP</button>
+            <button class="sm" data-token="${escapeHtml(tk.token_id)}" onclick="nudgeToken(this.dataset.token, -5)">-5 HP</button>
+            <button class="sm" data-token="${escapeHtml(tk.token_id)}" onclick="nudgeToken(this.dataset.token, -1)">-1</button>
+            <button class="sm" data-token="${escapeHtml(tk.token_id)}" onclick="nudgeToken(this.dataset.token, 5)">+5 HP</button>
             <button class="sm primary" onclick="removeGridToken('${escapeHtml(tk.token_id)}','${escapeHtml(tk.name)}')">Remove</button>
           </div>
         </div>
@@ -2875,6 +2902,12 @@ function renderTileInspector(coord) {
 
   box.innerHTML = body;
   box.classList.add("open");
+}
+
+// A hero's HP lives on their sheet, so it changes there
+async function nudgeToken(tokenId, amount) {
+  if (findChar(tokenId)) await nudgeChar(tokenId, { hp_delta: amount });
+  else await patchGridToken(tokenId, { hp_delta: amount });
 }
 
 async function patchGridToken(tokenId, payload) {
@@ -2984,10 +3017,16 @@ function downloadGridPng() {
     ctx.fillStyle = "#ffffff";
     ctx.font = "bold 13px sans-serif";
     ctx.fillText((tk.name || "?").slice(0, 8), cx, cy - 3);
-    if (tk.hp !== null && tk.hp !== undefined) {
-      ctx.font = "11px sans-serif";
-      ctx.fillStyle = "#ffe5a8";
-      ctx.fillText(`HP ${tk.hp}`, cx, cy + 12);
+    const health = healthOf(tk.token_id);
+    if (health) {
+      const wide = cell - 14;
+      ctx.fillStyle = "#0d0b10";
+      ctx.fillRect(cx - wide / 2 - 1, cy + 13, wide + 2, 16);
+      ctx.fillStyle = HEALTH_COLOURS[health.level];
+      ctx.fillRect(cx - wide / 2, cy + 14, wide * health.pct / 100, 14);
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "bold 11px sans-serif";
+      ctx.fillText(`${health.hp}/${health.max}`, cx, cy + 21);
     }
   });
 
@@ -6954,7 +6993,7 @@ function tvChoice(state) {
 }
 
 // A large, still picture of the grid. Fog is applied first, so nothing hidden is in the page at all.
-function bigGridSvg(grid) {
+function bigGridSvg(grid, showHealth = true) {
   const cell = 60;
   const edge = 30;
   const fog = fogView(grid);
@@ -6985,10 +7024,12 @@ function bigGridSvg(grid) {
     const y = p.y + cell / 2 - 4 + (nth - 1) * 5;
     const portrait = portraitCache[tk.token_id] || npcPortraitCache[tk.token_id];
     const colour = tk.kind === "enemy" ? "#cf3d4e" : tk.kind === "player" ? "#34b378" : "#dfb052";
+    const health = showHealth ? healthOf(tk.token_id) : null;
     const clip = `tk${_nameNumber(tk.token_id)}`;
     out += `<circle cx="${x}" cy="${y}" r="21" fill="${colour}"/>` + (portrait
       ? `<clipPath id="${clip}"><circle cx="${x}" cy="${y}" r="18"/></clipPath><image href="${portrait}" x="${x - 18}" y="${y - 18}" width="36" height="36" preserveAspectRatio="xMidYMid slice" clip-path="url(#${clip})"/>`
       : `<text class="ini" x="${x}" y="${y + 5}">${escapeHtml((tk.name || "?").slice(0, 2).toUpperCase())}</text>`)
+      + (health ? `<rect x="${x - 23}" y="${y + 13}" width="46" height="9" rx="3" fill="#0d0b10"/><rect x="${x - 22}" y="${y + 14}" width="${44 * health.pct / 100}" height="7" rx="2" fill="${{ "": "#34b378", mid: "#dfb052", low: "#cf3d4e" }[health.level]}"/>` : "")
       + `<text class="nam" x="${x}" y="${p.y + cell - 4}">${escapeHtml(String(tk.name || "").slice(0, 11))}</text>`;
   });
   return `<svg class="big-grid" viewBox="0 0 ${edge + grid.width * cell + 4} ${edge + grid.height * cell + 4}">${out}</svg>`;
@@ -7310,7 +7351,7 @@ function planSvg(grid, pieces) {
     return `<rect class="piece${done ? " done" : ""}" x="${x + 3}" y="${y + 3}" width="${p.width * cell - 6}" height="${p.depth * cell - 6}" rx="7"/>
       <circle class="piece-dot${done ? " done" : ""}" cx="${x + 15}" cy="${y + 15}" r="12"/><text class="piece-no" x="${x + 15}" y="${y + 20}">${done ? "✓" : i + 1}</text>`;
   }).join("");
-  return bigGridSvg(grid).replace("</svg>", `${outlines}</svg>`);
+  return bigGridSvg(grid, false).replace("</svg>", `${outlines}</svg>`);
 }
 
 function openBuildGuide() {

@@ -1357,6 +1357,7 @@ details.tool-log ul { margin: 6px 0 2px 16px; }
 }
 
 .field { display: flex; flex-direction: column; gap: 4px; }
+.field-stack:not([hidden]) { display: flex; flex-direction: column; gap: 12px; }
 .field label { font-size: 0.78rem; color: var(--muted); font-weight: 600; }
 
 #toast {

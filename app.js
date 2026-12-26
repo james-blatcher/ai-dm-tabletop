@@ -4060,18 +4060,47 @@ function openConcentration(charId) {
   if (!c) return;
   const id = escapeHtml(charId);
   const spells = [...new Set([...(c.spells_prepared || []), ...(c.spells_known || []), ...(c.cantrips || [])])];
+  const sources = [...new Set([...(c.inventory || []), ...(c.features_traits || [])])];
   openTablePopup(`🧠 ${c.name}'s concentration`, { kind: "concentration" }, `
     ${c.concentration ? `
       <div>Concentrating on <strong>${escapeHtml(c.concentration.spell)}</strong>.</div>
       <button data-char="${id}" onclick="sendConcentration(this.dataset.char, { action: 'end' })">End concentration</button>` : ""}
     <div class="field">
       <label for="concSpell">${c.concentration ? "Switch to another spell" : "Which spell?"}</label>
-      <input id="concSpell" list="concSpellList" placeholder="e.g. Web" autocomplete="off" />
-      <datalist id="concSpellList">${spells.map(s => `<option value="${escapeHtml(s)}"></option>`).join("")}</datalist>
+      <select id="concSpell" onchange="showConcentrationSource()">
+        ${spells.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join("")}
+        <option value="">Another spell, from an item or feature</option>
+      </select>
     </div>
-    <button class="primary" data-char="${id}" onclick="sendConcentration(this.dataset.char, { action: 'start', spell: document.getElementById('concSpell').value })">Start concentrating</button>
-    <div class="popup-note">You can only concentrate on one spell at a time.</div>
+    <div id="concOther" class="field-stack" ${spells.length ? "hidden" : ""}>
+      <div class="field">
+        <label for="concOtherSpell">Spell name</label>
+        <input id="concOtherSpell" autocomplete="off" />
+      </div>
+      <div class="field">
+        <label for="concSource">What lets ${escapeHtml(c.name)} cast it?</label>
+        <select id="concSource">
+          <option value="">Choose from the sheet</option>
+          ${sources.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join("")}
+        </select>
+      </div>
+    </div>
+    <button class="primary" data-char="${id}" onclick="startConcentration(this.dataset.char)">Start concentrating</button>
+    <div class="popup-note">You can only concentrate on one spell at a time. If a spell or item is missing here, add it with Edit Sheet.</div>
   `);
+}
+
+function showConcentrationSource() {
+  document.getElementById("concOther").hidden = !!document.getElementById("concSpell").value;
+}
+
+function startConcentration(charId) {
+  const known = document.getElementById("concSpell").value;
+  if (known) return sendConcentration(charId, { action: "start", spell: known });
+  const spell = document.getElementById("concOtherSpell").value.trim();
+  const source = document.getElementById("concSource").value;
+  if (!spell || !source) return showToast("Enter the spell, and choose what lets them cast it.", 4500);
+  sendConcentration(charId, { action: "start", spell, granted_by: source });
 }
 
 async function sendConcentration(charId, body) {

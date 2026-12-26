@@ -1474,6 +1474,38 @@ body.archived .quick-chips, body.archived .composer-row, body.archived #btnStart
 #tablePopup.wide .table-popup-body { flex: 1; }
 .chronicle-frame { flex: 1 1 auto; min-height: 200px; width: 100%; border: 0; border-radius: 8px; background: #fbf5e6; }
 
+/* Stage 16: Contracts, consequences & rumours */
+@media (max-width: 560px) {
+  #loreSubtabs { flex-wrap: wrap; }
+  #loreSubtabs button { flex: 1 1 40%; }
+}
+.private-note { font-size: 0.86rem; border-left: 3px solid var(--whisper); padding-left: 9px; color: #e4d4ff; overflow-wrap: anywhere; }
+.inline-npc-card.private, .inline-visual-card.private, .thread-card.private { border: 1px dashed var(--whisper); }
+.thread-card { padding: 11px; }
+.thread-card strong { color: var(--gold); overflow-wrap: anywhere; min-width: 0; }
+.thread-card button { min-height: 36px; }
+.thread-text { font-size: 0.86rem; overflow-wrap: anywhere; }
+.thread-text strong { color: var(--text); }
+#settledThreads:empty { display: none; }
+#settledThreads summary { cursor: pointer; color: var(--muted); font-size: 0.86rem; padding: 8px 0; }
+.contract {
+  background: linear-gradient(160deg, #efe0bd, #dcc492);
+  color: #2b1a10;
+  border: 1px solid #8a1f2b;
+  border-radius: 8px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 0.98rem;
+  overflow-wrap: anywhere;
+}
+.contract h4 { color: #8a1f2b; font-size: 0.92rem; }
+.contract p { white-space: pre-line; }
+.contract-small-print { font-style: italic; font-size: 0.9rem; }
+.contract-seal { align-self: flex-end; color: #8a1f2b; border: 2px solid #8a1f2b; border-radius: 6px; padding: 2px 9px; font-weight: 700; font-size: 0.82rem; }
+
 #chroniclePrint { display: none; }
 @media print {
   @page { margin: 15mm; }

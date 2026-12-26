@@ -11,7 +11,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/png" href="./icon-512.png" />
   <link rel="apple-touch-icon" href="./icon-512.png" />
-  <link rel="stylesheet" href="./styles.css?v=15.0" />
+  <link rel="stylesheet" href="./styles.css?v=16.0" />
 </head>
 <body data-view="chat">
 
@@ -266,6 +266,7 @@
         <div id="loreSubtabs" class="subtab-bar">
           <button class="active" data-loretab="npcs" onclick="setLoreSubtab('npcs')">🎭 NPCs<span id="npcCountBadge"></span></button>
           <button data-loretab="quests" onclick="setLoreSubtab('quests')">📜 Quests<span id="questCountBadge"></span></button>
+          <button data-loretab="threads" onclick="setLoreSubtab('threads')">🧵 Threads<span id="threadCountBadge"></span></button>
           <button data-loretab="books" onclick="setLoreSubtab('books')">📖 Summary &amp; Books</button>
         </div>
 
@@ -284,6 +285,22 @@
           <div id="questList" class="card-grid">
             <div class="empty">No quests logged yet.</div>
           </div>
+        </div>
+
+        <!-- STAGE 16: CONTRACTS, CONSEQUENCES & RUMOURS -->
+        <div id="lore-sub-threads" class="subpanel">
+          <div id="bargainSection" style="display:none;">
+            <strong style="color:var(--gold);">Your Contracts</strong>
+            <div id="bargainList" class="card-grid" style="margin-top:12px;"></div>
+          </div>
+          <div class="row-wrap between">
+            <strong style="color:var(--gold);">Promises, Grudges &amp; Choices</strong>
+            <button class="sm gold" id="btnAddThread" onclick="openAddThread()">+ Add</button>
+          </div>
+          <div id="threadList" class="card-grid"></div>
+          <div id="settledThreads"></div>
+          <strong style="color:var(--gold);">Rumours</strong>
+          <div id="rumourList" class="card-grid"></div>
         </div>
 
         <div id="lore-sub-books" class="subpanel">
@@ -540,6 +557,6 @@
 </div>
 
 <div id="toast"></div>
-<script src="./app.js?v=15.0"></script>
+<script src="./app.js?v=16.0"></script>
 </body>
 </html>

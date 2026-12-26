@@ -35,6 +35,7 @@ Never open or repeat any file there that holds a password or key.
 - The chronicle is built in the browser. Its styles are in `CHRONICLE_CSS`, apart from the app's, because the saved file has to stand alone.
 - Put names and other text from the DM in `data-` attributes, not inside `onclick` code. An apostrophe would break it.
 - Pass the active speaker as `viewer` when loading state or using shops and loot, or whispered ones stay hidden.
+- Add `viewerQuery()` to any request for an NPC, picture or contract, and clear private items in `onSpeakerChange`.
 - Rules text comes from the server. Don't copy rulebook pages into this repository.
 - Physical dice are the default, and Action Coach is off by default.
 - Show dates as DD/MM/YYYY.

@@ -108,6 +108,11 @@ function getActiveSpeaker() {
   return localStorage.getItem(_speakerStorageKey()) || (sel ? sel.value : "") || "Party";
 }
 
+// Whispered pictures, NPCs and contracts only load for the character they belong to
+function viewerQuery() {
+  return `?viewer=${encodeURIComponent(getActiveSpeaker())}`;
+}
+
 function showToast(msg, ms = 3200) {
   const el = document.getElementById("toast");
   el.textContent = msg;
@@ -230,14 +235,31 @@ function toggleWhisperMode(forceState = null) {
 function onSpeakerChange() {
   const speaker = document.getElementById("speakerSelect").value || "Party";
   localStorage.setItem(_speakerStorageKey(), speaker);
+  // An unsent whisper mustn't be left behind as an ordinary message
+  if (whisperMode) document.getElementById("chatInput").value = "";
   whisperMode = false;
   updateWhisperUi();
   // Clear the previous character's private messages straight away, then reload as the new viewer
-  document.querySelectorAll("#chatFeed .msg.whisper, #chatFeed .inline-offer-card.private").forEach(el => el.remove());
-  if (currentState?.offers) {
-    currentState.offers = currentState.offers.filter(o => !o.visible_to.length);
+  document.querySelectorAll("#chatFeed .msg.whisper, #chatFeed .private").forEach(el => el.remove());
+  closeNpcDossier();
+  closeLightbox();
+  if (currentState) {
+    const secretNpcs = (currentState.npcs || []).filter(n => n.is_private || n.has_secrets);
+    secretNpcs.forEach(n => {
+      delete npcPortraitCache[n.npc_id];
+      delete npcPortraitFileIdCache[n.npc_id];
+    });
+    currentState.npcs = (currentState.npcs || []).filter(n => !secretNpcs.includes(n));
+    currentState.quests = (currentState.quests || []).filter(q => !q.is_private).map(q => ({ ...q, private_notes: "" }));
+    currentState.recent_art = (currentState.recent_art || []).filter(a => !a.is_private);
+    currentState.offers = (currentState.offers || []).filter(o => !o.visible_to.length);
+    currentState.bargains = [];
+    currentState.consequences = (currentState.consequences || []).filter(c => !c.is_private);
     renderOpenOffers(currentState.offers);
+    renderLore(currentState);
   }
+  galleryItems = [];
+  if (currentSideTab === "gallery") loadGallery();
   closeTablePopup();
   lastMessagesFingerprint = "";
   if (config.apiPin) pollCoopSync(true);
@@ -533,14 +555,15 @@ function syncChatFeedFromServer(messages, activeGrid, announceNewDm = false) {
     if (isLast && Array.isArray(m.npc_updates) && m.npc_updates.length) {
       m.npc_updates.forEach(u => {
         if (u.is_new || u.needs_portrait) {
-          appendInlineNpcCard(u, false);
+          appendInlineNpcCard(u, false, m.visibility === "whisper");
         }
       });
     }
     if (Array.isArray(m.visual_requests) && m.visual_requests.length) {
-      m.visual_requests.forEach(v => appendInlineVisualCard(v, false));
+      m.visual_requests.forEach(v => appendInlineVisualCard(v, false, m.visibility === "whisper"));
     }
     appendOfferCards(m.offers);
+    appendBargainCards(m.bargains);
   });
 
   lastMessagesFingerprint = fp;
@@ -1028,6 +1051,7 @@ function applyState(state) {
   if (openNpcId && document.getElementById("npcModal").classList.contains("open")) {
     const freshNpc = (state.npcs || []).find(n => (n.npc_id || n.entity_id) === openNpcId);
     if (freshNpc) renderNpcDossier(freshNpc);
+    else closeNpcDossier();
   }
   refreshStage14(state);
 }
@@ -1117,6 +1141,7 @@ async function warmPortraits(chars) {
 
 async function warmNpcPortraits(npcs) {
   let updated = false;
+  const viewer = getActiveSpeaker();
   await Promise.all(npcs.map(async n => {
     const id = n.npc_id || n.entity_id;
     const key = n.portrait_drive_file_id || n.portrait_art_id || "";
@@ -1129,7 +1154,8 @@ async function warmNpcPortraits(npcs) {
     if (npcPortraitCache[id] !== undefined && npcPortraitFileIdCache[id] === key) return;
     npcPortraitFileIdCache[id] = key;
     try {
-      const res = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/npcs/${encodeURIComponent(id)}/portrait`);
+      const res = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/npcs/${encodeURIComponent(id)}/portrait${viewerQuery()}`);
+      if (viewer !== getActiveSpeaker()) return;
       npcPortraitCache[id] = res.has_portrait ? res.image_data_url : null;
       if (res.has_portrait) {
         updated = true;
@@ -1184,7 +1210,7 @@ function _applyVisualImageToDom(artId, dataUrl, title, filename, folderLabel) {
   });
 }
 
-function appendInlineVisualCard(req, allowAutoPaint = true) {
+function appendInlineVisualCard(req, allowAutoPaint = true, isPrivate = false) {
   const feed = document.getElementById("chatFeed");
   const artId = req.art_id;
   if (!artId) return;
@@ -1200,7 +1226,7 @@ function appendInlineVisualCard(req, allowAutoPaint = true) {
   );
 
   const card = document.createElement("div");
-  card.className = `inline-visual-card visual-cat-${cat}`;
+  card.className = `inline-visual-card visual-cat-${cat}${isPrivate ? " private" : ""}`;
   card.dataset.visualId = artId;
   card.dataset.visualCat = cat;
   card.dataset.visualTitle = title;
@@ -1281,7 +1307,7 @@ async function triggerVisualArtifactGeneration(artId, customPrompt = "", silentS
   });
 
   try {
-    const res = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/art/visual/${encodeURIComponent(artId)}`, "POST", {
+    const res = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/art/visual/${encodeURIComponent(artId)}${viewerQuery()}`, "POST", {
       custom_prompt: customPrompt,
       force_repaint: forceRepaint,
       drive_subpath: config.driveSubpath
@@ -1307,7 +1333,7 @@ async function fetchVisualArtifactImage(artId, fallbackTitle = "Artwork", fallba
   if (galleryImageCache[artId] || visualFetchingInFlight.has(artId)) return;
   visualFetchingInFlight.add(artId);
   try {
-    const res = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/art/${encodeURIComponent(artId)}/image`);
+    const res = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/art/${encodeURIComponent(artId)}/image${viewerQuery()}`);
     galleryImageCache[artId] = res.image_data_url;
     const meta = visualCategoryMeta(res.category || res.kind || fallbackCat);
     _applyVisualImageToDom(artId, res.image_data_url, res.title || fallbackTitle, res.filename, meta.folder);
@@ -1355,7 +1381,7 @@ function friendlinessBadgeClass(score) {
   return "disp-wary";
 }
 
-function appendInlineNpcCard(npcUpdate, allowAutoPaint = true) {
+function appendInlineNpcCard(npcUpdate, allowAutoPaint = true, isPrivate = false) {
   const feed = document.getElementById("chatFeed");
   const npcId = npcUpdate.npc_id;
   const cachedImg = npcPortraitCache[npcId];
@@ -1365,7 +1391,7 @@ function appendInlineNpcCard(npcUpdate, allowAutoPaint = true) {
   const headerTag = npcUpdate.is_new ? "🆕 New NPC Profile" : "🎭 NPC Updated";
 
   const card = document.createElement("div");
-  card.className = "inline-npc-card";
+  card.className = `inline-npc-card${isPrivate ? " private" : ""}`;
   card.dataset.npcCardId = npcId;
 
   let thumbInner = initials;
@@ -1414,7 +1440,7 @@ async function triggerNpcPortraitGeneration(npcId, customPrompt = "", silentStar
   });
 
   try {
-    const res = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/art/npc/${encodeURIComponent(npcId)}`, "POST", {
+    const res = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/art/npc/${encodeURIComponent(npcId)}${viewerQuery()}`, "POST", {
       custom_prompt: customPrompt,
       aspect_ratio: "1:1",
       drive_subpath: config.driveSubpath
@@ -1493,7 +1519,7 @@ function renderNpcDirectory(npcs) {
           <div class="avatar-thumb ${painting ? "shimmer-box" : ""}">${thumbHtml}</div>
           <div style="min-width:0; flex:1;">
             <div class="row-wrap between">
-              <strong style="color:var(--gold); font-size:0.96rem;">${escapeHtml(n.name)}</strong>
+              <strong style="color:var(--gold); font-size:0.96rem;">${escapeHtml(n.name)}${privateBadge(n.is_private || n.has_secrets, n.is_private ? "Private" : "You know more")}</strong>
               <span class="badge ${dispCls}">${escapeHtml(n.friendliness_label || "Neutral")}</span>
             </div>
             <div class="meta-line">${escapeHtml([n.role, n.location].filter(Boolean).join(" • ") || n.status || "Alive")}</div>
@@ -1576,6 +1602,7 @@ function renderNpcDossier(n) {
         <div class="row-wrap" style="margin-top:7px;">
           <span class="badge ${dispCls}">${escapeHtml(n.friendliness_label || "Neutral")}</span>
           <span class="badge">${escapeHtml(n.status || "Alive")}</span>
+          ${privateBadge(n.is_private || n.has_secrets, n.is_private ? "Only you know them" : "You know more than the others")}
           <button class="xs" onclick="promptNpcStatus('${escapeHtml(id)}')">Edit Status</button>
         </div>
         <div class="row-wrap" style="margin-top:8px;">
@@ -1624,7 +1651,7 @@ function renderNpcDossier(n) {
 
 async function patchNpcRecord(npcId, payload) {
   try {
-    const updated = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/npcs/${encodeURIComponent(npcId)}`, "PATCH", payload);
+    const updated = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/npcs/${encodeURIComponent(npcId)}${viewerQuery()}`, "PATCH", payload);
     if (currentState) {
       const idx = (currentState.npcs || []).findIndex(n => (n.npc_id || n.entity_id) === npcId);
       if (idx >= 0) currentState.npcs[idx] = updated;
@@ -1818,9 +1845,10 @@ async function startSession() {
     msgs.forEach(m => {
       appendMessage(m.role, m.text, m.actions_taken || [], "", null, null, m);
       if (Array.isArray(m.visual_requests) && m.visual_requests.length) {
-        m.visual_requests.forEach(v => appendInlineVisualCard(v, false));
+        m.visual_requests.forEach(v => appendInlineVisualCard(v, false, m.visibility === "whisper"));
       }
       appendOfferCards(m.offers);
+    appendBargainCards(m.bargains);
     });
     lastMessagesFingerprint = _messagesFingerprint(msgs);
     warmPendingVisualCards(data.state?.recent_art || []);
@@ -1892,6 +1920,7 @@ async function sendChat(overrideMsg = null, overrideSpeaker = null, overrideWhis
     // Secret notes the DM slipped to this character during a public turn
     (data.private_whispers || []).forEach(w => {
       appendMessage("model", w.text, [], "", null, null, { visibility: "whisper", visible_to: [w.recipient] });
+      appendBargainCards(w.bargains);
     });
     const dmCard = appendMessage(
       "model", data.dm_reply, data.actions_taken || [], "", data.state?.active_grid || null, null, turnMeta
@@ -1904,15 +1933,16 @@ async function sendChat(overrideMsg = null, overrideSpeaker = null, overrideWhis
     // Trigger inline NPC encounter cards & auto-portraits
     (data.npc_updates || []).forEach(u => {
       if (u.is_new || u.needs_portrait) {
-        appendInlineNpcCard(u, true);
+        appendInlineNpcCard(u, true, isWhisper);
       }
     });
 
     // Stage 12: Trigger inline visual cards (special items, handouts, landmarks, player requests)
     (data.visual_requests || []).forEach(v => {
-      appendInlineVisualCard(v, true);
+      appendInlineVisualCard(v, true, isWhisper);
     });
     appendOfferCards(data.offers);
+    appendBargainCards(data.bargains);
 
     if (prefs.autoReadDm && dmCard && !isWhisper) {
       const readBtn = dmCard.querySelector("button");
@@ -2024,7 +2054,7 @@ async function endSession(skipConfirm = false) {
       feed.scrollTop = feed.scrollHeight;
     }
 
-    showToast(`Archived Session ${data.archived_session}: "${data.session_title}"!`, 5500);
+    showToast(`Archived Session ${data.archived_session}: "${data.session_title}"!${data.world_turn_error ? ` ${data.world_turn_error}` : ""}`, 5500);
     return true;
   } catch (e) {
     showToast(`Archive failed: ${e.message}`, 5000);
@@ -2166,9 +2196,11 @@ function _matchesGalleryFilter(item) {
 
 async function loadGallery() {
   const listEl = document.getElementById("galleryList");
+  const viewer = getActiveSpeaker();
   listEl.innerHTML = `<div class="empty">Loading campaign artwork index...</div>`;
   try {
-    const res = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/art`);
+    const res = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/art${viewerQuery()}`);
+    if (viewer !== getActiveSpeaker()) return;
     galleryItems = res.items || [];
     renderGallery();
   } catch (e) {
@@ -2195,7 +2227,7 @@ function renderGallery() {
       <div class="card">
         <div class="gallery-thumb" onclick="openGalleryArt('${escapeHtml(item.art_id)}')">${thumbHtml}</div>
         <div class="row-wrap between">
-          <strong style="color:var(--gold); font-size:0.86rem;">${escapeHtml(item.title || item.filename)}</strong>
+          <strong style="color:var(--gold); font-size:0.86rem;">${escapeHtml(item.title || item.filename)}${privateBadge(item.visible_to?.length)}</strong>
           <span class="badge">${kindLabel}</span>
         </div>
         <div class="row-wrap between">
@@ -2213,7 +2245,7 @@ async function openGalleryArt(artId) {
   if (!dataUrl) {
     showToast("Fetching full-res image from Google Drive...", 6000);
     try {
-      const res = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/art/${encodeURIComponent(artId)}/image`);
+      const res = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/art/${encodeURIComponent(artId)}/image${viewerQuery()}`);
       dataUrl = res.image_data_url;
       galleryImageCache[artId] = dataUrl;
       renderGallery();
@@ -3533,13 +3565,16 @@ function renderLore(state) {
     ? quests.map(q => `
         <div class="card" style="padding:11px;">
           <div class="row-wrap between">
-            <strong style="color:var(--gold);">${escapeHtml(q.name || q.entity_id)}</strong>
+            <strong style="color:var(--gold);">${escapeHtml(q.name || q.entity_id)}${privateBadge(q.is_private)}</strong>
             <span class="badge gold">${escapeHtml(q.status || "Active")}</span>
           </div>
-          <div style="font-size:0.86rem;">${escapeHtml(q.notes || "No quest notes yet.")}</div>
+          ${q.notes || !q.private_notes ? `<div style="font-size:0.86rem;">${escapeHtml(q.notes || "No quest notes yet.")}</div>` : ""}
+          ${q.private_notes ? `<div class="private-note">🤫 ${escapeHtml(q.private_notes)}</div>` : ""}
         </div>
       `).join("")
     : `<div class="empty">No quests logged yet.</div>`;
+
+  renderThreads(state);
 
   const summary = state.campaign?.master_summary;
   document.getElementById("masterSummary").innerHTML = summary ? renderMarkdown(summary) : "No rolling summary recorded yet.";
@@ -3658,6 +3693,9 @@ function setTablePopupBody(html) {
 function closeTablePopup() {
   tablePopup = null;
   document.getElementById("tablePopup").classList.remove("open");
+  // It may have held something private
+  document.getElementById("tablePopupTitle").textContent = "";
+  setTablePopupBody("");
   clearChroniclePrint();
   maybeAskConcentrationSave();
 }
@@ -4103,6 +4141,7 @@ function appendOfferCards(offers) {
 }
 
 function fillOfferCard(card) {
+  if (card.dataset.kind === "deal") return fillBargainCard(card);
   const o = findOffer(card.dataset.offerId);
   const isPrivate = Boolean(o?.visible_to?.length);
   card.classList.toggle("private", isPrivate);
@@ -4117,7 +4156,9 @@ function fillOfferCard(card) {
 }
 
 function renderOpenOffers(offers) {
-  document.getElementById("openOffers").innerHTML = offers.map(o => `
+  const deals = (currentState?.bargains || []).filter(b => b.status === "offered").map(b => `
+    <button class="whisper-active" data-bargain="${escapeHtml(b.bargain_id)}" onclick="openBargain(this.dataset.bargain)">📜 ${escapeHtml(b.title)}</button>`).join("");
+  document.getElementById("openOffers").innerHTML = deals + offers.map(o => `
     <button class="${o.visible_to.length ? "whisper-active" : "gold"}" data-offer="${escapeHtml(o.offer_id)}" onclick="openOffer(this.dataset.offer)">${o.kind === "shop" ? "🛒" : "💰"} ${escapeHtml(o.title)}</button>`).join("");
 }
 
@@ -4218,6 +4259,204 @@ function splitOfferGold() {
 async function closeOffer() {
   if (!confirm("Close this for everyone who can see it?")) return;
   if (await useOffer("close", {})) closeTablePopup();
+}
+
+/* --------------------------------------------------------------------------
+   Stage 16: Devil's Bargains, Consequences & Rumours
+-------------------------------------------------------------------------- */
+
+const BARGAIN_STATUS = {
+  offered: "Unsigned", signed: "Signed", called_in: "Called in", fulfilled: "Paid in full",
+  broken: "Broken", escaped: "Escaped", refused: "Refused", withdrawn: "Withdrawn"
+};
+const CONSEQUENCE_KINDS = {
+  promise: ["🤝", "Promise"], grudge: ["🗡", "Grudge"], choice: ["🔀", "Choice"], debt: ["⚖️", "Debt"]
+};
+
+function privateBadge(show, text = "Private") {
+  return show ? ` <span class="badge whisper">🤫 ${escapeHtml(text)}</span>` : "";
+}
+
+function findBargain(bargainId) {
+  return (currentState?.bargains || []).find(b => b.bargain_id === bargainId);
+}
+
+function appendBargainCards(bargains) {
+  const feed = document.getElementById("chatFeed");
+  (bargains || []).forEach(b => {
+    const card = document.createElement("div");
+    card.className = "inline-offer-card private";
+    card.dataset.kind = "deal";
+    card.dataset.bargainId = b.bargain_id;
+    card.dataset.title = b.title;
+    card.dataset.devil = b.devil || "";
+    feed.appendChild(card);
+    fillBargainCard(card);
+  });
+  if (bargains?.length) feed.scrollTop = feed.scrollHeight;
+}
+
+function fillBargainCard(card) {
+  const b = findBargain(card.dataset.bargainId);
+  card.innerHTML = `
+    <div class="offer-icon">📜</div>
+    <div class="offer-text">
+      <strong>${escapeHtml(card.dataset.title)}</strong>${privateBadge(true)}
+      <div class="popup-note">${b ? `${escapeHtml(b.devil)} • ${BARGAIN_STATUS[b.status] || escapeHtml(b.status)}` : "This contract is gone."}</div>
+    </div>
+    ${b ? `<button class="gold" data-bargain="${escapeHtml(b.bargain_id)}" onclick="openBargain(this.dataset.bargain)">${b.status === "offered" ? "Read it" : "View"}</button>` : ""}
+  `;
+}
+
+function openBargain(bargainId) {
+  const b = findBargain(bargainId);
+  if (!b) return showToast("That contract is gone.");
+  const gets = [b.gold ? `${b.gold} gp` : "", b.item].filter(Boolean);
+  const open = b.status === "offered";
+  const live = open || b.status === "signed" || b.status === "called_in";
+  const canAct = !currentState?.campaign?.archived;
+  openTablePopup(`📜 ${b.title}`, { kind: "bargain", bargainId }, `
+    <div class="popup-note">🤫 Offered by ${escapeHtml(b.devil)}. Only ${escapeHtml(b.char_name)} can see this.</div>
+    <div class="contract">
+      <h4>You receive</h4>
+      <p>${escapeHtml(b.perk)}</p>
+      ${gets.length ? `<p><strong>${open ? "On signing" : "Paid on signing"}:</strong> ${escapeHtml(gets.join(" and "))}</p>` : ""}
+      <h4>In return</h4>
+      <p>${escapeHtml(b.price)}</p>
+      ${b.revealed ? `<h4>The small print</h4><p class="contract-small-print">${escapeHtml(b.revealed)}</p>` : ""}
+      <p class="contract-seal">${BARGAIN_STATUS[b.status] || escapeHtml(b.status)}</p>
+    </div>
+    ${live && canAct ? `<button onclick="studyBargain()">🔍 Study it for tricks</button>` : ""}
+    ${open && canAct ? `
+      <div class="popup-section">
+        <div class="popup-note">Signing can't be taken back, even with Undo.</div>
+        ${confirmFieldHtml(b.char_name, "✍ Sign the contract", "answerBargain(true)")}
+      </div>
+      <button onclick="answerBargain(false)">Refuse the offer</button>` : ""}
+    ${b.log?.length ? `<div class="popup-section"><h4>So far</h4>${b.log.map(l => `<div class="popup-note">Session ${Number(l.session)}: ${escapeHtml(l.text)}</div>`).join("")}</div>` : ""}
+  `);
+}
+
+// Contracts are private, so anything said about one starts as a whisper
+function whisperPrompt(text) {
+  closeTablePopup();
+  switchView("chat");
+  toggleWhisperMode(true);
+  fillPrompt(text);
+}
+
+function studyBargain() {
+  const b = findBargain(tablePopup.bargainId);
+  if (b) whisperPrompt(`I study "${b.title}" closely, looking for anything hidden in the wording. What do I roll?`);
+}
+
+async function answerBargain(sign) {
+  const b = findBargain(tablePopup.bargainId);
+  if (!b) return showToast("That contract is gone.");
+  if (!sign && !confirm("Refuse this contract? The offer will be gone.")) return;
+  const res = await runTableAction(() => apiFetch(
+    campaignPath(`/bargains/${encodeURIComponent(b.bargain_id)}/${sign ? "sign" : "refuse"}${viewerQuery()}`),
+    "POST", sign ? { signature: typedName() } : {}
+  ));
+  if (!res) return;
+  showToast(sign ? ["Signed", ...res.changes].join(" • ") : "Offer refused", 4500);
+  whisperPrompt(sign ? `I sign "${b.title}".` : `I refuse "${b.title}".`);
+}
+
+function renderThreads(state) {
+  const deals = state.bargains || [];
+  const threads = state.consequences || [];
+  const rumours = state.rumours || [];
+  const open = threads.filter(c => c.status === "open");
+  const settled = threads.filter(c => c.status !== "open");
+  const canAct = !state.campaign?.archived;
+
+  const live = open.length + deals.filter(b => ["offered", "signed", "called_in"].includes(b.status)).length;
+  document.getElementById("threadCountBadge").textContent = live ? ` (${live})` : "";
+
+  document.getElementById("bargainSection").style.display = deals.length ? "" : "none";
+  document.getElementById("bargainList").innerHTML = deals.map(b => `
+    <div class="card thread-card private">
+      <div class="row-wrap between">
+        <strong>📜 ${escapeHtml(b.title)}</strong>
+        <span class="badge ${b.status === "called_in" ? "cond" : "gold"}">${BARGAIN_STATUS[b.status] || escapeHtml(b.status)}</span>
+      </div>
+      <div class="meta-line">With ${escapeHtml(b.devil)}</div>
+      <button class="sm" data-bargain="${escapeHtml(b.bargain_id)}" onclick="openBargain(this.dataset.bargain)">Read the contract</button>
+    </div>`).join("");
+
+  const card = c => {
+    const [icon, label] = CONSEQUENCE_KINDS[c.kind] || CONSEQUENCE_KINDS.choice;
+    return `
+      <div class="card thread-card${c.is_private ? " private" : ""}">
+        <div class="row-wrap between">
+          <strong>${icon} ${escapeHtml(c.title)}${privateBadge(c.is_private)}</strong>
+          <span class="badge">${label}</span>
+        </div>
+        ${c.details ? `<div class="thread-text">${escapeHtml(c.details)}</div>` : ""}
+        ${c.outcome ? `<div class="thread-text"><strong>Outcome:</strong> ${escapeHtml(c.outcome)}</div>` : ""}
+        <div class="row-wrap between">
+          <span class="meta-line">${escapeHtml([c.who, `Session ${c.created_session}`].filter(Boolean).join(" • "))}</span>
+          ${c.status === "open" && canAct ? `<button class="sm" data-thread="${escapeHtml(c.consequence_id)}" onclick="openSettleThread(this.dataset.thread)">Settled</button>` : ""}
+        </div>
+      </div>`;
+  };
+  document.getElementById("btnAddThread").style.display = canAct ? "" : "none";
+  document.getElementById("threadList").innerHTML = open.length
+    ? open.map(card).join("")
+    : `<div class="empty">Nothing hanging over you yet. Promises, grudges and big choices appear here, and may come back to you in a later session.</div>`;
+  const settledWasOpen = document.querySelector("#settledThreads details")?.open;
+  document.getElementById("settledThreads").innerHTML = settled.length
+    ? `<details ${settledWasOpen ? "open" : ""}><summary>Settled (${settled.length})</summary><div class="card-grid">${settled.map(card).join("")}</div></details>` : "";
+
+  document.getElementById("rumourList").innerHTML = rumours.length
+    ? rumours.map(r => `
+      <div class="card thread-card">
+        <div class="thread-text">“${escapeHtml(r.text)}”</div>
+        <span class="meta-line">${escapeHtml([`Session ${r.session_number}`, r.faction].filter(Boolean).join(" • "))}</span>
+      </div>`).join("")
+    : `<div class="empty">No rumours yet. The world moves on between sessions, so listen out after you press End &amp; Archive.</div>`;
+}
+
+function openAddThread() {
+  const me = getActiveSpeaker();
+  openTablePopup("Add a promise, grudge or choice", { kind: "thread-form" }, `
+    <div class="popup-note">The DM logs the big ones. Add anything it missed, and it can bring it back later.</div>
+    <div class="field"><label for="threadTitle">Short title</label><input id="threadTitle" maxlength="100" placeholder="e.g. Promised Tarina a rescue" /></div>
+    <div class="field"><label for="threadKind">Type</label>
+      <select id="threadKind">${Object.entries(CONSEQUENCE_KINDS).map(([k, [icon, label]]) => `<option value="${k}">${icon} ${label}</option>`).join("")}</select></div>
+    <div class="field"><label for="threadWho">Who it involves (optional)</label><input id="threadWho" maxlength="120" /></div>
+    <div class="field"><label for="threadDetails">What happened (optional)</label><textarea id="threadDetails" rows="3" maxlength="600"></textarea></div>
+    ${me === "Party" ? "" : `<label class="split-name"><input id="threadPrivate" type="checkbox" /> Only ${escapeHtml(me)} and the DM can see it</label>`}
+    <button class="primary" onclick="submitThread()">Add it</button>
+  `);
+}
+
+async function submitThread() {
+  const value = id => document.getElementById(id).value.trim();
+  if (!value("threadTitle")) return showToast("Give it a short title.");
+  const res = await runTableAction(() => apiFetch(campaignPath(`/consequences${viewerQuery()}`), "POST", {
+    title: value("threadTitle"), kind: value("threadKind"), who: value("threadWho"), details: value("threadDetails"),
+    private: Boolean(document.getElementById("threadPrivate")?.checked)
+  }));
+  if (res) closeTablePopup();
+}
+
+function openSettleThread(id) {
+  const c = (currentState?.consequences || []).find(x => x.consequence_id === id);
+  if (!c) return;
+  openTablePopup("Settle this?", { kind: "thread-form", threadId: id }, `
+    <div><strong>${escapeHtml(c.title)}</strong></div>
+    <div class="popup-note">The DM does this when it's settled in the story. Settle it yourself if it's a mistake or no longer matters. The DM will stop bringing it back.</div>
+    <div class="field"><label for="threadOutcome">How it ended (optional)</label><input id="threadOutcome" maxlength="600" /></div>
+    <button class="primary" onclick="submitSettleThread()">Settled</button>
+  `);
+}
+
+async function submitSettleThread() {
+  const outcome = document.getElementById("threadOutcome").value.trim();
+  const path = campaignPath(`/consequences/${encodeURIComponent(tablePopup.threadId)}/resolve${viewerQuery()}`);
+  if (await runTableAction(() => apiFetch(path, "POST", { outcome }))) closeTablePopup();
 }
 
 /* --------------------------------------------------------------------------
@@ -4986,6 +5225,7 @@ function chronicleBookHtml(data, images) {
       ${n.short_description ? `<p>${esc(n.short_description)}</p>` : ""}
       ${n.known_facts.length ? `<ul>${n.known_facts.map(f => `<li>${esc(f)}</li>`).join("")}</ul>` : ""}`))}
     ${section("Quests", data.quests.map(q => `<h3>${esc(q.name)}</h3>${q.status ? `<p class="small">${esc(q.status)}</p>` : ""}${q.notes ? `<p>${esc(q.notes)}</p>` : ""}`).join(""))}
+    ${section("Promises, Grudges and Choices", (data.consequences || []).map(c => `<h3>${esc(c.title)}</h3><p class="small">${esc(`Session ${c.created_session}`)}${c.status === "open" ? "" : " • Settled"}</p>${c.details ? `<p>${esc(c.details)}</p>` : ""}${c.outcome ? `<p><em>${esc(c.outcome)}</em></p>` : ""}`).join(""))}
     ${section("Maps", plates(data.art.filter(isMap)))}
     ${section("More Paintings", plates(loose))}
   </main>`;

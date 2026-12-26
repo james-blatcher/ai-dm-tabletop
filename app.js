@@ -71,6 +71,7 @@ function loadConfig() {
   return {
     apiUrl: (localStorage.getItem("aidm_url") || DEFAULTS.apiUrl).replace(/\/+$/, ""),
     apiPin: localStorage.getItem("aidm_pin") || "",
+    token: localStorage.getItem("aidm_token") || "", // this device's Google sign-in. It's used instead of the PIN
     campaignId: localStorage.getItem("aidm_camp") || DEFAULTS.campaignId,
     driveSubpath: localStorage.getItem("aidm_drive") || DEFAULTS.driveSubpath
   };
@@ -164,24 +165,27 @@ function renderMarkdown(text) {
   }).join("");
 }
 
+function connected() {
+  return Boolean(config.token || config.apiPin);
+}
+
+function authHeaders() {
+  return config.token ? { Authorization: `Bearer ${config.token}` } : { "X-API-PIN": config.apiPin };
+}
+
 async function apiFetch(path, method = "GET", body = null) {
-  if (!config.apiPin) {
-    openSettings();
-    throw new Error("Please enter your API PIN in Settings first.");
+  if (!connected()) {
+    openGate();
+    throw new Error("Sign in first.");
   }
-  const opts = {
-    method,
-    headers: {
-      "Content-Type": "application/json",
-      "X-API-PIN": config.apiPin
-    }
-  };
+  const opts = { method, headers: { "Content-Type": "application/json", ...authHeaders() } };
   if (body !== null) opts.body = JSON.stringify(body);
   const res = await fetch(`${config.apiUrl}${path}`, opts);
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const err = new Error(data.detail || `HTTP ${res.status}`);
     err.status = res.status;
+    if (res.status === 401) signedOut(err.message);
     throw err;
   }
   return data;
@@ -274,7 +278,7 @@ function onSpeakerChange() {
   if (currentSideTab === "gallery") loadGallery();
   closeTablePopup();
   lastMessagesFingerprint = "";
-  if (config.apiPin) pollCoopSync(true);
+  if (connected()) pollCoopSync(true);
 }
 
 /* --------------------------------------------------------------------------
@@ -442,7 +446,7 @@ function restartSyncLoop() {
     clearInterval(syncPollTimer);
     syncPollTimer = null;
   }
-  if (!prefs.liveCoopSync || !config.apiPin) {
+  if (!prefs.liveCoopSync || !connected()) {
     setSyncDot("", "Live Co-Op Sync is OFF (tap to sync manually)");
     updateCoopBusyBanner(false, "");
     return;
@@ -461,7 +465,7 @@ async function manualSyncNow() {
 }
 
 async function pollCoopSync(forceFull = false) {
-  if (!config.apiPin) return;
+  if (!connected()) return;
   if (syncPollInFlight || localTurnInFlight) {
     if (forceFull) syncForcePending = true;
     return;
@@ -491,6 +495,7 @@ async function pollCoopSync(forceFull = false) {
 
       lastSyncVersion = Number(res.sync_version || 0);
       applyState(res.state);
+      loadMyHeroes();
       if (tvMode) renderTvWords(res.recent_messages);
       checkStaleSession(res.state.session_meta);
 
@@ -510,6 +515,7 @@ async function pollCoopSync(forceFull = false) {
     }
   } catch (e) {
     if (e.status === 404) showMissingCampaign();
+    else if (e.status === 403) lostAccess();
     else setSyncDot("err", "Sync reconnecting...");
   } finally {
     syncPollInFlight = false;
@@ -661,7 +667,6 @@ function toggleActionCoach() {
 
 async function openSettings() {
   document.getElementById("cfgUrl").value = config.apiUrl;
-  document.getElementById("cfgPin").value = config.apiPin;
   document.getElementById("cfgCamp").value = config.campaignId;
   document.getElementById("cfgDrive").value = config.driveSubpath;
   document.getElementById("cfgCoopSync").checked = prefs.liveCoopSync;
@@ -676,7 +681,8 @@ async function openSettings() {
   document.getElementById("settingsModal").classList.add("open");
 
   renderManageCampaign();
-  if (config.apiPin) loadCampaignList();
+  renderAccountSettings();
+  if (connected()) loadCampaignList();
 }
 
 function closeSettings() {
@@ -698,7 +704,7 @@ async function loadCampaignList() {
       (archived.length ? `<optgroup label="Archived">${options(archived)}</optgroup>` : "");
     renderManageCampaign();
   } catch {
-    sel.innerHTML = `<option value="">(Connect with PIN to load campaigns)</option>`;
+    sel.innerHTML = `<option value="">(Sign in to load campaigns)</option>`;
   }
 }
 
@@ -821,13 +827,12 @@ async function saveSettings(event) {
   if (event) event.preventDefault();
   const prevCamp = config.campaignId;
   config = {
+    ...config,
     apiUrl: document.getElementById("cfgUrl").value.trim().replace(/\/+$/, ""),
-    apiPin: document.getElementById("cfgPin").value.trim(),
     campaignId: document.getElementById("cfgCamp").value.trim(),
     driveSubpath: document.getElementById("cfgDrive").value.trim()
   };
   localStorage.setItem("aidm_url", config.apiUrl);
-  localStorage.setItem("aidm_pin", config.apiPin);
   localStorage.setItem("aidm_camp", config.campaignId);
   localStorage.setItem("aidm_drive", config.driveSubpath);
 
@@ -974,7 +979,7 @@ function testTtsVoice() {
 -------------------------------------------------------------------------- */
 
 function checkStaleSession(sessionMeta) {
-  if (!sessionMeta || !sessionMeta.started_at || !sessionMeta.message_count) return;
+  if (!sessionMeta || !sessionMeta.started_at || !sessionMeta.message_count || isPlayer()) return;
   if (tvMode || currentState?.campaign?.archived) return;
   const startedDate = new Date(sessionMeta.started_at);
   const now = new Date();
@@ -1049,7 +1054,7 @@ function applyState(state) {
   const sel = document.getElementById("speakerSelect");
   const savedSpeaker = getActiveSpeaker();
   sel.innerHTML = `<option value="Party">Party</option>` +
-    (state.characters || []).map(c => `<option value="${escapeHtml(c.name)}">${escapeHtml(c.name)}</option>`).join("");
+    (state.characters || []).filter(c => canPlay(c.char_id)).map(c => `<option value="${escapeHtml(c.name)}">${escapeHtml(c.name)}</option>`).join("");
   if ([...sel.options].some(o => o.value === savedSpeaker)) {
     sel.value = savedSpeaker;
   } else {
@@ -3114,13 +3119,14 @@ function renderParty(chars) {
         ${slots ? `<div class="row-wrap">${slots}</div>` : ""}
         ${conds ? `<div class="row-wrap">${conds}</div>` : ""}
         <div class="row-wrap" onclick="event.stopPropagation()">
+          ${canPlay(c.char_id) ? `
           <button class="sm" onclick="nudgeChar('${escapeHtml(c.char_id)}', {hp_delta:-5})">-5 HP</button>
           <button class="sm" onclick="nudgeChar('${escapeHtml(c.char_id)}', {hp_delta:-1})">-1</button>
           <button class="sm" onclick="nudgeChar('${escapeHtml(c.char_id)}', {hp_delta:5})">+5 HP</button>
           <button class="sm" onclick="promptHp('${escapeHtml(c.char_id)}')">± HP</button>
           <button class="sm" onclick="openShortRest('${escapeHtml(c.char_id)}')">Short Rest</button>
           <button class="sm gold" onclick="takeLongRest('${escapeHtml(c.char_id)}')">Long Rest</button>
-          ${c.level_up_available ? `<button class="sm emerald" onclick="openLevelUp('${escapeHtml(c.char_id)}')">⬆ Level Up</button>` : ""}
+          ${c.level_up_available ? `<button class="sm emerald" onclick="openLevelUp('${escapeHtml(c.char_id)}')">⬆ Level Up</button>` : ""}` : ""}
           <button class="sm" onclick="openCharacterSheet('${escapeHtml(c.char_id)}')">Full Sheet →</button>
         </div>
       </div>
@@ -3173,7 +3179,7 @@ function renderFullSheet(c) {
   const slotBtns = Object.entries(c.spell_slots || {})
     .sort(([a], [b]) => Number(a) - Number(b))
     .map(([lvl, s]) => `
-      <button class="slot-pip-btn ${s.current > 0 ? "gold" : ""}" onclick="nudgeChar('${escapeHtml(c.char_id)}', {spend_slot_level:${Number(lvl)}})" ${s.current <= 0 ? "disabled" : ""} title="Tap to spend one Level ${lvl} slot">
+      <button class="slot-pip-btn ${s.current > 0 ? "gold" : ""}" onclick="nudgeChar('${escapeHtml(c.char_id)}', {spend_slot_level:${Number(lvl)}})" ${s.current <= 0 || !canPlay(c.char_id) ? "disabled" : ""} title="Tap to spend one Level ${lvl} slot">
         L${lvl}: ${"●".repeat(s.current)}${"○".repeat(Math.max(0, s.max - s.current))} (${s.current}/${s.max})
       </button>
     `).join("") || `<span class="meta-line">No spell slots</span>`;
@@ -3193,6 +3199,8 @@ function renderFullSheet(c) {
 
   const defaultFolder = c.drive_folder_subpath || `${config.driveSubpath}/Characters/${c.name}`;
 
+  // A player can read everyone's sheet, but only change their own
+  document.getElementById("sheetContent").classList.toggle("read-only", !canPlay(c.char_id));
   document.getElementById("sheetContent").innerHTML = `
     <div class="sheet-hero">
       <div class="sheet-portrait">
@@ -3209,8 +3217,8 @@ function renderFullSheet(c) {
           Level ${c.level || 1} ${escapeHtml([c.race, c.char_class, c.subclass ? `(${c.subclass})` : ""].filter(Boolean).join(" "))}
           ${c.background ? `• ${escapeHtml(c.background)}` : ""} ${c.alignment ? `• ${escapeHtml(c.alignment)}` : ""}
         </div>
-        <div class="row-wrap" style="margin-top:8px;">
-          <button class="sm gold" onclick="syncCharacterDrive('${escapeHtml(c.char_id)}','${escapeHtml(defaultFolder)}')">☁ Sync Sheet &amp; Art from Drive</button>
+        <div class="row-wrap sheet-actions" style="margin-top:8px;">
+          <button class="sm gold admin-only" onclick="syncCharacterDrive('${escapeHtml(c.char_id)}','${escapeHtml(defaultFolder)}')">☁ Sync Sheet &amp; Art from Drive</button>
           <button class="sm" data-char="${escapeHtml(c.char_id)}" onclick="openEditSheet(this.dataset.char)">✏ Edit Sheet</button>
           <button class="sm" onclick="generatePortrait('${escapeHtml(c.char_id)}','${escapeHtml(c.name)}')">🎨 Paint Portrait</button>
           <button class="sm" onclick="openShortRest('${escapeHtml(c.char_id)}')">🔥 Short Rest</button>
@@ -3221,7 +3229,7 @@ function renderFullSheet(c) {
     </div>
 
     <div class="hp-bar-wrap"><div class="hp-bar-fill ${hpClass}" style="width:${pct}%"></div></div>
-    <div class="row-wrap between">
+    <div class="row-wrap between sheet-actions">
       <div class="row-wrap">
         <button class="sm" onclick="nudgeChar('${escapeHtml(c.char_id)}',{hp_delta:-5})">-5 HP</button>
         <button class="sm" onclick="nudgeChar('${escapeHtml(c.char_id)}',{hp_delta:-1})">-1</button>
@@ -3260,14 +3268,14 @@ function renderFullSheet(c) {
         ${(c.attacks || []).length ? `<div class="meta-line">Tap an attack, spell or item to see what it does.</div>` : ""}
         ${attacksHtml}
         <h4 style="margin-top:6px;">Active Conditions</h4>
-        <div class="row-wrap">${condBadges(c)}<button class="xs" onclick="openConditionList('${escapeHtml(c.char_id)}')">+ Condition</button></div>
+        <div class="row-wrap">${condBadges(c)}<button class="xs sheet-actions" onclick="openConditionList('${escapeHtml(c.char_id)}')">+ Condition</button></div>
         <h4 style="margin-top:6px;">Concentration</h4>
-        <div class="row-wrap">${concentrationBadges(c)}<button class="xs" onclick="openConcentration('${escapeHtml(c.char_id)}')">${c.concentration ? "Change" : "Concentrate on a spell"}</button></div>
+        <div class="row-wrap">${concentrationBadges(c)}<button class="xs sheet-actions" onclick="openConcentration('${escapeHtml(c.char_id)}')">${c.concentration ? "Change" : "Concentrate on a spell"}</button></div>
       </div>
 
       <div class="sheet-section">
         <h4>Spellcasting ${c.spellcasting_ability ? `(${escapeHtml(c.spellcasting_ability)} • DC ${c.spell_save_dc || "—"} • Atk ${fmtSigned(c.spell_attack_bonus)})` : ""}</h4>
-        <div class="meta-line">Tap a slot level to spend one:</div>
+        <div class="meta-line sheet-actions">Tap a slot level to spend one:</div>
         <div class="row-wrap">${slotBtns}</div>
         <div style="font-size:0.8rem; margin-top:4px;"><strong>Cantrips:</strong></div>
         ${tapList(c.cantrips, "spell")}
@@ -3300,7 +3308,7 @@ function renderFullSheet(c) {
       </div>
     </div>
 
-    <div class="row-wrap sheet-housekeeping">
+    <div class="row-wrap sheet-housekeeping admin-only">
       <button class="sm" data-char="${escapeHtml(c.char_id)}" onclick="openResetCharacter(this.dataset.char)">♻ Reset Character</button>
       <button class="sm danger" data-char="${escapeHtml(c.char_id)}" onclick="openDeleteCharacter(this.dataset.char)">🗑 Delete Character</button>
     </div>
@@ -3376,6 +3384,7 @@ const portraitTicked = () => document.getElementById("heroPortrait")?.checked;
 const fieldValue = id => document.getElementById(id)?.value.trim() || "";
 
 function openAddCharacter(start = {}) {
+  if (isPlayer() && account.mine.length) return showToast("You already have a hero here. Ask an admin if you'd like to change.", 4500);
   openTablePopup("Add a character", { kind: "add-char", keepOpen: true }, `
     <div class="popup-note">Fill in as much or as little as you like. The AI fills in whatever you leave out, including the stats and backstory.</div>
     <div class="field"><label for="heroName">Name</label><input id="heroName" maxlength="80" autocomplete="off" placeholder="e.g. Lyra" value="${escapeHtml(start.name || "")}" /></div>
@@ -3405,7 +3414,7 @@ async function importCharacterPdf(input) {
   button.textContent = "📄 Reading the PDF, this can take up to a minute...";
   const found = await runTableAction(async () => {
     const res = await fetch(`${config.apiUrl}${campaignPath("/characters/read-pdf")}`, {
-      method: "POST", headers: { "Content-Type": "application/pdf", "X-API-PIN": config.apiPin }, body: file
+      method: "POST", headers: { "Content-Type": "application/pdf", ...authHeaders() }, body: file
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
@@ -3452,6 +3461,7 @@ async function addCharacter(route, body) {
   const paint = portraitTicked();
   const res = await runTableAction(() => apiFetch(campaignPath(`/characters/${route}`), "POST", body));
   if (!res || config.campaignId !== campaignId) return;
+  if (isPlayer()) await loadMyHeroes();
   showToast(`${res.character.name} has joined the party!${paint ? " Painting their portrait..." : ""}`, 6000);
   if (paint) paintNewHero(res.character);
   if (tablePopup !== popup) return;
@@ -4150,8 +4160,8 @@ function refreshStage14(state) {
 let lastActionStart = ""; // the last sentence start put in the message box
 
 async function openActions() {
-  const chars = currentState?.characters || [];
-  if (!chars.length) return showToast("Add a character on the Party tab first.", 3800);
+  const chars = (currentState?.characters || []).filter(c => canPlay(c.char_id));
+  if (!chars.length) return isPlayer() ? openPickHero() : showToast("Add a character on the Party tab first.", 3800);
   const me = chars.find(c => c.name === getActiveSpeaker());
   if (!me) {
     return openTablePopup("⚔ My actions", { kind: "actions" }, `
@@ -4422,7 +4432,7 @@ function maybeAskConcentrationSave() {
   if (tvMode || tablePopup) return;
   const speaker = getActiveSpeaker();
   for (const c of currentState?.characters || []) {
-    if (speaker !== "Party" && speaker !== c.name) continue;
+    if (!canPlay(c.char_id) || (speaker !== "Party" && speaker !== c.name)) continue;
     const check = (c.concentration_checks || []).find(k => !seenConcentrationChecks.has(k.check_id));
     if (check) return openConcentrationSave(c.char_id, check.check_id);
   }
@@ -4491,7 +4501,7 @@ function waitingRolls() {
 // A shared device set to "Party" rolls for everyone
 function myRolls() {
   const speaker = getActiveSpeaker();
-  return waitingRolls().filter(r => speaker === "Party" || sameName(r.char_name, speaker));
+  return waitingRolls().filter(r => canPlay(r.char_id) && (speaker === "Party" || sameName(r.char_name, speaker)));
 }
 
 function rollDiceText(r) {
@@ -4734,8 +4744,8 @@ async function openLevelUp(charId, className = "") {
   if (!p.available) {
     return openTablePopup(title, { kind: "level", charId }, `
       <div>${escapeHtml(p.name)} has <strong>${p.xp}</strong> XP and needs <strong>${p.xp_needed}</strong> for level ${p.new_level}.</div>
-      <div class="popup-note">If your table levels up at story milestones instead, you can allow it now.</div>
-      <button onclick="allowMilestone()">Allow a milestone level</button>
+      <div class="popup-note admin-only">If your table levels up at story milestones instead, you can allow it now.</div>
+      <button class="admin-only" onclick="allowMilestone()">Allow a milestone level</button>
     `);
   }
 
@@ -5039,7 +5049,7 @@ function openOffer(offerId) {
 
 function offerCharacters(o) {
   const allowed = (o.visible_to || []).map(n => n.trim().toLowerCase());
-  return (currentState?.characters || []).filter(c => !allowed.length || allowed.includes(c.name.trim().toLowerCase()));
+  return (currentState?.characters || []).filter(c => canPlay(c.char_id)).filter(c => !allowed.length || allowed.includes(c.name.trim().toLowerCase()));
 }
 
 function renderOfferPopup() {
@@ -6487,7 +6497,7 @@ function renderVehiclePopup() {
     ${v.log?.length ? `<div class="popup-section"><h4>So far</h4>${v.log.slice(-5).reverse().map(l => `<div class="popup-note">${escapeHtml(l.text)}</div>`).join("")}</div>` : ""}
     ${canAct ? `<div class="row-wrap">
       <button class="sm" onclick="openVehicleForm(tablePopup.vehicleId)">Edit</button>
-      <button class="sm danger" onclick="openRemoveVehicle()">Remove</button>
+      <button class="sm danger admin-only" onclick="openRemoveVehicle()">Remove</button>
     </div>` : ""}
   `);
 }
@@ -7102,7 +7112,7 @@ function storySoundsHtml() {
         const id = `story:${s.sound_id}`;
         return `<button class="${ambience.layers[id] ? "emerald" : ""}" aria-pressed="${Boolean(ambience.layers[id])}" data-sound="${escapeHtml(id)}" onclick="toggleAmbience(this.dataset.sound)">${s.sound_id === now.sound_id ? "📍 " : ""}${escapeHtml(s.name)}</button>`;
       }).join("")}</div>
-      ${currentState?.campaign?.archived ? "" : `<button class="sm" onclick="openRemoveSound()">Remove one...</button>`}`
+      ${currentState?.campaign?.archived ? "" : `<button class="sm admin-only" onclick="openRemoveSound()">Remove one...</button>`}`
     : `<div class="popup-note">The DM makes a new sound for each new kind of place you reach. They'll be listed here.</div>`}`;
 }
 
@@ -7603,7 +7613,7 @@ function renderBuildGuide() {
   if (!grid?.width) return closeTablePopup();
   const { models, settings } = currentState.table_models || { models: [], settings: {} };
   const { pieces, draw, tokens } = buildPlan(grid);
-  const canAct = !currentState.campaign?.archived;
+  const canAct = !currentState.campaign?.archived && !isPlayer();
   const cm = settings.square_cm;
   const tooBig = (settings.board_width && grid.width > settings.board_width) || (settings.board_depth && grid.height > settings.board_depth);
   const minis = matchMinis(tokens, models);
@@ -7746,14 +7756,10 @@ window.addEventListener("DOMContentLoaded", () => {
   document.addEventListener("visibilitychange", () => {
     // iPhones pause sound when the app goes into the background
     if (document.visibilityState === "visible" && ambience.timer && !voiceListening) ambience.ctx.resume();
-    if (document.visibilityState === "visible" && prefs.liveCoopSync && config.apiPin) {
+    if (document.visibilityState === "visible" && prefs.liveCoopSync && connected()) {
       pollCoopSync(false);
     }
   });
 
-  if (!config.apiPin) {
-    openSettings();
-  } else {
-    pollCoopSync(true).then(() => restartSyncLoop());
-  }
+  startAccount();
 });

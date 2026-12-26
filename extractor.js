@@ -278,7 +278,7 @@ async function extractText(job, file, count, first, sections) {
     const query = new URLSearchParams({ first: first + from - 1, last: first + to - 1, title: job.title });
     await extractTry(job, async () => {
       const res = await fetch(`${config.apiUrl}${bookPath(job.bookId, "/text")}?${query}`, {
-        method: "POST", headers: { "Content-Type": "application/pdf", "X-API-PIN": config.apiPin }, body: bytes
+        method: "POST", headers: { "Content-Type": "application/pdf", ...authHeaders() }, body: bytes
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw Object.assign(new Error(data.detail || `HTTP ${res.status}`), { status: res.status });
@@ -432,8 +432,8 @@ async function openBookMaps(spoilers = false) {
   if (!data.count) {
     return setTablePopupBody(`
       <div>No maps have been taken out of this campaign's book yet.</div>
-      <div class="popup-note">You'll need the book's PDF. It only has to be done once.</div>
-      <button class="gold" onclick="openExtractor()">📥 Open the Book Extractor</button>`);
+      <div class="popup-note admin-only">You'll need the book's PDF. It only has to be done once.</div>
+      <button class="gold admin-only" onclick="openExtractor()">📥 Open the Book Extractor</button>`);
   }
   const { macro, local, battle } = data.by_scale;
   setTablePopupBody(`
@@ -443,7 +443,7 @@ async function openBookMaps(spoilers = false) {
       <h4>Your party has seen</h4>
       ${data.shown.length ? data.shown.map(m => `
         <div class="offer-row"><div class="offer-text"><strong>${escapeHtml(m.title)}</strong></div>
-          <button data-map="${escapeHtml(m.map_id)}" onclick="showBookMap(this.dataset.map)">Put it up</button></div>`).join("")
+          <button class="admin-only" data-map="${escapeHtml(m.map_id)}" onclick="showBookMap(this.dataset.map)">Put it up</button></div>`).join("")
         : `<div class="popup-note">None yet.</div>`}
     </div>
     ${spoilers ? `
@@ -459,8 +459,8 @@ async function openBookMaps(spoilers = false) {
           <button class="danger" data-map="${escapeHtml(m.map_id)}" onclick="openRemoveBookMap(this.dataset.map)">Remove</button>
         </div>`).join("")}
     </div>` : `
-    <button onclick="openBookMaps(true)">👁 List every map (spoilers)</button>`}
-    <button onclick="openExtractor()">📥 Load more from a book</button>
+    <button class="admin-only" onclick="openBookMaps(true)">👁 List every map (spoilers)</button>`}
+    <button class="admin-only" onclick="openExtractor()">📥 Load more from a book</button>
   `);
 }
 
@@ -487,7 +487,7 @@ function openRemoveBookMap(mapId) {
   openTablePopup("Remove a map", { kind: "remove-book-map", mapId }, `
     <div>This takes <strong>${escapeHtml(m.title)}</strong> out of the app for every campaign that uses this book. Its picture stays in Google Drive.</div>
     ${confirmFieldHtml(m.title, "Remove it", "removeBookMap()")}
-    <button onclick="openBookMaps(true)">Cancel</button>`);
+    <button class="admin-only" onclick="openBookMaps(true)">Cancel</button>`);
 }
 
 async function removeBookMap() {

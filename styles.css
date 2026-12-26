@@ -1731,3 +1731,35 @@ body.tv #tvScreen { display: grid; grid-template-columns: minmax(0, 1fr) clamp(2
 /* Level-up choices */
 .level-choice[hidden], .level-choice [hidden] { display: none; }
 #lvlTyped > summary { cursor: pointer; color: var(--muted); font-size: 0.86rem; padding: 8px 0; }
+
+/* Stage 22: Signing in, invites and the admin page */
+body.player .admin-only { display: none !important; }
+#sheetContent.read-only .sheet-actions { display: none; }
+#gate {
+  position: fixed;
+  inset: 0;
+  z-index: 110;
+  display: none;
+  overflow-y: auto;
+  background: var(--bg);
+  padding:
+    calc(24px + env(safe-area-inset-top))
+    calc(18px + env(safe-area-inset-right))
+    calc(24px + env(safe-area-inset-bottom))
+    calc(18px + env(safe-area-inset-left));
+}
+#gate.open { display: flex; }
+#gateBody { width: 100%; max-width: 400px; margin: auto; display: flex; flex-direction: column; gap: 14px; }
+#gateBody > img { width: 84px; height: 84px; border-radius: 18px; align-self: center; }
+#gateBody h2 { color: var(--gold); font-size: 1.3rem; text-align: center; }
+#gateBody button { min-height: 46px; }
+#gateBody .field > input { width: 100%; font-size: 1rem; }
+#gateBody summary { cursor: pointer; color: var(--muted); font-size: 0.86rem; padding: 8px 0; }
+#gateBody details > * + * { margin-top: 10px; }
+#gateBody details button { width: 100%; }
+#gate.busy #gateBody { opacity: 0.55; pointer-events: none; }
+.google-button { background: #fff; color: #1f1f1f; border-color: #fff; font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 10px; }
+.signin-code { font-size: 2rem; font-weight: 700; letter-spacing: 0.12em; text-align: center; color: var(--gold); -webkit-user-select: all; user-select: all; }
+.person-row { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--border); padding-top: 10px; overflow-wrap: anywhere; }
+.person-row:first-of-type { border-top: none; padding-top: 0; }
+.invite-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.84rem; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 10px; -webkit-user-select: text; user-select: text; }

@@ -11,7 +11,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/png" href="./icon-512.png" />
   <link rel="apple-touch-icon" href="./icon-512.png" />
-  <link rel="stylesheet" href="./styles.css?v=21.1" />
+  <link rel="stylesheet" href="./styles.css?v=22.0" />
 </head>
 <body data-view="chat">
 
@@ -23,12 +23,12 @@
         <span id="syncDot" class="sync-dot" onclick="manualSyncNow()" title="Live Co-Op Sync (tap to sync now)"></span>
         <h1 id="campTitle">AI Dungeon Master</h1>
       </div>
-      <div class="meta-line" id="campMeta">Tap Settings to enter your PIN</div>
+      <div class="meta-line" id="campMeta">Sign in to open your campaign</div>
     </div>
   </div>
   <div class="header-actions">
     <button class="gold sm" id="btnStartSession" onclick="startSession()">Start / Recap</button>
-    <button class="sm" id="btnEndSession" onclick="endSession()">End &amp; Archive</button>
+    <button class="sm admin-only" id="btnEndSession" onclick="endSession()">End &amp; Archive</button>
     <button class="sm mobile-only" onclick="switchView('gallery')" title="Art Gallery">🖼</button>
     <button class="sm" onclick="openSettings()" title="Settings">⚙</button>
   </div>
@@ -118,10 +118,10 @@
             <button class="sm grid-mode-btn gold" data-mode="inspect" onclick="setGridToolMode('inspect')">👆 Inspect</button>
             <button class="sm grid-mode-btn" data-mode="ruler" onclick="setGridToolMode('ruler')">📏 Ruler</button>
             <button class="sm grid-mode-btn" data-mode="aoe" onclick="setGridToolMode('aoe')">🔥 Spell AoE</button>
-            <button class="sm grid-mode-btn" data-mode="fog" onclick="setGridToolMode('fog')">🌫 Fog Brush</button>
+            <button class="sm grid-mode-btn admin-only" data-mode="fog" onclick="setGridToolMode('fog')">🌫 Fog Brush</button>
           </div>
           <button class="sm gold" id="btnBuildGuide" style="display:none;" onclick="openBuildGuide()">🏰 Build guide</button>
-          <button class="sm" id="btnFogToggle" onclick="toggleGridFogEnabled()">🌫 Fog: OFF</button>
+          <button class="sm admin-only" id="btnFogToggle" onclick="toggleGridFogEnabled()">🌫 Fog: OFF</button>
         </div>
 
         <!-- Spell AoE Sub-Bar -->
@@ -298,10 +298,10 @@
 
         <div id="lore-sub-books" class="subpanel">
           <div class="card">
-            <strong style="color:var(--gold);">Search Indexed Rulebooks &amp; Campaign Book</strong>
+            <strong style="color:var(--gold);">Search Indexed Rulebooks<span class="admin-only"> &amp; Campaign Book</span></strong>
             <div class="row-wrap">
               <input id="bookQuery" placeholder="e.g. Goblin stats, Grappled condition, Elfsong Tavern..." style="flex:1; min-width:180px;" onkeydown="if(event.key==='Enter') searchBooks()" />
-              <select id="bookScope" style="padding:8px;">
+              <select id="bookScope" class="admin-only" style="padding:8px;">
                 <option value="all">All Books</option>
                 <option value="core_rules">Core Rules</option>
                 <option value="campaign">Adventure</option>
@@ -475,6 +475,9 @@
       <button type="button" class="sm" onclick="closeSettings()">✕</button>
     </div>
 
+    <!-- STAGE 22: WHO'S SIGNED IN. FILLED IN BY account.js -->
+    <div class="settings-section" id="accountSettings"></div>
+
     <!-- CAMPAIGN SWITCHER -->
     <div class="settings-section">
       <h3>Campaign Switcher</h3>
@@ -482,7 +485,7 @@
         <select id="cfgCampSelect" onchange="onSelectSavedCampaign()" style="flex:1; min-width:180px; padding:8px; font-size:0.86rem;">
           <option value="">-- Loading saved campaigns... --</option>
         </select>
-        <button type="button" class="sm gold" onclick="toggleNewCampaignForm()">+ New</button>
+        <button type="button" class="sm gold admin-only" onclick="toggleNewCampaignForm()">+ New</button>
       </div>
 
       <div id="newCampForm" class="card" style="display:none; padding:10px;">
@@ -512,14 +515,14 @@
       <div><strong id="manageCampName"></strong> <span id="manageCampArchived" class="badge">Archived</span></div>
       <div class="row-wrap">
         <button type="button" class="sm gold" onclick="openChronicle()">📖 Chronicle</button>
-        <button type="button" class="sm" onclick="openAdventureBook()">📚 Adventure Book</button>
-        <button type="button" class="sm" onclick="openExtractor()">📥 Book Extractor</button>
+        <button type="button" class="sm admin-only" onclick="openAdventureBook()">📚 Adventure Book</button>
+        <button type="button" class="sm admin-only" onclick="openExtractor()">📥 Book Extractor</button>
         <button type="button" class="sm" onclick="openTvRemote()">📺 TV Screen</button>
-        <button type="button" class="sm" onclick="openTableModels()">🏰 Real-World Models</button>
-        <button type="button" class="sm" id="btnFightDifficulty" onclick="openFightDifficulty()">⚔ Fight Difficulty</button>
-        <button type="button" class="sm" id="btnArchiveCamp" onclick="openArchiveCampaign()"></button>
-        <button type="button" class="sm danger" id="btnResetCamp" onclick="openResetCampaign()">♻ Reset</button>
-        <button type="button" class="sm danger" onclick="openDeleteCampaign()">🗑 Delete</button>
+        <button type="button" class="sm admin-only" onclick="openTableModels()">🏰 Real-World Models</button>
+        <button type="button" class="sm admin-only" id="btnFightDifficulty" onclick="openFightDifficulty()">⚔ Fight Difficulty</button>
+        <button type="button" class="sm admin-only" id="btnArchiveCamp" onclick="openArchiveCampaign()"></button>
+        <button type="button" class="sm danger admin-only" id="btnResetCamp" onclick="openResetCampaign()">♻ Reset</button>
+        <button type="button" class="sm danger admin-only" onclick="openDeleteCampaign()">🗑 Delete</button>
       </div>
     </div>
 
@@ -561,17 +564,12 @@
       </div>
     </div>
 
-    <!-- CONNECTION (PASSWORD MANAGER AUTOFILL READY) -->
-    <div class="settings-section">
+    <!-- CONNECTION -->
+    <div class="settings-section admin-only">
       <h3>Cloud Connection</h3>
-      <input type="text" name="username" value="AI Dungeon Master" autocomplete="username" style="display:none;" readonly />
       <div class="field">
         <label for="cfgUrl">Cloud Run API URL</label>
         <input id="cfgUrl" type="url" />
-      </div>
-      <div class="field">
-        <label for="cfgPin">API PIN (saved on device • supports Face ID / Passwords)</label>
-        <input id="cfgPin" name="password" type="password" autocomplete="current-password" placeholder="Enter your X-API-PIN" />
       </div>
       <div class="field">
         <label for="cfgCamp">Active Campaign ID</label>
@@ -585,13 +583,17 @@
 
     <div class="row-wrap" style="justify-content:flex-end; margin-top:4px;">
       <button type="button" onclick="closeSettings()">Cancel</button>
-      <button type="submit" class="primary">Save &amp; Connect</button>
+      <button type="submit" class="primary">Save</button>
     </div>
   </form>
 </div>
 
+<!-- STAGE 22: SIGNING IN AND JOINING. FILLED IN BY account.js -->
+<div id="gate" role="dialog" aria-modal="true" aria-label="Sign in"><div id="gateBody"></div></div>
+
 <div id="toast"></div>
-<script src="./app.js?v=21.1"></script>
-<script src="./extractor.js?v=21.0"></script>
+<script src="./app.js?v=22.0"></script>
+<script src="./extractor.js?v=22.0"></script>
+<script src="./account.js?v=22.0"></script>
 </body>
 </html>

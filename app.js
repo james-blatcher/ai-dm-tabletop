@@ -207,7 +207,7 @@ function updateWhisperUi() {
   if (input) {
     input.placeholder = whisperMode
       ? `Whisper privately to the DM as ${speaker}...`
-      : "Declare your action or ask 'What does ___ look like?'...";
+      : "Declare your action or ask the DM...";
   }
   if (sendBtn && !localTurnInFlight) {
     sendBtn.textContent = whisperMode ? "🤫 Send" : "Send";

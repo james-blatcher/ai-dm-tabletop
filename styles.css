@@ -39,14 +39,16 @@ html, body {
 body {
   display: flex;
   flex-direction: column;
-  padding-top: env(safe-area-inset-top);
 }
 
-/* Header */
+/* Header. It runs up behind the iPhone clock and is sticky on purpose: iOS 26+ blurs the top of an
+   installed app unless a solid sticky or fixed bar covers that edge. */
 header.topbar {
+  position: sticky;
+  top: 0;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
-  padding: 10px 14px;
+  padding: calc(10px + env(safe-area-inset-top, 0px)) 14px 10px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -220,7 +222,6 @@ nav.bottom-nav {
   grid-template-columns: repeat(5, 1fr);
   background: var(--surface);
   border-top: 1px solid var(--border);
-  padding-bottom: env(safe-area-inset-bottom);
   flex-shrink: 0;
   z-index: 20;
 }
@@ -230,7 +231,8 @@ nav.bottom-nav button {
   border-radius: 0;
   background: transparent;
   color: var(--muted);
-  padding: 9px 4px 10px;
+  /* Bottom padding keeps labels above the iPhone home bar while the highlight reaches the edge */
+  padding: 9px 4px max(10px, calc(env(safe-area-inset-bottom, 0px) - 10px));
   font-size: 0.72rem;
   display: flex;
   flex-direction: column;
@@ -670,6 +672,11 @@ details.tool-log ul { margin: 6px 0 2px 16px; }
   resize: none;
   min-height: 44px;
   max-height: 120px;
+}
+.composer-row textarea::placeholder {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .composer-row.whisper-mode textarea {
   border-color: var(--whisper);

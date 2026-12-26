@@ -32,7 +32,7 @@ Never open or repeat any file there that holds a password or key.
 - Every pop-up must respect iPhone safe areas. Check phone and desktop widths.
 - New pop-ups should use the shared one: `openTablePopup(title, details, html)`. Its Close button stays in view, and sync never wipes a form in it.
 - Anything that deletes or resets asks for the name to be typed (`confirmFieldHtml`), and says what is kept.
-- The chronicle is built in the browser. Its styles are in `CHRONICLE_CSS`, apart from the app's, because the saved file has to stand alone.
+- The chronicle is built in the browser. Its styles are in `CHRONICLE_CSS`, apart from the app's, because the saved file has to stand alone. The server turns it into a PDF and saves that to Drive. `window.print()` can't be relied on in the Home Screen app on an iPhone, so phones share the PDF instead.
 - Put names and other text from the DM in `data-` attributes, not inside `onclick` code. An apostrophe would break it.
 - Pass the active speaker as `viewer` when loading state or using shops and loot, or whispered ones stay hidden.
 - Add `viewerQuery()` to any request for an NPC, picture or contract, and clear private items in `onSpeakerChange`.

@@ -5570,6 +5570,8 @@ async function submitDeleteCharacter() {
 
 const CHRONICLE_PICTURE_PX = 1400;
 const CHRONICLE_LOADS_AT_ONCE = 3;
+const CHRONICLE_PDF_BYTES = 12e6; // the server refuses more than 13 MB
+const CHRONICLE_PDF_PX = [1000, 700, 450]; // smaller pictures to try for the PDF when the book is too big
 let chroniclePictures = { campaignId: "", images: {} }; // shrunk copies, so a second go is quick
 
 const CHRONICLE_CSS = `
@@ -5622,6 +5624,7 @@ function openChronicle() {
   openTablePopup("📖 Chronicle", { kind: "chronicle" }, `
     <div>Turn <strong>${escapeHtml(camp.name)}</strong> into an illustrated storybook, to keep, print or send to friends.</div>
     <div class="popup-note">It has every archived session, your heroes, the people you met, your quests and paintings. The session you're playing now joins once you press End &amp; Archive. Whispers are left out.</div>
+    <div class="popup-note">A PDF copy is saved to Google Drive each time, with the date in its name.</div>
     <button class="gold" onclick="makeChronicle()">Make the Chronicle</button>
   `);
 }
@@ -5651,7 +5654,11 @@ async function makeChronicle() {
       data.recaps_missing ? `${data.recaps_missing} session recap${data.recaps_missing === 1 ? "" : "s"} couldn't be read from Drive.` : "",
       failed ? `${failed} picture${failed === 1 ? "" : "s"} couldn't be loaded. Make it again to retry.` : ""
     ].filter(Boolean);
+    popup.path = campaignPath("/chronicle/pdf");
+    popup.data = data;
+    popup.images = { ...images };
     showChronicleReady();
+    makeChroniclePdf();
   } catch (e) {
     if (stopped()) return;
     setTablePopupBody(`<div>Couldn't make the chronicle: ${escapeHtml(e.message)}</div><button class="gold" onclick="makeChronicle()">Try again</button>`);
@@ -5665,9 +5672,64 @@ function showChronicleReady() {
     ${tablePopup.notes.map(n => `<div class="popup-note">⚠ ${escapeHtml(n)}</div>`).join("")}
     <button class="gold" onclick="readChronicle()">📖 Read it here</button>
     <button onclick="saveChronicle()">⬇ Save as a web page</button>
-    <button onclick="printChronicle()">🖨 Print or save as PDF</button>
+    <div id="chroniclePdf" class="chronicle-pdf" role="status">${chroniclePdfHtml()}</div>
     <div class="popup-note">The web page is one file that opens in any browser, even offline.</div>
   `);
+}
+
+// The server makes the PDF, because printing does nothing on an iPhone when the app is opened from the Home Screen
+function chroniclePdfHtml() {
+  const { state, file, savedAs, error } = tablePopup.pdf || {};
+  const phone = matchMedia("(pointer: coarse)").matches;
+  const print = phone ? "" : `<button onclick="printChronicle()">🖨 Print</button>`;
+  if (state === "failed") return `${print}<div class="popup-note">⚠ Couldn't make the PDF: ${escapeHtml(error)}</div><button onclick="makeChroniclePdf()">Try the PDF again</button>`;
+  if (state !== "ready") return `<button disabled>📄 Making the PDF...</button>${print}<div class="popup-note">A copy goes to Google Drive too. Keep the app open.</div>`;
+  return `<button onclick="shareOrDownload(tablePopup.pdf.file)">📄 ${phone ? "Print, save or share the PDF" : "Save the PDF"}</button>${print}` + (error
+    ? `<div class="popup-note">⚠ Couldn't save the PDF to Google Drive: ${escapeHtml(error)}</div><button onclick="makeChroniclePdf()">Try Google Drive again</button>`
+    : `<div class="popup-note">✓ Saved to Google Drive as <strong>${escapeHtml(file.name)}</strong>, in ${escapeHtml(savedAs)}</div>`);
+}
+
+// Carries on if the pop-up is closed, and then says how it went in a toast
+async function makeChroniclePdf() {
+  const popup = tablePopup;
+  const update = pdf => {
+    popup.pdf = pdf;
+    const el = document.getElementById("chroniclePdf");
+    if (tablePopup === popup) { if (el) el.innerHTML = chroniclePdfHtml(); }
+    else if (pdf.error) showToast(`Couldn't save the chronicle to Google Drive: ${pdf.error}`, 6000);
+    else if (pdf.state === "ready") showToast("Chronicle saved to Google Drive.");
+  };
+  update({ state: "making" });
+  try {
+    popup.madeAt ||= chronicleStamp();
+    const res = await apiFetch(popup.path, "POST", { html: await chroniclePageForPdf(popup), made_at: popup.madeAt });
+    const bytes = Uint8Array.from(atob(res.pdf_base64), c => c.charCodeAt(0));
+    update({
+      state: "ready", file: new File([bytes], res.filename, { type: "application/pdf" }),
+      savedAs: res.folder, error: res.saved_to_drive ? "" : res.drive_error || "unknown problem"
+    });
+  } catch (e) {
+    update({ state: "failed", error: e.message });
+  }
+}
+
+// The same book, with smaller pictures if it would be too big to send
+async function chroniclePageForPdf(popup) {
+  let page = chroniclePage(popup);
+  for (const px of CHRONICLE_PDF_PX) {
+    if (new Blob([page]).size <= CHRONICLE_PDF_BYTES) break;
+    const images = {};
+    for (const [key, url] of Object.entries(popup.images)) images[key] = await shrinkPicture(url, px);
+    page = chroniclePage({ name: popup.name, book: chronicleBookHtml(popup.data, images) });
+  }
+  return page;
+}
+
+// "26-12-2026 15-30", because a file name can't have slashes or colons
+function chronicleStamp() {
+  const now = new Date();
+  const two = n => String(n).padStart(2, "0");
+  return `${fmtDateUK(now).replace(/\//g, "-")} ${two(now.getHours())}-${two(now.getMinutes())}`;
 }
 
 // Runs a few loads at a time. A picture that fails is left out, and counted.
@@ -5706,11 +5768,11 @@ async function loadChroniclePictures(data, stopped, onProgress) {
   return { images, failed };
 }
 
-async function shrinkPicture(url) {
+async function shrinkPicture(url, px = CHRONICLE_PICTURE_PX) {
   const img = new Image();
   img.src = url;
   await img.decode();
-  const scale = Math.min(1, CHRONICLE_PICTURE_PX / Math.max(img.naturalWidth, img.naturalHeight));
+  const scale = Math.min(1, px / Math.max(img.naturalWidth, img.naturalHeight));
   const canvas = document.createElement("canvas");
   canvas.width = Math.round(img.naturalWidth * scale);
   canvas.height = Math.round(img.naturalHeight * scale);
@@ -5816,9 +5878,9 @@ function chronicleBookHtml(data, images) {
   </main>`;
 }
 
-function chroniclePage() {
+function chroniclePage({ name, book } = tablePopup) {
   return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">` +
-    `<title>${escapeHtml(tablePopup.name)}: Chronicle</title><style>html,body{margin:0;background:#fbf5e6}${CHRONICLE_CSS}</style></head><body>${tablePopup.book}</body></html>`;
+    `<title>${escapeHtml(name)}: Chronicle</title><style>html,body{margin:0;background:#fbf5e6}@page{size:A4;margin:15mm}@media print{html,body{background:none}}${CHRONICLE_CSS}</style></head><body>${book}</body></html>`;
 }
 
 function readChronicle() {
@@ -5828,10 +5890,13 @@ function readChronicle() {
   document.querySelector(".chronicle-frame").srcdoc = chroniclePage();
 }
 
-async function saveChronicle() {
-  const filename = `${tablePopup.name.replace(/[^\p{L}\p{N} _-]+/gu, "").trim() || "Campaign"} chronicle ${fmtDateUK(new Date()).replace(/\//g, "-")}.html`;
-  const file = new File([chroniclePage()], filename, { type: "text/html" });
-  // On a phone the share sheet can save to Files or send it on. A laptop just downloads it.
+function saveChronicle() {
+  const filename = `${tablePopup.name.replace(/[^\p{L}\p{N} _-]+/gu, "").trim() || "Campaign"} chronicle ${tablePopup.madeAt || chronicleStamp()}.html`;
+  shareOrDownload(new File([chroniclePage()], filename, { type: "text/html" }));
+}
+
+async function shareOrDownload(file) {
+  // On a phone the share sheet can print it, save to Files or send it on. A laptop just downloads it.
   if (matchMedia("(pointer: coarse)").matches && navigator.canShare?.({ files: [file] })) {
     try {
       await navigator.share({ files: [file] });
@@ -5842,7 +5907,7 @@ async function saveChronicle() {
   }
   const link = document.createElement("a");
   link.href = URL.createObjectURL(file);
-  link.download = filename;
+  link.download = file.name;
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 60000);
 }

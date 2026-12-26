@@ -1648,3 +1648,11 @@ body.tv #tvScreen { display: grid; grid-template-columns: minmax(0, 1fr) clamp(2
   body:has(#chroniclePrint) > * { display: none !important; }
   body:has(#chroniclePrint) > #chroniclePrint { display: block !important; }
 }
+
+/* Adding and editing a hero */
+.sheet-form-pair { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+.slot-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 10px; }
+.slot-grid input { width: 100%; }
+.table-popup-body .field > select { width: 100%; }
+.skill-choice { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 0.86rem; }
+.skill-choice select { width: 128px; flex-shrink: 0; }

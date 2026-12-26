@@ -3073,6 +3073,7 @@ function renderFullSheet(c) {
         </div>
         <div class="row-wrap" style="margin-top:8px;">
           <button class="sm gold" onclick="syncCharacterDrive('${escapeHtml(c.char_id)}','${escapeHtml(defaultFolder)}')">☁ Sync Sheet &amp; Art from Drive</button>
+          <button class="sm" data-char="${escapeHtml(c.char_id)}" onclick="openEditSheet(this.dataset.char)">✏ Edit Sheet</button>
           <button class="sm" onclick="generatePortrait('${escapeHtml(c.char_id)}','${escapeHtml(c.name)}')">🎨 Paint Portrait</button>
           <button class="sm" onclick="openShortRest('${escapeHtml(c.char_id)}')">🔥 Short Rest</button>
           <button class="sm" onclick="takeLongRest('${escapeHtml(c.char_id)}')">⛺ Long Rest</button>
@@ -3208,47 +3209,210 @@ async function promptAddItem(charId) {
   await nudgeChar(charId, { add_items: [item.trim()] });
 }
 
-function toggleAddChar() {
-  const f = document.getElementById("addCharForm");
-  f.style.display = f.style.display === "none" ? "flex" : "none";
+/* ---- Adding and editing a hero ---- */
+
+const ABILITY_NAMES = { STR: "Strength", DEX: "Dexterity", CON: "Constitution", INT: "Intelligence", WIS: "Wisdom", CHA: "Charisma" };
+const SKILL_ABILITIES = {
+  Acrobatics: "DEX", "Animal Handling": "WIS", Arcana: "INT", Athletics: "STR", Deception: "CHA", History: "INT", Insight: "WIS",
+  Intimidation: "CHA", Investigation: "INT", Medicine: "WIS", Nature: "INT", Perception: "WIS", Performance: "CHA", Persuasion: "CHA",
+  Religion: "INT", "Sleight of Hand": "DEX", Stealth: "DEX", Survival: "WIS"
+};
+// [field, label, example]
+const SHEET_NUMBERS = [
+  ["level", "Level"], ["max_hp", "Max HP"], ["ac", "Armour class (AC)"], ["initiative_bonus", "Initiative bonus"],
+  ["proficiency_bonus", "Proficiency bonus"], ["passive_perception", "Passive perception"], ["gold", "Gold (gp)"], ["xp", "XP"]
+];
+const SHEET_LISTS = [
+  ["features_traits", "Features and traits"], ["proficiencies_languages", "Proficiencies and languages"], ["inventory", "Inventory"]
+];
+const SPELL_LISTS = [["cantrips", "Cantrips"], ["spells_known", "Spells known"], ["spells_prepared", "Spells prepared"]];
+const SHEET_STORY = [
+  ["visual_description", "Appearance (used for portraits and scene art)"], ["backstory", "Backstory"], ["motivations", "Motivations"],
+  ["personality_traits", "Personality"], ["ideals", "Ideals"], ["bonds", "Bonds"], ["flaws", "Flaws"]
+];
+
+const fieldValue = id => document.getElementById(id)?.value.trim() || "";
+
+function openAddCharacter(start = {}) {
+  openTablePopup("Add a character", { kind: "add-char", keepOpen: true }, `
+    <div class="popup-note">Fill in as much or as little as you like. The AI fills in whatever you leave out, including the stats and backstory.</div>
+    <div class="field"><label for="heroName">Name</label><input id="heroName" maxlength="80" autocomplete="off" placeholder="e.g. Lyra" value="${escapeHtml(start.name || "")}" /></div>
+    <div class="field"><label for="heroRace">Race</label><input id="heroRace" maxlength="80" autocomplete="off" placeholder="e.g. Elf" value="${escapeHtml(start.race || "")}" /></div>
+    <div class="field"><label for="heroClass">Class</label><input id="heroClass" maxlength="80" autocomplete="off" placeholder="e.g. Paladin" value="${escapeHtml(start.char_class || "")}" /></div>
+    <div class="field"><label for="heroAbout">Description</label>
+      <textarea id="heroAbout" rows="6" maxlength="12000" placeholder="Anything you know about them: looks, personality, backstory, level, stats, gear or spells">${escapeHtml(start.about || "")}</textarea></div>
+    <div class="popup-note">They start at level 1 unless you say otherwise. Any numbers you give are kept.</div>
+    <button id="heroCreate" class="primary" onclick="submitAiCharacter()">✨ Create character</button>
+    <button onclick="openManualCharacter()">📝 Character sheet manual entry</button>
+  `);
 }
 
-async function saveCharacter() {
-  const name = document.getElementById("cName").value.trim();
-  if (!name) return showToast("Character name is required.");
-  const charId = name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
-  const maxHp = parseInt(document.getElementById("cHp").value, 10) || 10;
-  const spellSlots = {};
-  [["1", "cSlots1"], ["2", "cSlots2"], ["3", "cSlots3"]].forEach(([lvl, id]) => {
-    const n = parseInt(document.getElementById(id).value, 10) || 0;
-    if (n > 0) spellSlots[lvl] = { current: n, max: n };
-  });
-  const inv = document.getElementById("cInv").value.split(",").map(s => s.trim()).filter(Boolean);
+async function submitAiCharacter() {
+  const body = {
+    name: fieldValue("heroName"), race: fieldValue("heroRace"), char_class: fieldValue("heroClass"),
+    description: fieldValue("heroAbout"), drive_base: config.driveSubpath
+  };
+  if (!body.name && !body.race && !body.char_class && !body.description) return showToast("Fill in at least one box first.");
+  const button = document.getElementById("heroCreate");
+  button.textContent = "✨ Creating your hero, this can take up to a minute...";
+  await addCharacter("create", body);
+  button.textContent = "✨ Create character";
+}
 
-  try {
-    await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/characters`, "POST", {
-      char_id: charId,
-      name,
-      race: document.getElementById("cRace").value.trim(),
-      char_class: document.getElementById("cClass").value.trim() || "Adventurer",
-      level: parseInt(document.getElementById("cLevel").value, 10) || 1,
-      hp: maxHp,
-      max_hp: maxHp,
-      ac: parseInt(document.getElementById("cAc").value, 10) || 10,
-      gold: parseInt(document.getElementById("cGold").value, 10) || 0,
-      xp: 0,
-      spell_slots: spellSlots,
-      inventory: inv,
-      conditions: [],
-      visual_description: document.getElementById("cVis").value.trim(),
-      drive_folder_subpath: `${config.driveSubpath}/Characters/${name}`
-    });
-    toggleAddChar();
-    await refreshState(true);
-    showToast(`Saved ${name}!`);
-  } catch (e) {
-    showToast(`Save failed: ${e.message}`, 4500);
-  }
+// Used by both ways of adding a hero. Opens the finished sheet, unless they've moved on to something else.
+async function addCharacter(route, body) {
+  const popup = tablePopup;
+  const campaignId = config.campaignId;
+  const res = await runTableAction(() => apiFetch(campaignPath(`/characters/${route}`), "POST", body));
+  if (!res || config.campaignId !== campaignId) return;
+  showToast(`${res.character.name} has joined the party!`);
+  if (tablePopup !== popup) return;
+  closeTablePopup();
+  openCharacterSheet(res.character.char_id);
+}
+
+function openManualCharacter() {
+  const start = {
+    name: fieldValue("heroName"), race: fieldValue("heroRace"), char_class: fieldValue("heroClass"), backstory: fieldValue("heroAbout")
+  };
+  openTablePopup("Character sheet manual entry", { kind: "manual-char", keepOpen: true }, `
+    <div class="popup-note">Only the name is needed. Any number you leave blank is worked out from the rules. The AI doesn't add anything here.</div>
+    <div class="field"><label for="heroName">Name</label><input id="heroName" maxlength="80" autocomplete="off" value="${escapeHtml(start.name)}" /></div>
+    ${sheetFormHtml(start)}
+    <button class="primary" onclick="submitManualCharacter()">Save character</button>
+    <button onclick="backToAiCharacter()">Back to the quick form (keeps name, race, class and story)</button>
+  `);
+}
+
+function backToAiCharacter() {
+  openAddCharacter({ name: fieldValue("heroName"), race: fieldValue("sf_race"), char_class: fieldValue("sf_char_class"), about: fieldValue("sf_backstory") });
+}
+
+async function submitManualCharacter() {
+  const name = fieldValue("heroName");
+  if (!name) return showToast("Give your hero a name first.");
+  // Leave blanks out, so the server knows to work them out
+  const sheet = Object.fromEntries(Object.entries(readSheetForm()).filter(([, v]) =>
+    v !== null && v !== "" && (typeof v !== "object" || Object.keys(v).length)));
+  await addCharacter("manual", { name, sheet, drive_base: config.driveSubpath });
+}
+
+function openEditSheet(charId) {
+  const c = findChar(charId);
+  if (!c) return;
+  openTablePopup(`✏ Edit ${charLabel(c)}`, { kind: "edit-char", charId, keepOpen: true }, `
+    <div class="popup-note">Only what you change here is saved. The name stays the same, because whispers, letters and tokens are tied to it.
+      Raising the level here doesn't add HP. Use Level Up for that, or type the new Max HP.</div>
+    ${sheetFormHtml(c)}
+    <button class="primary" onclick="submitEditSheet()">Save changes</button>
+  `);
+  tablePopup.before = readSheetForm();
+}
+
+async function submitEditSheet() {
+  const { charId, before } = tablePopup;
+  const now = readSheetForm();
+  // Send only what was changed, so gold or items gained while the form was open aren't undone
+  const changed = Object.fromEntries(Object.entries(now).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(before[k])));
+  const emptied = [...SHEET_NUMBERS, ["spell_save_dc", "Spell save DC"], ["spell_attack_bonus", "Spell attack bonus"]].find(([k]) => changed[k] === null);
+  if (emptied) return showToast(`${emptied[1]} needs a number.`);
+  if (Object.values(changed.abilities || {}).includes(null)) return showToast("Every ability score needs a number.");
+  if (!Object.keys(changed).length) return showToast("Nothing has changed yet.");
+  const res = await runTableAction(() => apiFetch(charPath(charId, "/sheet"), "PATCH", changed));
+  if (!res) return;
+  closeTablePopup();
+  showToast(`Saved ${res.character.name}.`);
+}
+
+function sheetFormHtml(c) {
+  const editing = Boolean(c.char_id);
+  const text = (key, label, hint = "") => `<div class="field"><label for="sf_${key}">${label}</label><input id="sf_${key}" autocomplete="off" placeholder="${hint}" value="${escapeHtml(c[key] || "")}" /></div>`;
+  const num = (id, label, value, hint = "") => `<div class="field"><label for="${id}">${label}</label><input id="${id}" type="number" placeholder="${hint}" value="${escapeHtml(value ?? "")}" /></div>`;
+  const area = (key, label, value, rows = 3) => `<div class="field"><label for="sf_${key}">${label}</label><textarea id="sf_${key}" rows="${rows}">${escapeHtml(value || "")}</textarea></div>`;
+  const list = ([key, label]) => area(key, `${label}, one per line`, (c[key] || []).join("\n"));
+  const auto = editing ? "" : "Auto";
+  const casting = String(c.spellcasting_ability || "").slice(0, 3).toUpperCase();
+
+  return `
+    <div class="popup-section">
+      <h4>The basics</h4>
+      <div class="sheet-form-pair">
+        ${text("race", "Race", "e.g. Wood Elf")}${text("char_class", "Class", "e.g. Paladin")}
+        ${text("subclass", "Subclass")}${text("background", "Background", "e.g. Sailor")}
+        ${text("alignment", "Alignment", "e.g. Neutral Good")}${text("speed", "Speed", "30 ft")}
+      </div>
+      <div class="number-grid">${SHEET_NUMBERS.map(([key, label]) =>
+        num(`sf_${key}`, label, c[key], editing ? "" : key === "level" ? "1" : key === "gold" ? "0" : "Auto")).join("")}</div>
+    </div>
+    <div class="popup-section">
+      <h4>Ability scores</h4>
+      <div class="popup-note">The full score, such as 16, not the +3.</div>
+      <div class="number-grid">${Object.entries(ABILITY_NAMES).map(([ab, label]) =>
+        num(`sf_ab_${ab}`, label, c.abilities?.[ab], editing ? "" : "10")).join("")}</div>
+    </div>
+    <div class="popup-section">
+      <h4>Saving throws</h4>
+      <div class="popup-note">Tick the ones they're proficient in.${editing ? "" : " Leave them all empty to use the class's own."}</div>
+      <div class="choice-grid">${Object.entries(ABILITY_NAMES).map(([ab, label]) =>
+        `<label class="split-name"><input id="sf_save_${ab}" type="checkbox" ${c.saving_throws?.[ab]?.proficient ? "checked" : ""} /> ${label}</label>`).join("")}</div>
+    </div>
+    <div class="popup-section">
+      <h4>Skills</h4>
+      <div class="sheet-form-pair">${Object.entries(SKILL_ABILITIES).map(([name, ab]) => {
+        const s = c.skills?.[name] || {};
+        const now = s.expertise ? "expertise" : s.proficient ? "proficient" : "";
+        const id = `sf_skill_${name.replace(/ /g, "_")}`;
+        return `<div class="skill-choice"><label for="${id}">${name} (${ab})</label><select id="${id}">${
+          [["", "Not trained"], ["proficient", "Proficient"], ["expertise", "Expertise"]].map(([v, t]) =>
+            `<option value="${v}" ${v === now ? "selected" : ""}>${t}</option>`).join("")}</select></div>`;
+      }).join("")}</div>
+    </div>
+    <div class="popup-section">
+      <h4>Attacks</h4>
+      ${area("attacks", "One per line, as: name, bonus to hit, damage", (c.attacks || []).map(a => [a.name, a.attack_bonus, a.damage].map(x => x || "").join(", ").replace(/[, ]+$/, "")).join("\n"))}
+      <div class="popup-small">For example: Longsword, +5, 1d8+3 slashing</div>
+    </div>
+    <div class="popup-section">
+      <h4>Spellcasting</h4>
+      <div class="field"><label for="sf_spellcasting_ability">Spellcasting ability</label><select id="sf_spellcasting_ability">
+        <option value="">${editing ? "None" : "Auto, from the class"}</option>${Object.entries(ABILITY_NAMES).map(([ab, label]) =>
+          `<option value="${ab}" ${ab === casting ? "selected" : ""}>${label}</option>`).join("")}</select></div>
+      <div class="number-grid">${num("sf_spell_save_dc", "Spell save DC", c.spell_save_dc, auto)}${num("sf_spell_attack_bonus", "Spell attack bonus", c.spell_attack_bonus, auto)}</div>
+      <div class="popup-note">Most spell slots of each level.${editing ? "" : " Leave them all empty to use the class's own."}</div>
+      <div class="slot-grid">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n =>
+        num(`sf_slot_${n}`, `Level ${n}`, c.spell_slots?.[n]?.max, editing ? "0" : auto)).join("")}</div>
+      ${SPELL_LISTS.map(list).join("")}
+    </div>
+    <div class="popup-section"><h4>Features and gear</h4>${SHEET_LISTS.map(list).join("")}</div>
+    <div class="popup-section"><h4>Appearance and story</h4>${SHEET_STORY.map(([key, label]) => area(key, label, c[key], key === "backstory" ? 6 : 2)).join("")}</div>`;
+}
+
+// What the form says now, in the shape the server takes. A blank number is null.
+function readSheetForm() {
+  const num = id => { const n = parseInt(fieldValue(id), 10); return Number.isNaN(n) ? null : n; };
+  const out = {};
+  ["race", "char_class", "subclass", "background", "alignment", "speed", "spellcasting_ability", ...SHEET_STORY.map(([k]) => k)]
+    .forEach(k => { out[k] = fieldValue(`sf_${k}`); });
+  [...SHEET_NUMBERS.map(([k]) => k), "spell_save_dc", "spell_attack_bonus"].forEach(k => { out[k] = num(`sf_${k}`); });
+  [...SHEET_LISTS, ...SPELL_LISTS].forEach(([k]) => { out[k] = fieldValue(`sf_${k}`).split("\n").map(x => x.trim()).filter(Boolean); });
+  out.abilities = {};
+  Object.keys(ABILITY_NAMES).forEach(ab => {
+    const n = num(`sf_ab_${ab}`);
+    if (n !== null || tablePopup.kind === "edit-char") out.abilities[ab] = n;
+  });
+  out.saving_throws = Object.keys(ABILITY_NAMES).filter(ab => document.getElementById(`sf_save_${ab}`).checked);
+  out.skills = {};
+  Object.keys(SKILL_ABILITIES).forEach(name => {
+    const how = fieldValue(`sf_skill_${name.replace(/ /g, "_")}`);
+    if (how) out.skills[name] = how;
+  });
+  out.spell_slots = {};
+  for (let n = 1; n <= 9; n++) if (num(`sf_slot_${n}`) !== null) out.spell_slots[n] = num(`sf_slot_${n}`);
+  out.attacks = fieldValue("sf_attacks").split("\n").map(line => line.trim()).filter(Boolean).map(line => {
+    const [name, bonus, ...damage] = line.split(",").map(x => x.trim());
+    return { name, attack_bonus: bonus || "", damage: damage.join(", ") };
+  });
+  return out;
 }
 
 /* --------------------------------------------------------------------------

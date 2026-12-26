@@ -4020,6 +4020,78 @@ function refreshStage14(state) {
   renderRollBar();
 }
 
+/* ---- My actions: what the hero on this device can do. The server works it out from their sheet. ---- */
+
+let lastActionStart = ""; // the last sentence start put in the message box
+
+async function openActions() {
+  const chars = currentState?.characters || [];
+  if (!chars.length) return showToast("Add a character on the Party tab first.", 3800);
+  const me = chars.find(c => c.name === getActiveSpeaker());
+  if (!me) {
+    return openTablePopup("⚔ My actions", { kind: "actions" }, `
+      <div class="popup-note">Who are you playing? This also sets the name beside the message box.</div>
+      <div class="choice-grid">${chars.map(c =>
+        `<button data-name="${escapeHtml(c.name)}" onclick="openActionsAs(this.dataset.name)">${escapeHtml(charLabel(c))}</button>`).join("")}</div>`);
+  }
+  const popup = { kind: "actions", tab: currentState.combat?.active ? "combat" : "general" };
+  openTablePopup(`⚔ ${me.name}'s actions`, popup, `<div class="popup-note">Reading the character sheet...</div>`);
+  try {
+    popup.data = await apiFetch(charPath(me.char_id, "/actions"));
+    if (tablePopup === popup) renderActions();
+  } catch (e) {
+    if (tablePopup === popup) setTablePopupBody(`<div class="popup-note">Couldn't load the actions: ${escapeHtml(e.message)}</div>`);
+  }
+}
+
+function openActionsAs(name) {
+  document.getElementById("speakerSelect").value = name;
+  onSpeakerChange();
+  openActions();
+}
+
+function setActionsTab(tab) {
+  tablePopup.tab = tab;
+  renderActions();
+  document.getElementById("tablePopupBody").scrollTop = 0;
+}
+
+function renderActions() {
+  const { data, tab } = tablePopup;
+  const tabButton = (key, label) =>
+    `<button class="${tab === key ? "active" : ""}" aria-pressed="${tab === key}" onclick="setActionsTab('${key}')">${label}</button>`;
+  setTablePopupBody(`
+    <div class="subtab-bar">${tabButton("general", "🧭 General")}${tabButton("combat", "⚔ Combat")}</div>
+    ${data.warnings.map(w => `<div class="popup-warning">${escapeHtml(w)}</div>`).join("")}
+    <div class="popup-note">Tap one to start your message, then finish the sentence and send it.</div>
+    ${data[tab].map(g => `
+      <div class="popup-section">
+        <h4>${escapeHtml(g.title)}</h4>
+        ${g.note ? `<div class="popup-small">${escapeHtml(g.note)}</div>` : ""}
+        <div class="action-grid">${g.options.map(o => `
+          <button class="action-option${o.used_up ? " used-up" : ""}" data-start="${escapeHtml(o.prompt)}" onclick="useAction(this.dataset.start)">
+            <strong>${escapeHtml(o.label)}</strong>
+            ${o.detail ? `<span>${escapeHtml(o.detail)}</span>` : ""}
+            ${o.hint ? `<span class="action-hint">${escapeHtml(o.hint)}</span>` : ""}
+          </button>`).join("")}</div>
+      </div>`).join("")}`);
+}
+
+// Changing your mind swaps the start. Anything you've written yourself is kept, and the new start goes after it.
+function useAction(start) {
+  let written = document.getElementById("chatInput").value;
+  if (lastActionStart && written.trimEnd().endsWith(lastActionStart.trimEnd())) {
+    written = written.trimEnd().slice(0, -lastActionStart.trimEnd().length);
+  }
+  written = written.trim();
+  lastActionStart = start;
+  closeTablePopup();
+  switchView("chat");
+  fillPrompt(written ? `${written} ${start}` : start);
+  const input = document.getElementById("chatInput");
+  input.setSelectionRange(input.value.length, input.value.length);
+}
+
 /* ---- Conditions ---- */
 
 async function loadConditionRules() {

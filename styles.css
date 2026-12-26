@@ -883,7 +883,22 @@ details.tool-log ul { margin: 6px 0 2px 16px; }
   font-weight: 700;
   color: var(--gold);
   user-select: none;
+  /* The names stay in view while a big grid is scrolled */
+  position: sticky;
+  z-index: 5;
+  background: #231d2c;
 }
+.grid-hdr.hdr-top { top: -14px; min-height: 18px; }
+.grid-hdr.hdr-left { left: -14px; } /* cancels the padding of .map-viewport */
+.grid-hdr.hdr-top.hdr-left { z-index: 6; }
+.tiny-tiles .tile-coord, .tiny-tiles .tile-ter-lbl, .tiny-tiles .fog-veil-icon, .tiny-tiles .token-hp { display: none; }
+.tiny-tiles .grid-tile { padding: 0; }
+.tiny-tiles .mini-token { min-width: 0; min-height: 0; border-width: 1.5px; font-size: 0.5rem; }
+/* Names don't fit over narrow squares, so only every fifth is shown */
+.tiny-tiles .grid-hdr.hdr-top { overflow: visible; white-space: nowrap; font-size: 0.6rem; }
+.tiny-tiles .grid-hdr.hdr-left { font-size: 0.6rem; line-height: 1; }
+.tiny-tiles .hdr-left + .hdr-top { justify-content: flex-start; } /* or the corner covers it */
+.tiny-tiles .grid-hdr.hdr-minor { color: transparent; }
 
 .grid-tile {
   width: var(--tile-size);

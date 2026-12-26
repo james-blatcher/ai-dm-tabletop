@@ -881,6 +881,7 @@ function cleanTextForSpeech(raw) {
   return String(raw || "")
     .replace(/🎲/gu, "")
     .replace(/\b(\d+)\s*[x×]\s*(?=d\d)/gi, "$1 ") // "2x D6" is read as "2 D6"
+    .replace(/\b([XY])\s*[-\u2212](?=\d)/g, "$1 minus ") // squares, such as X3 Y-2
     .replace(/\*\*AVAILABLE[\s\S]*$/i, "")
     .replace(/\*\*(.+?)\*\*/g, "$1")
     .replace(/\*(.+?)\*/g, "$1")
@@ -1864,12 +1865,12 @@ function buildMiniGridSvg(grid) {
     rects += `<rect x="${c * cell}" y="${r * cell}" width="${cell}" height="${cell}" fill="#07060a"/>`;
   });
   fog.terrain.forEach(t => {
-    const pos = parseCoord(t.coord);
+    const pos = parseCoord(t.coord, grid);
     if (!pos) return;
     rects += `<rect x="${pos.c * cell + 2}" y="${pos.r * cell + 2}" width="${cell - 4}" height="${cell - 4}" rx="3" fill="${terrainColorHex(t.type)}"/>`;
   });
   fog.tokens.forEach(tk => {
-    const pos = parseCoord(tk.coord);
+    const pos = parseCoord(tk.coord, grid);
     if (!pos) return;
     const cx = pos.c * cell + cell / 2;
     const cy = pos.r * cell + cell / 2;
@@ -2389,22 +2390,17 @@ function closeLightbox() {
    Zoomable Square Battle Grid (Micro Scale)
 -------------------------------------------------------------------------- */
 
-function colLabel(idx) {
-  let label = "";
-  let n = idx;
-  while (n >= 0) {
-    label = String.fromCharCode(65 + (n % 26)) + label;
-    n = Math.floor(n / 26) - 1;
-  }
-  return label;
+// Squares are named to match the real grids: X0 Y0 is the centre, X rises to the right and Y rises upwards.
+// The server sends the edges of the grid (min_x, max_y and so on). c and r count across and down from the top left.
+function squareName(grid, c, r) {
+  return `X${grid.min_x + c} Y${grid.max_y - r}`;
 }
 
-function parseCoord(coord) {
-  const m = /^([A-Z]+)(\d+)$/i.exec(String(coord || "").trim());
-  if (!m) return null;
-  let c = 0;
-  for (const ch of m[1].toUpperCase()) c = c * 26 + (ch.charCodeAt(0) - 64);
-  return { c: c - 1, r: parseInt(m[2], 10) - 1 };
+// Reads X3 Y-2, and the quicker x3y-2 or 3,-2
+function parseCoord(coord, grid = currentState?.active_grid) {
+  const m = /^(?:X\s*(-?\d+)\s*,?\s*Y\s*(-?\d+)|\(?\s*(-?\d+)\s*,\s*(-?\d+)\s*\)?)$/i.exec(String(coord || "").trim().replace(/[\u2212\u2013]/g, "-"));
+  if (!m || !grid) return null;
+  return { c: Number(m[1] ?? m[3]) - grid.min_x, r: grid.max_y - Number(m[2] ?? m[4]) };
 }
 
 function terrainClass(type) {
@@ -2439,8 +2435,10 @@ function terrainColorHex(type) {
 }
 
 function setBattleZoom(newSize) {
-  battleTileSize = Math.max(36, Math.min(124, Math.round(newSize)));
+  battleTileSize = Math.max(10, Math.min(124, Math.round(newSize)));
   document.documentElement.style.setProperty("--tile-size", `${battleTileSize}px`);
+  // Zoomed right out there's only room for the colours and the creatures
+  document.documentElement.classList.toggle("tiny-tiles", battleTileSize < 36);
   const pct = Math.round((battleTileSize / 62) * 100);
   const lbl = document.getElementById("gridZoomLbl");
   if (lbl) lbl.textContent = `${pct}%`;
@@ -2451,9 +2449,8 @@ function fitBattleGrid() {
   const grid = currentState?.active_grid;
   const vp = document.getElementById("battleViewport");
   if (!grid || !vp) return;
-  const availW = Math.max(260, vp.clientWidth - 64);
-  const ideal = Math.floor(availW / Math.max(1, grid.width));
-  setBattleZoom(Math.max(42, Math.min(96, ideal)));
+  // The row names and edges take 80px, and there's a 2px gap beside each square
+  setBattleZoom(Math.min(96, Math.floor((vp.clientWidth - 80) / grid.width) - 2));
 }
 
 function renderBattleGrid(grid) {
@@ -2493,17 +2490,17 @@ function renderBattleGrid(grid) {
 
   const stage = document.createElement("div");
   stage.className = "battle-stage";
-  stage.style.gridTemplateColumns = `26px repeat(${grid.width}, var(--tile-size))`;
+  stage.style.gridTemplateColumns = `36px repeat(${grid.width}, var(--tile-size))`;
 
-  stage.innerHTML = `<div class="grid-hdr" title="North is Up">N↑</div>`;
+  let html = `<div class="grid-hdr hdr-top hdr-left" title="North is Up">N↑</div>`;
   for (let c = 0; c < grid.width; c++) {
-    stage.innerHTML += `<div class="grid-hdr">${colLabel(c)}</div>`;
+    html += `<div class="grid-hdr hdr-top${(grid.min_x + c) % 5 ? " hdr-minor" : ""}">X${grid.min_x + c}</div>`;
   }
 
-  for (let r = 1; r <= grid.height; r++) {
-    stage.innerHTML += `<div class="grid-hdr">${r}</div>`;
+  for (let r = 0; r < grid.height; r++) {
+    html += `<div class="grid-hdr hdr-left${(grid.max_y - r) % 5 ? " hdr-minor" : ""}">Y${grid.max_y - r}</div>`;
     for (let c = 0; c < grid.width; c++) {
-      const coord = `${colLabel(c)}${r}`;
+      const coord = squareName(grid, c, r);
       const ter = terrainMap[coord];
       const tks = tokenMap[coord] || [];
       const terCls = ter ? terrainClass(ter.type) : "";
@@ -2528,7 +2525,7 @@ function renderBattleGrid(grid) {
           }).join("") + `</div>`
         : "";
 
-      stage.innerHTML += `
+      html += `
         <div class="grid-tile ${terCls} ${selCls} ${hidden ? "fog-hidden" : ""}" data-coord="${coord}" onclick="handleTileTap('${coord}')">
           <span class="tile-coord">${coord}</span>
           ${tkHtml || terHtml || veilHtml}
@@ -2537,6 +2534,7 @@ function renderBattleGrid(grid) {
     }
   }
 
+  stage.innerHTML = html;
   vp.innerHTML = "";
   vp.appendChild(stage);
   if (selectedTileCoord) renderTileInspector(selectedTileCoord);
@@ -2559,7 +2557,7 @@ function fogView(grid) {
   const hiddenCells = [];
   for (let r = 0; r < grid.height; r++) {
     for (let c = 0; c < grid.width; c++) {
-      if (isHidden(`${colLabel(c)}${r + 1}`)) hiddenCells.push({ c, r });
+      if (isHidden(squareName(grid, c, r))) hiddenCells.push({ c, r });
     }
   }
   return {
@@ -2686,7 +2684,7 @@ function aoeCoords(grid) {
   const out = [];
   for (let r = 0; r < grid.height; r++) {
     for (let c = 0; c < grid.width; c++) {
-      if (inside(c - o.c, r - o.r)) out.push(`${colLabel(c)}${r + 1}`);
+      if (inside(c - o.c, r - o.r)) out.push(squareName(grid, c, r));
     }
   }
   return out;
@@ -2821,9 +2819,9 @@ function tapFogBrush(coord) {
   }
   if (fogBrushMode === "hide1") return patchGridFog({ hide_areas: [coord] });
   if (fogBrushMode === "reveal1") return patchGridFog({ reveal_areas: [coord] });
-  const { c, r } = parseCoord(coord);
-  const from = `${colLabel(Math.max(0, c - 1))}${Math.max(0, r - 1) + 1}`;
-  const to = `${colLabel(Math.min(grid.width - 1, c + 1))}${Math.min(grid.height - 1, r + 1) + 1}`;
+  const { c, r } = parseCoord(coord, grid);
+  const from = squareName(grid, Math.max(0, c - 1), Math.max(0, r - 1));
+  const to = squareName(grid, Math.min(grid.width - 1, c + 1), Math.min(grid.height - 1, r + 1));
   return patchGridFog({ reveal_areas: [`${from}:${to}`] });
 }
 
@@ -2835,8 +2833,7 @@ function fogRevealOrHideAll(reveal) {
 function inspectTile(coord) {
   selectedTileCoord = coord;
   document.querySelectorAll(".grid-tile").forEach(el => {
-    const c = el.querySelector(".tile-coord")?.textContent;
-    el.classList.toggle("selected", c === coord);
+    el.classList.toggle("selected", el.dataset.coord === coord);
   });
   renderTileInspector(coord);
 }
@@ -2924,9 +2921,11 @@ async function patchGridToken(tokenId, payload) {
 }
 
 async function quickMoveToken(tokenId, name, currentCoord) {
-  const target = prompt(`Move ${name} from ${currentCoord} to which square? (e.g. D4)`, currentCoord);
+  const target = prompt(`Move ${name} from ${currentCoord} to which square? (e.g. X3 Y-2)`, currentCoord);
   if (!target || !target.trim()) return;
-  const nextCoord = target.trim().toUpperCase();
+  const pos = parseCoord(target);
+  if (!pos) return showToast("Write the square like X3 Y-2. X0 Y0 is the centre.", 4000);
+  const nextCoord = squareName(currentState.active_grid, pos.c, pos.r);
   selectedTileCoord = nextCoord;
   await patchGridToken(tokenId, { coord: nextCoord, hp_delta: 0, remove: false });
 }
@@ -2946,7 +2945,7 @@ function downloadGridPng() {
   const grid = currentState?.active_grid;
   if (!grid || !grid.width || !grid.height) return showToast("No active grid to export.");
 
-  const cell = 76;
+  const cell = Math.min(76, Math.floor(3900 / Math.max(grid.width, grid.height))); // iPhones can't save a bigger picture
   const padL = 50, padT = 66, padR = 24, padB = 24;
   const canvas = document.createElement("canvas");
   canvas.width = padL + grid.width * cell + padR;
@@ -2966,11 +2965,11 @@ function downloadGridPng() {
 
   for (let c = 0; c < grid.width; c++) {
     ctx.fillStyle = "#dfb052";
-    ctx.fillText(colLabel(c), padL + c * cell + cell / 2, padT - 14);
+    ctx.fillText(`X${grid.min_x + c}`, padL + c * cell + cell / 2, padT - 14);
   }
   for (let r = 0; r < grid.height; r++) {
     ctx.fillStyle = "#dfb052";
-    ctx.fillText(String(r + 1), padL / 2, padT + r * cell + cell / 2);
+    ctx.fillText(`Y${grid.max_y - r}`, padL / 2, padT + r * cell + cell / 2);
     for (let c = 0; c < grid.width; c++) {
       const x = padL + c * cell;
       const y = padT + r * cell;
@@ -2989,7 +2988,7 @@ function downloadGridPng() {
   });
 
   fog.terrain.forEach(t => {
-    const pos = parseCoord(t.coord);
+    const pos = parseCoord(t.coord, grid);
     if (!pos) return;
     const x = padL + pos.c * cell + 3;
     const y = padT + pos.r * cell + 3;
@@ -3001,7 +3000,7 @@ function downloadGridPng() {
   });
 
   fog.tokens.forEach(tk => {
-    const pos = parseCoord(tk.coord);
+    const pos = parseCoord(tk.coord, grid);
     if (!pos) return;
     const cx = padL + pos.c * cell + cell / 2;
     const cy = padT + pos.r * cell + cell / 2;
@@ -7145,16 +7144,16 @@ function tvChoice(state) {
 // A large, still picture of the grid. Fog is applied first, so nothing hidden is in the page at all.
 function bigGridSvg(grid, showHealth = true) {
   const cell = 60;
-  const edge = 30;
+  const edge = 40;
   const fog = fogView(grid);
   const at = coord => {
-    const pos = parseCoord(coord);
+    const pos = parseCoord(coord, grid);
     return pos && { x: edge + pos.c * cell, y: edge + pos.r * cell };
   };
   let out = "";
-  for (let c = 0; c < grid.width; c++) out += `<text class="hdr" x="${edge + (c + 0.5) * cell}" y="21">${colLabel(c)}</text>`;
+  for (let c = 0; c < grid.width; c++) out += `<text class="hdr" x="${edge + (c + 0.5) * cell}" y="27">X${grid.min_x + c}</text>`;
   for (let r = 0; r < grid.height; r++) {
-    out += `<text class="hdr" x="15" y="${edge + (r + 0.5) * cell + 5}">${r + 1}</text>`;
+    out += `<text class="hdr" x="20" y="${edge + (r + 0.5) * cell + 5}">Y${grid.max_y - r}</text>`;
     for (let c = 0; c < grid.width; c++) out += `<rect class="tile" x="${edge + c * cell}" y="${edge + r * cell}" width="${cell}" height="${cell}"/>`;
   }
   fog.terrain.forEach(t => {
@@ -7347,8 +7346,8 @@ function renderTableModels() {
       <h4>Your real grid</h4>
       <div class="popup-note">Leave these empty if you don't know. The DM keeps places small enough to fit.</div>
       <div class="number-grid">
-        <div class="field"><label for="boardWidth">Squares across</label><input id="boardWidth" type="number" min="2" max="30" inputmode="numeric" value="${settings.board_width || ""}" /></div>
-        <div class="field"><label for="boardDepth">Squares down</label><input id="boardDepth" type="number" min="2" max="30" inputmode="numeric" value="${settings.board_depth || ""}" /></div>
+        <div class="field"><label for="boardWidth">Squares across</label><input id="boardWidth" type="number" min="2" max="61" inputmode="numeric" value="${settings.board_width || ""}" /></div>
+        <div class="field"><label for="boardDepth">Squares down</label><input id="boardDepth" type="number" min="2" max="61" inputmode="numeric" value="${settings.board_depth || ""}" /></div>
         <div class="field"><label for="squareCm">One square (cm)</label><input id="squareCm" type="number" min="0" max="50" step="0.01" inputmode="decimal" value="${settings.square_cm || ""}" /></div>
       </div>
       <button onclick="saveTableSettings()">Save grid size</button>
@@ -7448,10 +7447,10 @@ async function submitModelBulk() {
 
 /* ---- Build guide ---- */
 
-function modelSquares(p) {
-  const pos = parseCoord(p.coord);
+function modelSquares(p, grid) {
+  const pos = parseCoord(p.coord, grid);
   const out = [];
-  for (let r = 0; r < p.depth; r++) for (let c = 0; c < p.width; c++) out.push(`${colLabel(pos.c + c)}${pos.r + r + 1}`);
+  for (let r = 0; r < p.depth; r++) for (let c = 0; c < p.width; c++) out.push(squareName(grid, pos.c + c, pos.r + r));
   return out;
 }
 
@@ -7459,7 +7458,7 @@ function modelSquares(p) {
 function buildPlan(grid) {
   const fog = fogView(grid);
   const order = Object.keys(MODEL_KINDS);
-  const pieces = (grid.models || []).map(p => ({ ...p, squares: modelSquares(p) }))
+  const pieces = (grid.models || []).map(p => ({ ...p, squares: modelSquares(p, grid) }))
     .filter(p => p.squares.some(sq => !fog.isHidden(sq)));
   pieces.sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind) || parseCoord(a.coord).r - parseCoord(b.coord).r || parseCoord(a.coord).c - parseCoord(b.coord).c);
   const covered = new Set(pieces.flatMap(p => p.squares));
@@ -7492,7 +7491,7 @@ function matchMinis(tokens, models) {
 
 function planSvg(grid, pieces) {
   const cell = 60;
-  const edge = 30;
+  const edge = 40;
   const outlines = pieces.map((p, i) => {
     const pos = parseCoord(p.coord);
     const x = edge + pos.c * cell;
@@ -7523,7 +7522,7 @@ function renderBuildGuide() {
   const hasMinis = models.some(m => m.kind === "mini");
   const drawn = Object.entries(draw);
   setTablePopupBody(`
-    <div><strong>${escapeHtml(grid.room_name || "The grid")}</strong>: ${grid.width} squares across by ${grid.height} down${cm ? `, about ${Math.round(grid.width * cm)} × ${Math.round(grid.height * cm)} cm` : ""}. A1 is the top-left corner, and north is up.</div>
+    <div><strong>${escapeHtml(grid.room_name || "The grid")}</strong>: ${grid.width} squares across by ${grid.height} down${cm ? `, about ${Math.round(grid.width * cm)} × ${Math.round(grid.height * cm)} cm` : ""}. <strong>X0 Y0</strong> is the ${grid.width % 2 && grid.height % 2 ? "centre" : "middle, with the spare squares on the right or at the top"}. X goes from ${grid.min_x} to ${grid.max_x} (left to right) and Y from ${grid.min_y} to ${grid.max_y} (bottom to top). North is up.</div>
     ${tooBig ? `<div class="popup-warning">This is bigger than your real grid (${settings.board_width || "?"} × ${settings.board_depth || "?"}). Build the part you need first.</div>` : ""}
     <div class="plan-wrap">${planSvg(grid, pieces)}</div>
     <div class="popup-section"><h4>Place these</h4>
@@ -7572,7 +7571,7 @@ function openPlaceModel() {
   openTablePopup("Place a model", { kind: "model-place" }, free.length ? `
     <div class="field"><label for="placeModel">Model</label><select id="placeModel">${free.map(m =>
       `<option value="${escapeHtml(m.model_id)}">${escapeHtml(m.name)} (${sizeText(m)}, ${m.count - (used[m.model_id] || 0)} left)</option>`).join("")}</select></div>
-    <div class="field"><label for="placeCoord">Its top-left square</label><input id="placeCoord" maxlength="4" autocapitalize="characters" autocomplete="off" placeholder="e.g. C4" value="${escapeHtml(selectedTileCoord || "")}" /></div>
+    <div class="field"><label for="placeCoord">Its top-left square</label><input id="placeCoord" maxlength="12" autocapitalize="characters" autocomplete="off" placeholder="e.g. X3 Y-2" value="${escapeHtml(selectedTileCoord || "")}" /></div>
     <label class="split-name"><input id="placeTurned" type="checkbox" /> Turn it sideways</label>
     <button class="primary" onclick="submitPlaceModel()">Place it</button>
     <button onclick="openBuildGuide()">Back to the guide</button>

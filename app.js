@@ -5,6 +5,7 @@ const DEFAULTS = {
   driveSubpath: "Campaigns/Descent_into_Avernus_01_Main"
 };
 
+const tvMode = new URLSearchParams(location.search).get("tv") === "1"; // this device is the shared screen
 let config = loadConfig();
 let prefs = loadPrefs();
 let currentState = null;
@@ -61,6 +62,7 @@ let worldPlaceMode = false;
 
 let dismissedStaleKey = null;
 let activeSpeakBtn = null;
+let currentReading = null;
 let availableVoices = [];
 
 let diceState = { sides: 20, count: 1, mod: 0, mode: "normal", lastFormatted: "" };
@@ -81,17 +83,21 @@ function loadPrefs() {
     autoPaintNpc: localStorage.getItem("aidm_autopaint_npc") !== "false",
     autoPaintDiscoveries: localStorage.getItem("aidm_autopaint_vis") !== "false",
     liveCoopSync: localStorage.getItem("aidm_coop_sync") !== "false",
+    npcVoices: localStorage.getItem("aidm_npc_voices") !== "false",
+    followSound: localStorage.getItem("aidm_follow_sound") === "true",
     ttsVoiceName: localStorage.getItem("aidm_voice") || "",
     ttsRate: parseFloat(localStorage.getItem("aidm_rate") || "1.0")
   };
 }
 
 function savePrefs() {
+  if (tvMode) return restartSyncLoop(); // the TV's own choices aren't this device's usual ones
   localStorage.setItem("aidm_coach", String(prefs.actionCoach));
   localStorage.setItem("aidm_autoread", String(prefs.autoReadDm));
   localStorage.setItem("aidm_autopaint_npc", String(prefs.autoPaintNpc));
   localStorage.setItem("aidm_autopaint_vis", String(prefs.autoPaintDiscoveries));
   localStorage.setItem("aidm_coop_sync", String(prefs.liveCoopSync));
+  localStorage.setItem("aidm_npc_voices", String(prefs.npcVoices));
   localStorage.setItem("aidm_voice", prefs.ttsVoiceName);
   localStorage.setItem("aidm_rate", String(prefs.ttsRate));
   updateCoachUi();
@@ -104,6 +110,7 @@ function _speakerStorageKey() {
 
 // The saved choice wins: before the first sync the dropdown only holds "Party"
 function getActiveSpeaker() {
+  if (tvMode) return "Party";
   const sel = document.getElementById("speakerSelect");
   return localStorage.getItem(_speakerStorageKey()) || (sel ? sel.value : "") || "Party";
 }
@@ -255,6 +262,8 @@ function onSpeakerChange() {
     currentState.offers = (currentState.offers || []).filter(o => !o.visible_to.length);
     currentState.bargains = [];
     currentState.consequences = (currentState.consequences || []).filter(c => !c.is_private);
+    currentState.letters = (currentState.letters || []).filter(l => !l.is_private);
+    renderLetters(currentState.letters);
     renderOpenOffers(currentState.offers);
     renderLore(currentState);
   }
@@ -419,6 +428,7 @@ function updateCoopBusyBanner(isBusy, busyBy) {
       bar.classList.remove("active");
     }
   }
+  if (tvMode) document.getElementById("tvBusy").textContent = remoteDmBusy ? "🎲 The Dungeon Master is thinking..." : "";
   if (sendBtn && !localTurnInFlight) {
     sendBtn.disabled = remoteDmBusy;
   }
@@ -478,6 +488,7 @@ async function pollCoopSync(forceFull = false) {
 
       lastSyncVersion = Number(res.sync_version || 0);
       applyState(res.state);
+      if (tvMode) renderTvWords(res.recent_messages);
       checkStaleSession(res.state.session_meta);
 
       if (prevSession && nextSession > prevSession) {
@@ -652,6 +663,7 @@ async function openSettings() {
   document.getElementById("cfgCoopSync").checked = prefs.liveCoopSync;
   document.getElementById("cfgCoach").checked = prefs.actionCoach;
   document.getElementById("cfgAutoRead").checked = prefs.autoReadDm;
+  document.getElementById("cfgNpcVoices").checked = prefs.npcVoices;
   document.getElementById("cfgAutoPaintNpc").checked = prefs.autoPaintNpc;
   document.getElementById("cfgAutoPaintVis").checked = prefs.autoPaintDiscoveries;
   document.getElementById("cfgRate").value = String(prefs.ttsRate);
@@ -768,6 +780,7 @@ function clearCampaignCaches() {
   dismissedStaleKey = null;
   whisperMode = false;
   clearStage17();
+  clearStage18();
   clearGridOverlay(false);
   updateWhisperUi();
   closeCharacterSheet();
@@ -814,6 +827,7 @@ async function saveSettings(event) {
   prefs.liveCoopSync = document.getElementById("cfgCoopSync").checked;
   prefs.actionCoach = document.getElementById("cfgCoach").checked;
   prefs.autoReadDm = document.getElementById("cfgAutoRead").checked;
+  prefs.npcVoices = document.getElementById("cfgNpcVoices").checked;
   prefs.autoPaintNpc = document.getElementById("cfgAutoPaintNpc").checked;
   prefs.autoPaintDiscoveries = document.getElementById("cfgAutoPaintVis").checked;
   prefs.ttsVoiceName = document.getElementById("cfgVoice").value;
@@ -885,6 +899,7 @@ function splitSpeechChunks(text, maxLen = 220) {
 }
 
 function stopSpeech() {
+  currentReading = null;
   if ("speechSynthesis" in window) {
     window.speechSynthesis.cancel();
   }
@@ -904,34 +919,35 @@ function speakText(rawText, btnEl = null) {
     stopSpeech();
     return;
   }
+  speakParts(speechParts(rawText), btnEl);
+}
+
+// parts: [{ text, voice, pitch, rate }], read one after another
+function speakParts(parts, btnEl = null) {
   stopSpeech();
-
-  const clean = cleanTextForSpeech(rawText);
-  if (!clean) return;
-
-  const chunks = splitSpeechChunks(clean);
-  const voice = availableVoices.find(v => v.name === prefs.ttsVoiceName)
-    || availableVoices.find(v => v.lang.toLowerCase().startsWith("en-gb"))
-    || availableVoices.find(v => v.lang.toLowerCase().startsWith("en"))
-    || null;
-
+  if (!parts.length) return;
   if (btnEl) {
     activeSpeakBtn = btnEl;
     btnEl.textContent = "⏹ Stop";
     btnEl.classList.add("active-toggle");
   }
 
+  // Stopping an old reading reports an error a moment later, which mustn't stop the new one
+  const reading = currentReading = {};
   let idx = 0;
   const speakNext = () => {
-    if (idx >= chunks.length) {
+    if (reading !== currentReading) return;
+    if (idx >= parts.length) {
       stopSpeech();
       return;
     }
-    const u = new SpeechSynthesisUtterance(chunks[idx++]);
-    if (voice) u.voice = voice;
-    u.rate = prefs.ttsRate || 1.0;
+    const part = parts[idx++];
+    const u = new SpeechSynthesisUtterance(part.text);
+    if (part.voice) u.voice = part.voice;
+    u.pitch = part.pitch;
+    u.rate = part.rate;
     u.onend = speakNext;
-    u.onerror = () => stopSpeech();
+    u.onerror = () => { if (reading === currentReading) stopSpeech(); };
     window.speechSynthesis.speak(u);
   };
   speakNext();
@@ -949,7 +965,7 @@ function testTtsVoice() {
 
 function checkStaleSession(sessionMeta) {
   if (!sessionMeta || !sessionMeta.started_at || !sessionMeta.message_count) return;
-  if (currentState?.campaign?.archived) return;
+  if (tvMode || currentState?.campaign?.archived) return;
   const startedDate = new Date(sessionMeta.started_at);
   const now = new Date();
   const sameDay =
@@ -1056,6 +1072,7 @@ function applyState(state) {
   }
   refreshStage14(state);
   refreshStage17(state);
+  refreshStage18(state);
 }
 
 function renderCombatBar(combat) {
@@ -1632,6 +1649,8 @@ function renderNpcDossier(n) {
       </div>
     </div>
 
+    ${npcVoiceHtml(n)}
+
     <div class="sheet-section">
       <h4>Short Description</h4>
       <div style="font-size:0.87rem;">${escapeHtml(n.short_description || "No description logged yet.")}</div>
@@ -2060,7 +2079,7 @@ async function endSession(skipConfirm = false) {
       feed.scrollTop = feed.scrollHeight;
     }
 
-    showToast(`Archived Session ${data.archived_session}: "${data.session_title}"!${data.world_turn_error ? ` ${data.world_turn_error}` : ""}`, 5500);
+    showToast(`Archived Session ${data.archived_session}: "${data.session_title}"!${data.letter_sent ? " Someone has a message waiting." : ""}${data.world_turn_error ? ` ${data.world_turn_error}` : ""}`, 5500);
     return true;
   } catch (e) {
     showToast(`Archive failed: ${e.message}`, 5000);
@@ -3849,7 +3868,7 @@ async function sendConcentration(charId, body) {
 
 // Pops up on the device playing that character, or on a shared device set to "Party"
 function maybeAskConcentrationSave() {
-  if (tablePopup) return;
+  if (tvMode || tablePopup) return;
   const speaker = getActiveSpeaker();
   for (const c of currentState?.characters || []) {
     if (speaker !== "Party" && speaker !== c.name) continue;
@@ -4489,6 +4508,7 @@ function openAmbience() {
   openTablePopup("🎵 Ambience", { kind: "ambience" }, `
     <div class="popup-note">Plays on this device only. On a video call, use headphones so your microphone doesn't pick it up.</div>
     <div class="choice-grid" id="ambienceChoices"></div>
+    <div class="popup-section" id="storySounds"></div>
     <div class="field"><label for="ambienceVol">Volume</label>
       <input id="ambienceVol" type="range" min="0" max="1" step="0.05" value="${ambience.volume}" oninput="setAmbienceVolume(this.value)" style="padding:0;" /></div>
     <button onclick="stopAmbience()">Stop all</button>
@@ -4501,6 +4521,8 @@ function updateAmbienceUi() {
   const grid = document.getElementById("ambienceChoices");
   if (grid) grid.innerHTML = Object.entries(AMBIENCE_LAYERS).map(([id, l]) =>
     `<button class="${ambience.layers[id] ? "emerald" : ""}" aria-pressed="${Boolean(ambience.layers[id])}" onclick="toggleAmbience('${id}')">${l.name}</button>`).join("");
+  const story = document.getElementById("storySounds");
+  if (story) story.innerHTML = storySoundsHtml();
   document.getElementById("btnAmbience").classList.toggle("emerald", Object.keys(ambience.layers).length > 0);
 }
 
@@ -4515,6 +4537,8 @@ function toggleAmbience(id) {
     if (!Object.keys(ambience.layers).length) stopAmbience();
     return updateAmbienceUi();
   }
+  const build = ambienceBuilder(id);
+  if (!build) return;
   const Ctx = window.AudioContext || window.webkitAudioContext;
   if (!Ctx) return showToast("This browser can't play ambience.");
   setAudioSession("ambient");
@@ -4533,7 +4557,7 @@ function toggleAmbience(id) {
   out.gain.linearRampToValueAtTime(1, ambience.ctx.currentTime + 1.5);
   out.connect(ambience.master);
   const layer = { out, sources: [], tick: null, next: ambience.ctx.currentTime + 0.2 };
-  AMBIENCE_LAYERS[id].build(layer);
+  build(layer);
   ambience.layers[id] = layer;
   if (!ambience.timer) ambience.timer = setInterval(tickAmbience, 400);
   tickAmbience();
@@ -5345,7 +5369,7 @@ function announceBosses(bosses) {
   });
 }
 
-function showMoment({ artId, title, sub, text, seconds = 0 }) {
+function showMoment({ artId, title, sub, text, seconds = tvMode ? 14 : 0 }) {
   const el = document.getElementById("bossMoment");
   clearTimeout(momentTimer);
   el.dataset.artId = artId || "";
@@ -5680,7 +5704,761 @@ function saveFightDifficulty(level) {
   });
 }
 
+/* --------------------------------------------------------------------------
+   Stage 18: NPC Voices, Letters, "What Do We Know?", Soundscapes & TV Screen
+-------------------------------------------------------------------------- */
+
+function refreshStage18(state) {
+  renderLetters(state.letters || []);
+  maybeShowLetter(state.letters || []);
+  followStorySound();
+  if (tablePopup?.kind === "tv") renderTvRemote();
+  if (tablePopup?.kind === "ambience") updateAmbienceUi();
+  if (tvMode) renderTv();
+}
+
+function clearStage18() {
+  lettersOffered.clear();
+  Object.keys(ambience.layers).filter(id => id.startsWith("story:")).forEach(stopAmbienceLayer);
+  ambience.following = "";
+  updateAmbienceUi();
+  tvShown = "";
+}
+
+/* ---- NPC voices ---- */
+
+const VOICE_PARTS = {
+  tone: ["Voice", [["", "Either"], ["feminine", "Feminine"], ["masculine", "Masculine"]]],
+  pitch: ["Pitch", [["", "Normal"], ["deep", "Deep"], ["high", "High"]]],
+  pace: ["Pace", [["", "Normal"], ["slow", "Slow"], ["quick", "Quick"]]]
+};
+// Devices don't say which of their voices are which, so this goes by the names Apple, Google and Microsoft use
+const FEMININE_VOICES = /female|kate|serena|martha|catherine|karen|moira|tessa|samantha|nicky|fiona|flo\b|sandy|shelley|grandma|kathy|stephanie|allison|ava\b|susan|victoria|zoe|hazel|libby|sonia|maisie|zira|aria|jenny|michelle|natasha|clara|emily|isha|veena|joelle|noelle/i;
+const MASCULINE_VOICES = /\bmale|daniel|arthur|gordon|oliver|fred\b|rishi|aaron|reed|rocko|eddy|grandpa|martin|george|ryan|thomas|david|mark\b|guy\b|christopher|eric|james|william|liam|alex\b|tom\b|nathan|evan|lee\b|jamie/i;
+const NOVELTY_VOICES = /albert|bad news|bahh|bells|boing|bubbles|cellos|good news|jester|organ|superstar|trinoids|whisper|wobble|zarvox|junior|ralph/i;
+
+function narratorVoice() {
+  return availableVoices.find(v => v.name === prefs.ttsVoiceName)
+    || availableVoices.find(v => v.lang.toLowerCase().startsWith("en-gb"))
+    || availableVoices.find(v => v.lang.toLowerCase().startsWith("en"))
+    || null;
+}
+
+function _nameNumber(name) {
+  let n = 7;
+  for (const ch of String(name).toLowerCase()) n = (n * 31 + ch.codePointAt(0)) >>> 0;
+  return n;
+}
+
+// The same name always gets the same voice on this device. Pitch and pace set apart those who have to share one.
+function voiceFor(name, wanted = {}) {
+  const number = _nameNumber(name);
+  const narrator = narratorVoice();
+  const usable = availableVoices.filter(v => v.lang.toLowerCase().startsWith("en") && !NOVELTY_VOICES.test(v.name) && v !== narrator);
+  const isRight = { feminine: v => FEMININE_VOICES.test(v.name), masculine: v => MASCULINE_VOICES.test(v.name) && !/female/i.test(v.name) }[wanted.tone];
+  const matching = isRight ? usable.filter(isRight) : usable;
+  const british = matching.filter(v => /^en[-_](gb|ie|scotland)/i.test(v.lang));
+  const pool = british.length > 2 ? british : matching;
+  let pitch = 0.92 + (number % 5) * 0.04;
+  if (isRight && !matching.length) pitch *= wanted.tone === "feminine" ? 1.25 : 0.8;
+  if (wanted.pitch === "deep") pitch *= 0.72;
+  if (wanted.pitch === "high") pitch *= 1.35;
+  return {
+    voice: pool.length ? pool[(number >>> 3) % pool.length] : narrator,
+    pitch: Math.max(0.4, Math.min(1.8, pitch)),
+    rate: (prefs.ttsRate || 1) * ({ slow: 0.84, quick: 1.16 }[wanted.pace] || 1)
+  };
+}
+
+// The DM writes an NPC's words as **Name:** "...", in a paragraph of their own
+function speechParts(raw) {
+  const plain = { voice: narratorVoice(), pitch: 1, rate: prefs.ttsRate || 1 };
+  const parts = [];
+  const say = (text, how) => {
+    const clean = cleanTextForSpeech(text);
+    if (/[\p{L}\p{N}]/u.test(clean)) splitSpeechChunks(clean).forEach(chunk => parts.push({ ...how, text: chunk }));
+  };
+  const text = String(raw || "").replace(/\*\*AVAILABLE[\s\S]*$/i, "");
+  if (!prefs.npcVoices) {
+    say(text, plain);
+    return parts;
+  }
+  let narration = "";
+  text.split(/\n+/).forEach(line => {
+    const match = /^\s*\*\*([^*]{1,60}?):?\*\*\s*:?\s*(.*["“].*)$/.exec(line);
+    if (!match) {
+      narration += `${line}\n`;
+      return;
+    }
+    say(narration, plain);
+    narration = "";
+    const name = match[1].trim();
+    const npc = (currentState?.npcs || []).find(n => sameName(n.name, name));
+    const theirs = voiceFor(npc?.name || name, npc?.voice || {});
+    // Inside the quotes is the NPC. Anything between them, such as "she says, smiling", is the narrator.
+    match[2].split(/(["“][^"”]*["”]?)/).forEach(bit => say(bit, /^["“]/.test(bit) ? theirs : plain));
+  });
+  say(narration, plain);
+  return parts;
+}
+
+function npcVoiceHtml(n) {
+  const id = escapeHtml(n.npc_id || n.entity_id);
+  const voice = n.voice || {};
+  return `
+    <div class="sheet-section">
+      <div class="row-wrap between">
+        <h4 style="border:none; padding:0;">Read-Aloud Voice</h4>
+        <button class="xs" data-npc="${id}" onclick="testNpcVoice(this.dataset.npc)">🔊 Test</button>
+      </div>
+      <div class="number-grid">${Object.entries(VOICE_PARTS).map(([part, [label, choices]]) => `
+        <div class="field"><label for="npcVoice_${part}">${label}</label>
+          <select id="npcVoice_${part}" data-npc="${id}" onchange="saveNpcVoice(this.dataset.npc)">${choices.map(([value, text]) =>
+            `<option value="${value}" ${value === (voice[part] || "") ? "selected" : ""}>${text}</option>`).join("")}</select></div>`).join("")}
+      </div>
+    </div>`;
+}
+
+function saveNpcVoice(npcId) {
+  const voice = Object.fromEntries(Object.keys(VOICE_PARTS).map(part => [part, document.getElementById(`npcVoice_${part}`).value]));
+  return patchNpcRecord(npcId, { voice });
+}
+
+function testNpcVoice(npcId) {
+  const npc = (currentState?.npcs || []).find(n => (n.npc_id || n.entity_id) === npcId);
+  if (!npc) return;
+  speakParts([{ ...voiceFor(npc.name, npc.voice || {}), text: `I am ${npc.name}. Choose your next words with care.` }]);
+}
+
+/* ---- Letters, dreams & omens ---- */
+
+const LETTER_KINDS = {
+  letter: ["✉️", "A letter"], dream: ["🌙", "A dream"], omen: ["🕯", "An omen"], message: ["💬", "A message"]
+};
+const lettersOffered = new Set(); // asked about once each time the app is opened
+
+function isMyLetter(l) {
+  return sameName(l.char_name, getActiveSpeaker());
+}
+
+function renderLetters(letters) {
+  document.getElementById("letterSection").style.display = letters.length ? "" : "none";
+  document.getElementById("letterList").innerHTML = letters.map(l => {
+    const [icon, label] = LETTER_KINDS[l.kind] || LETTER_KINDS.letter;
+    const unread = isMyLetter(l) && !l.read_at;
+    return `
+      <div class="card thread-card${l.is_private ? " private" : ""}">
+        <div class="row-wrap between">
+          <strong>${icon} ${escapeHtml(l.title)}${privateBadge(l.is_private)}</strong>
+          ${unread ? `<span class="badge gold">New</span>` : ""}
+        </div>
+        <div class="meta-line">${escapeHtml([`${label} to ${l.char_name}`, `Session ${l.deliver_session}`].join(" • "))}</div>
+        <button class="sm" data-letter="${escapeHtml(l.letter_id)}" onclick="openLetter(this.dataset.letter)">Open</button>
+      </div>`;
+  }).join("");
+}
+
+function maybeShowLetter(letters) {
+  if (tvMode || tablePopup || document.querySelector(".modal-backdrop.open")) return;
+  const letter = letters.find(l => isMyLetter(l) && !l.read_at && !lettersOffered.has(l.letter_id));
+  if (!letter) return;
+  lettersOffered.add(letter.letter_id);
+  const [icon, label] = LETTER_KINDS[letter.kind] || LETTER_KINDS.letter;
+  // It doesn't open by itself, in case someone else is looking at this screen
+  openTablePopup(`${icon} ${label} for ${letter.char_name}`, { kind: "letter-arrived" }, `
+    <div>Something has reached ${escapeHtml(letter.char_name)}. Only you can read it, so open it when nobody is looking over your shoulder.</div>
+    <button class="gold" data-letter="${escapeHtml(letter.letter_id)}" onclick="openLetter(this.dataset.letter)">Open it</button>
+    <button onclick="closeTablePopup()">Later</button>
+    <div class="popup-note">It's kept in Lore, under Threads.</div>
+  `);
+}
+
+function openLetter(letterId) {
+  const l = (currentState?.letters || []).find(x => x.letter_id === letterId);
+  if (!l) return showToast("That message is gone.");
+  const [icon, label] = LETTER_KINDS[l.kind] || LETTER_KINDS.letter;
+  const canAct = isMyLetter(l) && !currentState?.campaign?.archived;
+  openTablePopup(`${icon} ${l.title}`, { kind: "letter", letterId }, `
+    <div class="letter-page ${escapeHtml(l.kind)}">
+      ${escapeHtml(l.text).split(/\n+/).map(p => `<p>${p}</p>`).join("")}
+      ${l.sender ? `<p class="letter-sender">${escapeHtml(l.sender)}</p>` : ""}
+    </div>
+    <div class="popup-note">${label} to ${escapeHtml(l.char_name)}. ${l.shared ? "Shared with the party." : "Only you can see this."}</div>
+    ${canAct ? `<div class="row-wrap">
+      <button class="private-btn" onclick="whisperAboutLetter()">🤫 Whisper to the DM about it</button>
+      ${l.shared ? "" : `<button onclick="askShareLetter()">Show the party...</button>`}
+    </div>` : ""}
+  `);
+  if (canAct && !l.read_at) {
+    apiFetch(campaignPath(`/letters/${encodeURIComponent(letterId)}/read${viewerQuery()}`), "POST")
+      .then(read => { l.read_at = read.read_at; renderLetters(currentState?.letters || []); })
+      .catch(() => { /* it stays marked as new */ });
+  }
+}
+
+function whisperAboutLetter() {
+  const l = (currentState?.letters || []).find(x => x.letter_id === tablePopup.letterId);
+  if (l) whisperPrompt(`About ${l.kind === "letter" ? "the" : "my"} ${l.kind} "${l.title}": `);
+}
+
+function askShareLetter() {
+  const l = (currentState?.letters || []).find(x => x.letter_id === tablePopup.letterId);
+  if (!l) return;
+  openTablePopup("Show the party?", { kind: "letter-share", letterId: l.letter_id }, `
+    <div>Everyone will be able to read "${escapeHtml(l.title)}". You can't take it back.</div>
+    <button class="gold" onclick="shareLetter()">Show everyone</button>
+    <button data-letter="${escapeHtml(l.letter_id)}" onclick="openLetter(this.dataset.letter)">Keep it private</button>
+  `);
+}
+
+async function shareLetter() {
+  const id = tablePopup.letterId;
+  const done = await runTableAction(() => apiFetch(campaignPath(`/letters/${encodeURIComponent(id)}/share${viewerQuery()}`), "POST"));
+  if (done) openLetter(id);
+}
+
+/* ---- What do we know about...? ---- */
+
+const KNOW_KINDS = {
+  npc: "🎭 Person", quest: "📜 Quest", promise: "🤝 Promise", grudge: "💢 Grudge", choice: "⚖️ Choice", debt: "💰 Debt",
+  rumour: "👂 Rumour", contract: "🔥 Your contract", letter: "✉️ Letter", dream: "🌙 Dream", omen: "🕯 Omen", message: "💬 Message",
+  picture: "🖼 Picture", place: "📍 Place", story: "📖 Story so far", recap: "📖 Recap", chat: "💬 At the table"
+};
+
+function openKnow(query = "") {
+  openTablePopup("🔎 What do we know about...?", { kind: "know", query: "" }, `
+    <form class="row-wrap" onsubmit="event.preventDefault(); searchKnown()">
+      <input id="knowQuery" value="${escapeHtml(query)}" placeholder="A person, place or thing" enterkeyhint="search" style="flex:1; min-width:150px;" />
+      <button class="gold">Search</button>
+    </form>
+    <div id="knowResults"><div class="popup-note">Searches everything ${escapeHtml(getActiveSpeaker() === "Party" ? "the party" : getActiveSpeaker())} has been told, in every session. It never looks in the adventure book.</div></div>
+  `);
+  if (query.trim()) searchKnown();
+  else document.getElementById("knowQuery").focus();
+}
+
+function openKnowFromLore(event) {
+  event.preventDefault();
+  const box = document.getElementById("loreKnowQuery");
+  openKnow(box.value);
+  box.value = "";
+}
+
+// Only shows a reply if the same person is still looking at the same search
+async function _askKnown(query, work) {
+  const popup = tablePopup;
+  const viewer = getActiveSpeaker();
+  popup.query = query;
+  try {
+    const res = await work();
+    return tablePopup === popup && popup.query === query && viewer === getActiveSpeaker() ? res : null;
+  } catch (e) {
+    if (tablePopup === popup && popup.query === query) document.getElementById("knowResults").innerHTML = `<div class="popup-note">${escapeHtml(e.message)}</div>`;
+    return null;
+  }
+}
+
+function markWords(text, query) {
+  const words = [...new Set(query.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || [])]
+    .filter(w => !/^(the|and|who|what|where|when|why|how|does|did|know|about|are|was|were|for|with|our|has|have)$/.test(w));
+  if (!words.length) return escapeHtml(text);
+  return String(text).split(new RegExp(`(${words.join("|")})`, "gi"))
+    .map((bit, i) => i % 2 ? `<mark>${escapeHtml(bit)}</mark>` : escapeHtml(bit)).join("");
+}
+
+async function searchKnown() {
+  const query = document.getElementById("knowQuery").value.trim();
+  if (!query) return;
+  document.getElementById("knowQuery").blur();
+  document.getElementById("knowResults").innerHTML = `<div class="popup-note">Looking through your notes...</div>`;
+  const found = await _askKnown(query, () => apiFetch(campaignPath(`/know${viewerQuery()}&q=${encodeURIComponent(query)}`)));
+  if (!found) return;
+  document.getElementById("knowResults").innerHTML = found.results.length ? `
+    <div id="knowAnswer"><button class="gold" onclick="sumUpKnown()">✨ Sum it up</button></div>
+    ${found.results.map(r => `
+      <div class="know-result${r.is_private ? " private" : ""}">
+        <div class="row-wrap between">
+          <strong>${escapeHtml(r.title)}${privateBadge(r.is_private)}</strong>
+          <span class="badge">${KNOW_KINDS[r.kind] || escapeHtml(r.kind)}${r.session && !["chat", "recap"].includes(r.kind) ? ` • S${Number(r.session)}` : ""}</span>
+        </div>
+        ${r.text ? `<div class="thread-text">${markWords(r.text.replace(/\*\*|^#+ /g, ""), query)}</div>` : ""}
+        ${r.kind === "npc" ? `<button class="sm" data-npc="${escapeHtml(r.id)}" onclick="closeTablePopup(); openNpcDossier(this.dataset.npc)">Open dossier</button>` : ""}
+        ${r.kind === "picture" ? `<button class="sm" data-art="${escapeHtml(r.id)}" onclick="openGalleryArt(this.dataset.art)">Look at it</button>` : ""}
+      </div>`).join("")}
+    ${found.more ? `<div class="popup-note">And ${found.more} more. Add another word to narrow it down.</div>` : ""}`
+    : `<div class="popup-note">Nothing about that has come up yet. Try a different name or spelling.</div>`;
+}
+
+async function sumUpKnown() {
+  const query = tablePopup.query;
+  document.getElementById("knowAnswer").innerHTML = `<div class="popup-note">Reading your notes...</div>`;
+  const found = await _askKnown(query, () => apiFetch(campaignPath(`/know/ask${viewerQuery()}`), "POST", { query }));
+  const box = document.getElementById("knowAnswer");
+  if (found && box) box.innerHTML = `<div class="know-answer">${renderMarkdown(found.answer)}</div>`;
+}
+
+/* ---- Soundscapes made for this story ---- */
+
+const SOUND_TONE = { low: 0.6, mid: 1, high: 1.65 };
+const SOUND_PACE = { slow: 0.55, normal: 1, fast: 1.7 };
+
+function playTone(out, at, freq, seconds, loud, { type = "sine", to = freq, attack = 0.01 } = {}) {
+  const osc = ambience.ctx.createOscillator();
+  const g = ambience.ctx.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, at);
+  osc.frequency.exponentialRampToValueAtTime(to, at + seconds);
+  g.gain.setValueAtTime(0.0001, at);
+  g.gain.exponentialRampToValueAtTime(loud, at + attack);
+  g.gain.exponentialRampToValueAtTime(0.0001, at + seconds);
+  osc.connect(g).connect(out);
+  osc.start(at);
+  osc.stop(at + seconds + 0.05);
+}
+
+function addHum(part, freq, gain, type = "sawtooth", cutoff = 260) {
+  const osc = ambience.ctx.createOscillator();
+  const filter = ambience.ctx.createBiquadFilter();
+  const g = ambience.ctx.createGain();
+  osc.type = type;
+  osc.frequency.value = freq;
+  filter.frequency.value = cutoff;
+  g.gain.value = gain;
+  osc.connect(filter).connect(g).connect(part.out);
+  osc.start();
+  part.sources.push(osc);
+  return g;
+}
+
+// Each builds one sound. t is how high it is, p how quick. A returned function plays one event and says how long to wait.
+// The DM picks from these by name, so keep the names the same as SOUNDS in the backend's table_engine.py.
+const SOUND_BLOCKS = {
+  wind(part, t, p) {
+    const n = addNoise(part, "brown", "bandpass", 340 * t, 1.4, 1.2);
+    addWobble(part, n.filter.frequency, 0.08 * p, 150 * t);
+    addWobble(part, n.g.gain, 0.11 * p, 0.6);
+  },
+  howl(part, t, p) {
+    const n = addNoise(part, "white", "bandpass", 640 * t, 16, 1.1);
+    addWobble(part, n.filter.frequency, 0.06 * p, 220 * t);
+    addWobble(part, n.g.gain, 0.09 * p, 0.8);
+  },
+  water(part, t, p) {
+    const n = addNoise(part, "white", "bandpass", 900 * t, 0.8, 0.22);
+    addWobble(part, n.filter.frequency, 0.5 * p, 260 * t);
+    addNoise(part, "brown", "lowpass", 300 * t, 0.4, 0.5);
+    return at => { const f = (420 + Math.random() * 500) * t; playTone(part.out, at, f, 0.09, 0.09, { to: f * 1.5 }); return (0.05 + Math.random() * 0.35) / p; };
+  },
+  waves(part, t, p) {
+    const n = addNoise(part, "white", "lowpass", 900 * t, 0.3, 0.2);
+    addWobble(part, n.g.gain, 0.11 * p, 0.17);
+    addWobble(part, n.filter.frequency, 0.11 * p, 550 * t);
+    addNoise(part, "brown", "lowpass", 160 * t, 0.4, 0.6);
+  },
+  drips: (part, t, p) => at => {
+    const f = (900 + Math.random() * 900) * t;
+    playTone(part.out, at, f, 0.16, 0.35, { to: f * 0.6 });
+    playTone(part.out, at + 0.19, f, 0.2, 0.09, { to: f * 0.6 }); // the echo
+    return (0.5 + Math.random() * 3) / p;
+  },
+  rain(part, t, p) {
+    addNoise(part, "white", "bandpass", 3000 * t, 0.4, 0.17);
+    addNoise(part, "brown", "highpass", 260 * t, 0.3, 0.45);
+    return at => { playCrackle(part, at, 2400 * t, 6000 * t, 0.25); return (0.02 + Math.random() * 0.12) / p; };
+  },
+  thunder: (part, t, p) => at => {
+    const src = ambience.ctx.createBufferSource();
+    const filter = ambience.ctx.createBiquadFilter();
+    const g = ambience.ctx.createGain();
+    src.buffer = ambience.noise.brown;
+    filter.frequency.setValueAtTime(420 * t, at);
+    filter.frequency.exponentialRampToValueAtTime(70 * t, at + 4);
+    g.gain.setValueAtTime(0.0001, at);
+    g.gain.exponentialRampToValueAtTime(0.9 + Math.random() * 0.8, at + 0.12 + Math.random() * 0.5);
+    g.gain.exponentialRampToValueAtTime(0.0001, at + 4.5);
+    src.connect(filter).connect(g).connect(part.out);
+    src.start(at, Math.random() * 1.2, 4.6);
+    return (9 + Math.random() * 22) / p;
+  },
+  fire(part, t, p) {
+    addNoise(part, "brown", "lowpass", 230 * t, 0.5, 0.5);
+    return at => { playCrackle(part, at, 1000 * t, 4200 * t, 0.9); return (0.05 + Math.random() ** 2 * 0.9) / p; };
+  },
+  rumble(part, t, p) {
+    const n = addNoise(part, "brown", "lowpass", 95 * t, 0.7, 1.5);
+    addWobble(part, n.g.gain, 0.13 * p, 0.7);
+  },
+  drone(part, t, p) {
+    [55, 82.4, 110.6].forEach((f, i) => addWobble(part, addHum(part, f * t, 0.12).gain, (0.05 + i * 0.023) * p, 0.07));
+  },
+  birds: (part, t, p) => at => {
+    const f = (2100 + Math.random() * 1500) * t;
+    const notes = 2 + Math.floor(Math.random() * 4);
+    for (let i = 0; i < notes; i++) playTone(part.out, at + i * 0.13 / p, f * (1 + Math.random() * 0.2), 0.1, 0.3, { to: f * (0.8 + Math.random() * 0.5) });
+    return (1 + Math.random() * 4) / p;
+  },
+  insects(part, t, p) {
+    const g = addHum(part, 4100 * t, 0.02, "triangle", 9000);
+    addWobble(part, g.gain, 13 * p, 0.02);
+    return at => { for (let i = 0; i < 4; i++) playTone(part.out, at + i * 0.055, 4600 * t, 0.04, 0.12); return (0.5 + Math.random() * 1.2) / p; };
+  },
+  crowd(part, t, p) {
+    [380, 620, 900].forEach((f, i) => {
+      const n = addNoise(part, "brown", "bandpass", f * t, 2, 0.7 - i * 0.15);
+      addWobble(part, n.g.gain, (0.31 + i * 0.27) * p, 0.35 - i * 0.08);
+      addWobble(part, n.filter.frequency, (0.7 + i * 0.4) * p, 90 * t);
+    });
+  },
+  bells: (part, t, p) => at => {
+    [1, 2.01, 2.76, 5.4].forEach((k, i) => playTone(part.out, at, 262 * t * k, 4.5 / (i + 1), 0.3 / (i + 1)));
+    return (4 + Math.random() * 6) / p;
+  },
+  chains: (part, t, p) => at => {
+    for (let i = 0, n = 4 + Math.floor(Math.random() * 6); i < n; i++) {
+      const when = at + i * (0.05 + Math.random() * 0.05);
+      playCrackle(part, when, 2600 * t, 5200 * t, 2);
+      playTone(part.out, when, (1700 + Math.random() * 1500) * t, 0.12, 0.2, { type: "triangle" });
+    }
+    return (2.5 + Math.random() * 6) / p;
+  },
+  whispers(part, t, p) {
+    [2300, 3400].forEach((f, i) => {
+      const n = addNoise(part, "white", "bandpass", f * t, 5, 0.2);
+      addWobble(part, n.g.gain, (2.3 + i * 1.4) * p, 0.17);
+      addWobble(part, n.filter.frequency, (0.9 + i * 0.7) * p, 700 * t);
+    });
+  },
+  heartbeat: (part, t, p) => at => {
+    playTone(part.out, at, 62 * t, 0.2, 0.9, { to: 40 * t });
+    playTone(part.out, at + 0.27 / p, 54 * t, 0.22, 0.65, { to: 36 * t });
+    return 1.15 / p;
+  },
+  machinery(part, t, p) {
+    addWobble(part, addHum(part, 46 * t, 0.2, "square", 190).gain, 3.1 * p, 0.1);
+    return at => { playCrackle(part, at, 500 * t, 1100 * t, 1.1); playTone(part.out, at, 95 * t, 0.13, 0.5, { to: 50 * t }); return 0.62 / p; };
+  },
+  footsteps: (part, t, p) => at => {
+    playTone(part.out, at, 85 * t, 0.11, 0.55, { to: 45 * t });
+    playCrackle(part, at, 300 * t, 900 * t, 0.6);
+    return (0.58 + Math.random() * 0.06) / p;
+  },
+  drums: (part, t, p) => {
+    let step = 0;
+    return at => {
+      const hit = [1, 0, 0.5, 0, 0.8, 0, 0.5, 0.4][step++ % 8];
+      if (hit) playTone(part.out, at, (hit > 0.7 ? 120 : 170) * t, 0.4, hit * 0.9, { to: (hit > 0.7 ? 46 : 80) * t });
+      return 0.3 / p;
+    };
+  },
+  choir(part, t, p) {
+    [220, 277.2, 329.6].forEach((f, i) => {
+      const g = addHum(part, f * t * (1 + i * 0.002), 0.07, "sawtooth", 750 * t);
+      addWobble(part, g.gain, (0.07 + i * 0.03) * p, 0.05);
+    });
+  }
+};
+
+function buildSoundscape(layer, blocks) {
+  const now = ambience.ctx.currentTime + 0.2;
+  const events = [];
+  blocks.forEach(b => {
+    if (!SOUND_BLOCKS[b.sound]) return; // from a newer version of the DM than this page
+    const out = ambience.ctx.createGain();
+    out.gain.value = b.volume / 60;
+    out.connect(layer.out);
+    const play = SOUND_BLOCKS[b.sound]({ out, sources: layer.sources }, SOUND_TONE[b.tone] || 1, SOUND_PACE[b.pace] || 1);
+    if (play) events.push({ play, next: now + Math.random() * 1.5 });
+  });
+  layer.tick = at => {
+    events.forEach(e => {
+      if (e.next < at - 2) e.next = at; // the tab was asleep
+      while (e.next < at + 0.25) e.next += e.play(e.next);
+    });
+    return 0.25;
+  };
+}
+
+function storySound(id) {
+  return (currentState?.soundscapes || []).find(s => `story:${s.sound_id}` === id);
+}
+
+function ambienceBuilder(id) {
+  if (AMBIENCE_LAYERS[id]) return AMBIENCE_LAYERS[id].build;
+  const sound = storySound(id);
+  return sound ? layer => buildSoundscape(layer, sound.layers) : null;
+}
+
+function storySoundsHtml() {
+  const sounds = currentState?.soundscapes || [];
+  const now = currentState?.soundscape || {};
+  return `
+    <label class="toggle-row"><span><strong>Follow the story</strong><br />Changes by itself when the party reaches a new kind of place</span>
+      <input type="checkbox" ${prefs.followSound ? "checked" : ""} onchange="setFollowSound(this.checked)" /></label>
+    ${sounds.length ? `<div class="popup-note">Made for this campaign${now.name ? `. The party is at: ${escapeHtml(now.name)}` : ""}</div>
+      <div class="choice-grid">${sounds.map(s => {
+        const id = `story:${s.sound_id}`;
+        return `<button class="${ambience.layers[id] ? "emerald" : ""}" aria-pressed="${Boolean(ambience.layers[id])}" data-sound="${escapeHtml(id)}" onclick="toggleAmbience(this.dataset.sound)">${s.sound_id === now.sound_id ? "📍 " : ""}${escapeHtml(s.name)}</button>`;
+      }).join("")}</div>
+      ${currentState?.campaign?.archived ? "" : `<button class="sm" onclick="openRemoveSound()">Remove one...</button>`}`
+    : `<div class="popup-note">The DM makes a new sound for each new kind of place you reach. They'll be listed here.</div>`}`;
+}
+
+function setFollowSound(on) {
+  prefs.followSound = on;
+  localStorage.setItem("aidm_follow_sound", String(on));
+  const playing = ambience.following;
+  ambience.following = "";
+  if (on) return followStorySound(true);
+  if (playing && ambience.layers[playing]) toggleAmbience(playing);
+}
+
+// Browsers only allow sound to start from a tap, so after reopening the app it waits for the first one
+function followStorySound(tapped = false) {
+  if (!prefs.followSound || !currentState) return;
+  const id = currentState.soundscape?.sound_id ? `story:${currentState.soundscape.sound_id}` : "";
+  if (id === ambience.following) return;
+  if (!tapped && !ambience.ctx && id) {
+    if (!ambience.waiting) {
+      ambience.waiting = true;
+      document.addEventListener("click", () => { ambience.waiting = false; followStorySound(true); }, { once: true });
+    }
+    return;
+  }
+  const old = ambience.following;
+  ambience.following = id;
+  if (id && !ambience.layers[id]) toggleAmbience(id);
+  if (old && ambience.layers[old]) toggleAmbience(old);
+}
+
+function openRemoveSound(soundId = "") {
+  const sound = storySound(`story:${soundId}`);
+  if (!sound) {
+    return openTablePopup("Remove a soundscape", { kind: "sound-remove" }, `
+      <div class="popup-note">The DM can make it again if you go back there.</div>
+      ${(currentState?.soundscapes || []).map(s => `<button data-sound="${escapeHtml(s.sound_id)}" onclick="openRemoveSound(this.dataset.sound)">${escapeHtml(s.name)}</button>`).join("")}`);
+  }
+  openTablePopup(`Remove ${sound.name}?`, { kind: "sound-remove", soundId }, `
+    <div>This removes the soundscape for everyone. Nothing else changes.</div>
+    ${confirmFieldHtml(sound.name, "Remove it", "submitRemoveSound()")}`);
+}
+
+async function submitRemoveSound() {
+  const id = tablePopup.soundId;
+  const path = campaignPath(`/soundscapes/${encodeURIComponent(id)}?confirm=${encodeURIComponent(typedName())}`);
+  if (await runTableAction(() => apiFetch(path, "DELETE"))) {
+    if (ambience.layers[`story:${id}`]) toggleAmbience(`story:${id}`);
+    openAmbience();
+  }
+}
+
+/* ---- TV screen ----
+   Opened with ?tv=1. It always asks the server as "Party", which is never sent anything private. */
+
+const TV_VIEWS = {
+  auto: ["✨ Automatic", "The grid in a fight, the track in a chase, or whatever is newest"],
+  grid: ["⚔ Battle grid", ""], map: ["🌍 World map", ""], street: ["🏘 Street map", ""], party: ["🛡 The party", ""], blank: ["🌑 Blank", ""]
+};
+let tvShown = ""; // what's on the TV now, so a sync doesn't redraw it for nothing
+
+function openTvRemote() {
+  if (!currentState) return showToast("Connect to a campaign first.");
+  closeSettings();
+  openTablePopup("📺 TV Screen", { kind: "tv" }, "");
+  renderTvRemote();
+}
+
+function renderTvRemote() {
+  const tv = currentState?.tv || { view: "auto" };
+  const canAct = !currentState?.campaign?.archived;
+  const pictures = (currentState?.recent_art || []).filter(a => a.drive_file_id && !a.is_private).slice(0, 8);
+  setTablePopupBody(`
+    <div class="popup-note">Open the app on the big screen, or on a laptop plugged into it, and tap <strong>Use this device as the TV</strong>. Then choose what it shows from any phone. Whispers, contracts, letters and private pictures never appear on it.</div>
+    <button class="gold" onclick="location.href = '?tv=1'">Use this device as the TV</button>
+    ${canAct ? `<div class="popup-section"><h4>On the TV now</h4>
+      <div class="choice-grid">${Object.entries(TV_VIEWS).map(([id, [name]]) =>
+        `<button class="${tv.view === id ? "emerald" : ""}" aria-pressed="${tv.view === id}" onclick="setTv('${id}')">${name}</button>`).join("")}</div>
+      <div class="popup-note">${TV_VIEWS.auto[0]} shows ${TV_VIEWS.auto[1].toLowerCase()}.</div></div>
+    ${pictures.length ? `<div class="popup-section"><h4>Show a picture</h4>${pictures.map(a =>
+      `<button class="choice-wide ${tv.view === "art" && tv.art_id === a.art_id ? "emerald" : ""}" data-art="${escapeHtml(a.art_id)}" onclick="setTv('art', this.dataset.art)">${visualCategoryMeta(a.kind).icon} ${escapeHtml(a.title)}</button>`).join("")}</div>` : ""}` : ""}
+  `);
+}
+
+function setTv(view, artId = "") {
+  return runTableAction(() => apiFetch(campaignPath("/tv"), "PUT", { view, art_id: artId }));
+}
+
+function startTv() {
+  document.body.classList.add("tv");
+  document.title = "AI DM: TV";
+  Object.assign(prefs, { autoReadDm: false, autoPaintNpc: false, autoPaintDiscoveries: false, liveCoopSync: true });
+  keepTvAwake();
+  document.addEventListener("visibilitychange", keepTvAwake);
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape" && !document.querySelector(".modal-backdrop.open")) leaveTv();
+  });
+}
+
+function leaveTv() {
+  location.href = location.pathname; // a fresh start, so nothing carries over either way
+}
+
+async function keepTvAwake() {
+  try { if (document.visibilityState === "visible") await navigator.wakeLock?.request("screen"); } catch { /* the screen may sleep */ }
+}
+
+function tvChoice(state) {
+  const tv = state.tv || { view: "auto" };
+  if (tv.view !== "auto") return tv;
+  if (state.chase) return { view: "chase" };
+  if (state.combat?.active && state.active_grid) return { view: "grid" };
+  const art = (state.recent_art || []).find(a => a.drive_file_id && !a.is_private);
+  const newest = [
+    ["art", art?.created_at], ["grid", state.active_grid?.updated_at],
+    ["map", state.world_map?.drive_file_id && state.world_map.updated_at], ["street", state.local_map?.drive_file_id && state.local_map.updated_at]
+  ].filter(x => x[1]).sort((a, b) => String(b[1]).localeCompare(String(a[1])))[0];
+  return newest ? { view: newest[0], art_id: art?.art_id } : { view: "party" };
+}
+
+// A large, still picture of the grid. Fog is applied first, so nothing hidden is in the page at all.
+function bigGridSvg(grid) {
+  const cell = 60;
+  const edge = 30;
+  const fog = fogView(grid);
+  const at = coord => {
+    const pos = parseCoord(coord);
+    return pos && { x: edge + pos.c * cell, y: edge + pos.r * cell };
+  };
+  let out = "";
+  for (let c = 0; c < grid.width; c++) out += `<text class="hdr" x="${edge + (c + 0.5) * cell}" y="21">${colLabel(c)}</text>`;
+  for (let r = 0; r < grid.height; r++) {
+    out += `<text class="hdr" x="15" y="${edge + (r + 0.5) * cell + 5}">${r + 1}</text>`;
+    for (let c = 0; c < grid.width; c++) out += `<rect class="tile" x="${edge + c * cell}" y="${edge + r * cell}" width="${cell}" height="${cell}"/>`;
+  }
+  fog.terrain.forEach(t => {
+    const p = at(t.coord);
+    if (!p) return;
+    const label = String(t.label || t.type || "");
+    out += `<rect x="${p.x + 2}" y="${p.y + 2}" width="${cell - 4}" height="${cell - 4}" rx="5" fill="${terrainColorHex(t.type)}"/>
+      <text class="ter" x="${p.x + cell / 2}" y="${p.y + cell / 2 + 4}">${escapeHtml(label.length > 10 ? `${label.slice(0, 9)}…` : label)}</text>`;
+  });
+  fog.hiddenCells.forEach(({ c, r }) => { out += `<rect x="${edge + c * cell}" y="${edge + r * cell}" width="${cell}" height="${cell}" fill="#050407"/>`; });
+  const together = {};
+  fog.tokens.forEach(tk => {
+    const p = at(tk.coord);
+    if (!p) return;
+    const nth = together[tk.coord] = (together[tk.coord] || 0) + 1;
+    const x = p.x + cell / 2 + (nth - 1) * 9;
+    const y = p.y + cell / 2 - 4 + (nth - 1) * 5;
+    const portrait = portraitCache[tk.token_id] || npcPortraitCache[tk.token_id];
+    const colour = tk.kind === "enemy" ? "#cf3d4e" : tk.kind === "player" ? "#34b378" : "#dfb052";
+    const clip = `tk${_nameNumber(tk.token_id)}`;
+    out += `<circle cx="${x}" cy="${y}" r="21" fill="${colour}"/>` + (portrait
+      ? `<clipPath id="${clip}"><circle cx="${x}" cy="${y}" r="18"/></clipPath><image href="${portrait}" x="${x - 18}" y="${y - 18}" width="36" height="36" preserveAspectRatio="xMidYMid slice" clip-path="url(#${clip})"/>`
+      : `<text class="ini" x="${x}" y="${y + 5}">${escapeHtml((tk.name || "?").slice(0, 2).toUpperCase())}</text>`)
+      + `<text class="nam" x="${x}" y="${p.y + cell - 4}">${escapeHtml(String(tk.name || "").slice(0, 11))}</text>`;
+  });
+  return `<svg class="big-grid" viewBox="0 0 ${edge + grid.width * cell + 4} ${edge + grid.height * cell + 4}">${out}</svg>`;
+}
+
+function tvBar(label, hp, max, extra = "") {
+  const pct = Math.max(0, Math.min(100, Math.round((hp / Math.max(1, max)) * 100)));
+  return `<div class="tv-hero"><div class="row-wrap between"><strong>${escapeHtml(label)}</strong><span>${hp}/${max}</span></div>
+    <div class="hp-bar-wrap"><div class="hp-bar-fill ${pct <= 25 ? "low" : pct <= 55 ? "mid" : ""}" style="width:${pct}%"></div></div>${extra}</div>`;
+}
+
+function renderTv() {
+  const state = currentState;
+  if (!state) return;
+  const camp = state.campaign || {};
+  document.getElementById("tvTitle").textContent = camp.name || "";
+  document.getElementById("tvWhere").textContent = [camp.active_location, camp.world_clock].filter(Boolean).join(" • ");
+
+  const order = state.combat?.active ? state.combat.combatants || [] : [];
+  document.getElementById("tvOrder").innerHTML = order.length ? `<h3>Round ${Number(state.combat.round)}</h3>` + order.map((c, i) =>
+    `<div class="tv-turn${i === state.combat.turn_index ? " now" : ""}"><span>${Number(c.initiative ?? 0)}</span>${escapeHtml(c.name)}</div>`).join("") : "";
+  document.getElementById("tvBoss").innerHTML = (state.bosses || []).filter(b => b.status === "active").map(bossHtml).join("");
+  document.getElementById("tvParty").innerHTML = (state.characters || []).map(c => tvBar(c.name, c.hp, c.max_hp,
+    (c.conditions || []).length ? `<div class="meta-line">${escapeHtml(c.conditions.join(", "))}</div>` : "")).join("");
+  renderTvStage(state);
+}
+
+function renderTvStage(state) {
+  const choice = tvChoice(state);
+  const stage = document.getElementById("tvStage");
+  const caption = text => { document.getElementById("tvCaption").textContent = text || ""; };
+  const show = (key, html) => { if (tvShown !== key) { stage.innerHTML = html; tvShown = key; } };
+  const waiting = text => show(`wait:${text}`, `<div class="tv-wait">${escapeHtml(text)}</div>`);
+
+  if (choice.view === "blank") { caption(""); return show("blank", ""); }
+  if (choice.view === "chase" && state.chase) {
+    caption(chaseGapText(state.chase));
+    return show(`chase:${JSON.stringify(state.chase)}`, `<div class="tv-chase"><h2>${escapeHtml(state.chase.title)}</h2>${chaseLanesHtml(state.chase)}</div>`);
+  }
+  if (choice.view === "grid") {
+    caption(state.active_grid?.room_name);
+    if (!state.active_grid?.width) return waiting("No battle grid yet");
+    const svg = bigGridSvg(state.active_grid);
+    return show(`grid:${svg}`, svg);
+  }
+  if (choice.view === "art" && choice.art_id) {
+    const known = (state.recent_art || []).find(a => a.art_id === choice.art_id);
+    caption(known?.title || choice.title);
+    const url = galleryImageCache[choice.art_id];
+    if (!url) {
+      fetchVisualArtifactImage(choice.art_id).then(() => { if (galleryImageCache[choice.art_id]) renderTv(); });
+      return waiting("Unveiling the picture...");
+    }
+    return show(`art:${choice.art_id}:${url.length}`, `<img src="${url}" alt="" />`);
+  }
+  if (choice.view === "map" || choice.view === "street") {
+    const scale = choice.view === "map" ? "macro" : "local";
+    const map = scale === "macro" ? state.world_map : state.local_map;
+    caption(map?.location_label || map?.map_name);
+    if (!map?.drive_file_id) return waiting(`No ${choice.view} map yet`);
+    if (mapCache[scale].fileId !== map.drive_file_id) {
+      loadTvMap(scale, map.drive_file_id);
+      return waiting("Unrolling the map...");
+    }
+    return show(`map:${JSON.stringify([map.drive_file_id, map.party_x, map.party_y, map.pins])}`, tvMapSvg(mapCache[scale], map));
+  }
+  caption("");
+  const faces = (state.characters || []).map(c => `<div class="tv-face">${portraitCache[c.char_id] ? `<img src="${portraitCache[c.char_id]}" alt="" />` : `<span>${escapeHtml(c.name.slice(0, 2).toUpperCase())}</span>`}
+    <strong>${escapeHtml(c.name)}</strong><div>${escapeHtml(`Level ${c.level} ${c.char_class}`)}</div></div>`).join("");
+  show(`party:${faces}`, `<div class="tv-faces">${faces || `<div class="tv-wait">Waiting for heroes</div>`}</div>`);
+}
+
+async function loadTvMap(scale, fileId) {
+  if (mapCache[scale].loading === fileId) return;
+  mapCache[scale].loading = fileId;
+  try {
+    const res = await apiFetch(campaignPath(`/world-map/image?scale=${scale}`));
+    if (!res.has_map) return;
+    const img = new Image();
+    img.src = res.image_data_url;
+    await img.decode();
+    Object.assign(mapCache[scale], { dataUrl: res.image_data_url, fileId, width: img.naturalWidth, height: img.naturalHeight });
+    renderTv();
+  } catch { /* tried again at the next change */ } finally {
+    mapCache[scale].loading = "";
+  }
+}
+
+function tvMapSvg(cache, map) {
+  const { width: w, height: h } = cache;
+  const size = Math.max(w, h) / 45;
+  const pins = (map.pins || []).map(p => `<circle cx="${p.x * w / 100}" cy="${p.y * h / 100}" r="${size / 3}" fill="#dfb052" stroke="#0d0b10" stroke-width="${size / 10}"/>
+    <text x="${p.x * w / 100}" y="${p.y * h / 100 - size * 0.6}" font-size="${size * 0.8}">${escapeHtml(p.label || "")}</text>`).join("");
+  return `<svg class="tv-map" viewBox="0 0 ${w} ${h}"><image href="${cache.dataUrl}" width="${w}" height="${h}"/>${pins}
+    <text x="${map.party_x * w / 100}" y="${map.party_y * h / 100}" font-size="${size * 2}">🚩</text></svg>`;
+}
+
+function renderTvWords(messages) {
+  const last = [...(messages || [])].reverse().find(m => m.role === "model" && m.visibility !== "whisper");
+  document.getElementById("tvWords").innerHTML = last ? renderMarkdown(last.text.replace(/\*\*AVAILABLE[\s\S]*$/i, "")) : "";
+}
+
 window.addEventListener("DOMContentLoaded", () => {
+  if (tvMode) startTv();
   updateCoachUi();
   updateWhisperUi();
   updateGridToolsUi();

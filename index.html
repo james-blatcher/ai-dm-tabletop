@@ -11,7 +11,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/png" href="./icon-512.png" />
   <link rel="apple-touch-icon" href="./icon-512.png" />
-  <link rel="stylesheet" href="./styles.css?v=17.0" />
+  <link rel="stylesheet" href="./styles.css?v=18.0" />
 </head>
 <body data-view="chat">
 
@@ -63,6 +63,8 @@
         <button class="sm gold" id="btnSceneArt" onclick="generateSceneArt()">🎨 Illustrate</button>
         <button class="sm" id="btnCoachToggle" onclick="toggleActionCoach()">🧭 Coach: OFF</button>
         <button class="sm" id="btnAmbience" onclick="openAmbience()" title="Background sound, on this device only">🎵 Ambience</button>
+        <button class="sm" onclick="openKnow()" title="Search everything you've learned">🔎 What do we know?</button>
+        <button class="sm" onclick="openTvRemote()" title="Show the map and art on a big screen">📺 TV</button>
         <button class="sm" onclick="undoLastTurn(false)" title="Undo last turn">↩ Undo</button>
         <button class="sm" onclick="undoLastTurn(true)" title="Regenerate last DM reply">↻ Reroll</button>
       </div>
@@ -267,6 +269,10 @@
 
       <!-- LORE, NPCS & RULES PANEL (WITH SUB-TABS) -->
       <div id="panel-lore" class="panel">
+        <form class="row-wrap" onsubmit="openKnowFromLore(event)">
+          <input id="loreKnowQuery" aria-label="What do we know about" placeholder="What do we know about...?" enterkeyhint="search" style="flex:1; min-width:150px;" />
+          <button class="gold">🔎 Search</button>
+        </form>
         <div id="loreSubtabs" class="subtab-bar">
           <button class="active" data-loretab="npcs" onclick="setLoreSubtab('npcs')">🎭 NPCs<span id="npcCountBadge"></span></button>
           <button data-loretab="quests" onclick="setLoreSubtab('quests')">📜 Quests<span id="questCountBadge"></span></button>
@@ -293,6 +299,10 @@
 
         <!-- STAGE 16: CONTRACTS, CONSEQUENCES & RUMOURS -->
         <div id="lore-sub-threads" class="subpanel">
+          <div id="letterSection" style="display:none;">
+            <strong style="color:var(--gold);">Letters &amp; Dreams</strong>
+            <div id="letterList" class="card-grid" style="margin-top:12px;"></div>
+          </div>
           <div id="bargainSection" style="display:none;">
             <strong style="color:var(--gold);">Your Contracts</strong>
             <div id="bargainList" class="card-grid" style="margin-top:12px;"></div>
@@ -361,6 +371,27 @@
     </div>
     <div id="tablePopupBody" class="table-popup-body"></div>
   </div>
+</div>
+
+<!-- STAGE 18: THE SHARED SCREEN, SHOWN ONLY WHEN THE PAGE IS OPENED WITH ?tv=1 -->
+<div id="tvScreen">
+  <main>
+    <div id="tvStage"><div class="tv-wait">Connecting...</div></div>
+    <div id="tvCaption"></div>
+  </main>
+  <aside>
+    <div><h1 id="tvTitle"></h1><div id="tvWhere"></div></div>
+    <div id="tvBoss"></div>
+    <div id="tvOrder"></div>
+    <div id="tvParty"></div>
+    <div id="tvBusy"></div>
+    <div id="tvWords"></div>
+    <div class="row-wrap tv-buttons">
+      <button class="sm" onclick="openAmbience()">🎵 Sound</button>
+      <button class="sm" onclick="document.documentElement.requestFullscreen?.()">⛶ Full screen</button>
+      <button class="sm" onclick="leaveTv()">✕ Close TV</button>
+    </div>
+  </aside>
 </div>
 
 <!-- STAGE 17: A BOSS'S ENTRANCE, OR A CHANGE OF PHASE -->
@@ -502,6 +533,7 @@
       <div class="row-wrap">
         <button type="button" class="sm gold" onclick="openChronicle()">📖 Chronicle</button>
         <button type="button" class="sm" onclick="openAdventureBook()">📚 Adventure Book</button>
+        <button type="button" class="sm" onclick="openTvRemote()">📺 TV Screen</button>
         <button type="button" class="sm" id="btnFightDifficulty" onclick="openFightDifficulty()">⚔ Fight Difficulty</button>
         <button type="button" class="sm" id="btnArchiveCamp" onclick="openArchiveCampaign()"></button>
         <button type="button" class="sm danger" id="btnResetCamp" onclick="openResetCampaign()">♻ Reset</button>
@@ -531,6 +563,10 @@
       <label class="toggle-row">
         <span><strong>Auto-Read DM Replies Aloud</strong></span>
         <input id="cfgAutoRead" type="checkbox" />
+      </label>
+      <label class="toggle-row">
+        <span><strong>Give NPCs Their Own Voices</strong> (uses the voices on this device)</span>
+        <input id="cfgNpcVoices" type="checkbox" checked />
       </label>
       <div class="field">
         <label for="cfgVoice">DM Voice</label>
@@ -573,6 +609,6 @@
 </div>
 
 <div id="toast"></div>
-<script src="./app.js?v=17.0"></script>
+<script src="./app.js?v=18.0"></script>
 </body>
 </html>

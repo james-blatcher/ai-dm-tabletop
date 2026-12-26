@@ -36,6 +36,8 @@ Never open or repeat any file there that holds a password or key.
 - Put names and other text from the DM in `data-` attributes, not inside `onclick` code. An apostrophe would break it.
 - Pass the active speaker as `viewer` when loading state or using shops and loot, or whispered ones stay hidden.
 - Add `viewerQuery()` to any request for an NPC, picture or contract, and clear private items in `onSpeakerChange`.
+- `?tv=1` turns the page into the shared TV screen. It always asks the server as `Party`. Never give it a way to load as a character, and never let it paint or save anything.
+- The names in `SOUND_BLOCKS` must match `SOUNDS` in the backend's `table_engine.py`.
 - Rules text comes from the server. Don't copy rulebook pages into this repository.
 - Physical dice are the default, and Action Coach is off by default.
 - Show dates as DD/MM/YYYY.

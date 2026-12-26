@@ -11,7 +11,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/png" href="./icon-512.png" />
   <link rel="apple-touch-icon" href="./icon-512.png" />
-  <link rel="stylesheet" href="./styles.css?v=12.0" />
+  <link rel="stylesheet" href="./styles.css?v=13.0" />
 </head>
 <body data-view="chat">
 
@@ -46,6 +46,9 @@
     <div id="coopBusyBar" class="coop-busy-bar"></div>
 
     <div class="composer">
+      <div id="whisperBanner" class="whisper-banner"></div>
+      <div id="voiceStatusBanner" class="voice-banner"></div>
+
       <div class="quick-chips">
         <button class="sm" onclick="fillPrompt('We inspect the room carefully. What stands out?')">Inspect room</button>
         <button class="sm" onclick="fillPrompt('What does ... look like?')">👁 Show me...</button>
@@ -57,10 +60,12 @@
         <button class="sm" onclick="undoLastTurn(true)" title="Regenerate last DM reply">↻ Reroll</button>
       </div>
       <div class="composer-row">
-        <select id="speakerSelect" aria-label="Speaker" style="max-width: 112px;">
+        <select id="speakerSelect" aria-label="Speaker" onchange="onSpeakerChange()" style="max-width: 110px;">
           <option value="Party">Party</option>
         </select>
+        <button id="btnWhisperToggle" onclick="toggleWhisperMode()" title="Secret Whisper to DM (private to your character)">🤫</button>
         <button class="gold" id="btnDiceTray" onclick="openDiceTray()" title="Digital Dice Tray (physical dice are default)">🎲</button>
+        <button id="btnVoiceInput" onclick="toggleVoiceInput()" title="Push-to-Talk Voice Input (en-GB)">🎙</button>
         <textarea id="chatInput" rows="1" placeholder="Declare your action or ask 'What does ___ look like?'..." onkeydown="handleChatKey(event)"></textarea>
         <button class="primary" id="btnSend" onclick="sendChat()">Send</button>
       </div>
@@ -78,7 +83,7 @@
     </div>
 
     <div class="side-panels">
-      <!-- BATTLE GRID PANEL (MICRO SCALE) -->
+      <!-- BATTLE GRID PANEL (MICRO SCALE + STAGE 13 TACTICAL TOOLS & FOG OF WAR) -->
       <div id="panel-grid" class="panel active">
         <div class="map-toolbar">
           <div>
@@ -94,6 +99,54 @@
             <button class="sm" onclick="refreshState()">↻</button>
           </div>
         </div>
+
+        <!-- Stage 13 Tactical Mode & Fog Bar -->
+        <div id="gridToolsBar" class="grid-tools-bar">
+          <div class="row-wrap">
+            <button class="sm grid-mode-btn gold" data-mode="inspect" onclick="setGridToolMode('inspect')">👆 Inspect</button>
+            <button class="sm grid-mode-btn" data-mode="ruler" onclick="setGridToolMode('ruler')">📏 Ruler</button>
+            <button class="sm grid-mode-btn" data-mode="aoe" onclick="setGridToolMode('aoe')">🔥 Spell AoE</button>
+            <button class="sm grid-mode-btn" data-mode="fog" onclick="setGridToolMode('fog')">🌫 Fog Brush</button>
+          </div>
+          <button class="sm" id="btnFogToggle" onclick="toggleGridFogEnabled()">🌫 Fog: OFF</button>
+        </div>
+
+        <!-- Spell AoE Sub-Bar -->
+        <div id="aoeControlsBar" class="grid-subbar" style="display:none;">
+          <div class="row-wrap">
+            <button class="xs aoe-shape-btn gold" data-shape="sphere" onclick="setAoeShape('sphere')">⭕ Sphere</button>
+            <button class="xs aoe-shape-btn" data-shape="cone" onclick="setAoeShape('cone')">🔺 Cone</button>
+            <button class="xs aoe-shape-btn" data-shape="line" onclick="setAoeShape('line')">⚡ Line</button>
+            <button class="xs aoe-shape-btn" data-shape="cube" onclick="setAoeShape('cube')">⬛ Cube</button>
+          </div>
+          <div class="row-wrap">
+            <select id="aoeSizeSelect" onchange="setAoeSize(this.value)" style="padding:4px 8px; font-size:0.78rem;">
+              <option value="10">10 ft</option>
+              <option value="15">15 ft</option>
+              <option value="20" selected>20 ft</option>
+              <option value="30">30 ft</option>
+              <option value="40">40 ft</option>
+              <option value="60">60 ft</option>
+            </select>
+            <button class="xs" onclick="clearGridOverlay()">Clear</button>
+          </div>
+        </div>
+
+        <!-- Fog Brush Sub-Bar -->
+        <div id="fogControlsBar" class="grid-subbar" style="display:none;">
+          <div class="row-wrap">
+            <button class="xs fog-brush-btn gold" data-brush="reveal3" onclick="setFogBrush('reveal3')">✨ Reveal 3×3</button>
+            <button class="xs fog-brush-btn" data-brush="reveal1" onclick="setFogBrush('reveal1')">🔦 Reveal 1×1</button>
+            <button class="xs fog-brush-btn" data-brush="hide1" onclick="setFogBrush('hide1')">🌑 Hide 1×1</button>
+          </div>
+          <div class="row-wrap">
+            <button class="xs emerald" onclick="fogRevealOrHideAll(true)">Reveal All</button>
+            <button class="xs" onclick="fogRevealOrHideAll(false)">Shroud All</button>
+          </div>
+        </div>
+
+        <!-- Active Ruler / AoE / Brush Readout -->
+        <div id="gridToolReadout" class="grid-tool-readout"></div>
 
         <div id="battleViewport" class="map-viewport">
           <div class="empty">Loading battle map...</div>
@@ -443,6 +496,6 @@
 </div>
 
 <div id="toast"></div>
-<script src="./app.js?v=12.0"></script>
+<script src="./app.js?v=13.0"></script>
 </body>
 </html>

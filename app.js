@@ -3231,6 +3231,9 @@ const SHEET_STORY = [
   ["personality_traits", "Personality"], ["ideals", "Ideals"], ["bonds", "Bonds"], ["flaws", "Flaws"]
 ];
 
+const portraitTickHtml = on => `<label class="split-name"><input id="heroPortrait" type="checkbox" ${on === false ? "" : "checked"} /> Paint a portrait too</label>`;
+const portraitTicked = () => document.getElementById("heroPortrait")?.checked;
+
 const fieldValue = id => document.getElementById(id)?.value.trim() || "";
 
 function openAddCharacter(start = {}) {
@@ -3242,6 +3245,7 @@ function openAddCharacter(start = {}) {
     <div class="field"><label for="heroAbout">Description</label>
       <textarea id="heroAbout" rows="6" maxlength="12000" placeholder="Anything you know about them: looks, personality, backstory, level, stats, gear or spells">${escapeHtml(start.about || "")}</textarea></div>
     <div class="popup-note">They start at level 1 unless you say otherwise. Any numbers you give are kept.</div>
+    ${portraitTickHtml(start.portrait)}
     <button id="heroCreate" class="primary" onclick="submitAiCharacter()">✨ Create character</button>
     <button onclick="openManualCharacter()">📝 Character sheet manual entry</button>
   `);
@@ -3263,29 +3267,52 @@ async function submitAiCharacter() {
 async function addCharacter(route, body) {
   const popup = tablePopup;
   const campaignId = config.campaignId;
+  const paint = portraitTicked();
   const res = await runTableAction(() => apiFetch(campaignPath(`/characters/${route}`), "POST", body));
   if (!res || config.campaignId !== campaignId) return;
-  showToast(`${res.character.name} has joined the party!`);
+  showToast(`${res.character.name} has joined the party!${paint ? " Painting their portrait..." : ""}`, 6000);
+  if (paint) paintNewHero(res.character);
   if (tablePopup !== popup) return;
   closeTablePopup();
   openCharacterSheet(res.character.char_id);
 }
 
+// Paints in the background, so the new sheet can be read meanwhile. A failure never affects the saved hero.
+async function paintNewHero({ char_id: charId, name }) {
+  const campaignId = config.campaignId;
+  try {
+    const data = await apiFetch(campaignPath(`/art/portrait/${encodeURIComponent(charId)}`), "POST", {
+      aspect_ratio: "1:1", drive_subpath: config.driveSubpath
+    });
+    if (config.campaignId !== campaignId) return;
+    portraitCache[charId] = data.image_data_url;
+    portraitFileIdCache[charId] = data.art_id || "painted";
+    galleryImageCache[data.art_id] = data.image_data_url;
+    await refreshState(true);
+    showToast(`${name}'s portrait is ready!`);
+  } catch (e) {
+    if (config.campaignId === campaignId) showToast(`${name} is saved, but the portrait failed. Try Paint Portrait on their sheet.`, 7000);
+  }
+}
+
 function openManualCharacter() {
   const start = {
-    name: fieldValue("heroName"), race: fieldValue("heroRace"), char_class: fieldValue("heroClass"), backstory: fieldValue("heroAbout")
+    name: fieldValue("heroName"), race: fieldValue("heroRace"), char_class: fieldValue("heroClass"), backstory: fieldValue("heroAbout"),
+    portrait: portraitTicked()
   };
   openTablePopup("Character sheet manual entry", { kind: "manual-char", keepOpen: true }, `
     <div class="popup-note">Only the name is needed. Any number you leave blank is worked out from the rules. The AI doesn't add anything here.</div>
     <div class="field"><label for="heroName">Name</label><input id="heroName" maxlength="80" autocomplete="off" value="${escapeHtml(start.name)}" /></div>
     ${sheetFormHtml(start)}
+    ${portraitTickHtml(start.portrait)}
+    <div class="popup-small">The portrait uses the Appearance box above, or their race, class and gear if it's empty.</div>
     <button class="primary" onclick="submitManualCharacter()">Save character</button>
     <button onclick="backToAiCharacter()">Back to the quick form (keeps name, race, class and story)</button>
   `);
 }
 
 function backToAiCharacter() {
-  openAddCharacter({ name: fieldValue("heroName"), race: fieldValue("sf_race"), char_class: fieldValue("sf_char_class"), about: fieldValue("sf_backstory") });
+  openAddCharacter({ name: fieldValue("heroName"), race: fieldValue("sf_race"), char_class: fieldValue("sf_char_class"), about: fieldValue("sf_backstory"), portrait: portraitTicked() });
 }
 
 async function submitManualCharacter() {

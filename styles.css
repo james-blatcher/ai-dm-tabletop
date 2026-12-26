@@ -668,6 +668,12 @@ details.tool-log ul { margin: 6px 0 2px 16px; }
   border-color: var(--whisper);
   background: #1b132b;
 }
+/* Phones: the message box gets its own row above the speaker, whisper, dice, mic and send buttons */
+@media (max-width: 600px) {
+  .composer-row { flex-wrap: wrap; }
+  .composer-row textarea { order: -1; flex: 1 0 100%; }
+  .composer-row #btnSend { margin-left: auto; }
+}
 
 /* Cards & Badges */
 .card-grid {

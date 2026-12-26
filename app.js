@@ -19,6 +19,14 @@ let syncPollTimer = null;
 let syncPollInFlight = false;
 let localTurnInFlight = false;
 let remoteDmBusy = false;
+let syncForcePending = false; // a full sync was asked for while another request was running
+
+// Stage 13: Secret Whispers & Push-to-Talk Voice State
+let whisperMode = false;
+let voiceRecognizer = null;
+let voiceListening = false;
+let voiceBaseText = "";
+let voiceFinalTranscript = "";
 
 // Portrait, Visual Artifact & Gallery Caches
 let portraitCache = {};
@@ -32,9 +40,15 @@ let galleryItems = [];
 let galleryImageCache = {};
 let campaignsCache = [];
 
-// Battle Grid State
+// Battle Grid & Stage 13 Tactical Tools State
 let selectedTileCoord = null;
 let battleTileSize = 62;
+let gridToolMode = "inspect"; // "inspect" | "ruler" | "aoe" | "fog"
+let rulerState = { from: null, to: null };
+let aoeState = { shape: "sphere", sizeFt: 20, origin: null, target: null };
+let fogBrushMode = "reveal3"; // "reveal3" | "reveal1" | "hide1"
+let gridOverlayRoomKey = "";
+let fogRequestQueue = Promise.resolve();
 
 // Dual-Scale Map State (Macro = World/Realm, Local = Mid-Scale Street/District)
 let activeMapScale = "macro";
@@ -81,6 +95,16 @@ function savePrefs() {
   localStorage.setItem("aidm_rate", String(prefs.ttsRate));
   updateCoachUi();
   restartSyncLoop();
+}
+
+function _speakerStorageKey() {
+  return `aidm_speaker_${config.campaignId}`;
+}
+
+// The saved choice wins: before the first sync the dropdown only holds "Party"
+function getActiveSpeaker() {
+  const sel = document.getElementById("speakerSelect");
+  return localStorage.getItem(_speakerStorageKey()) || (sel ? sel.value : "") || "Party";
 }
 
 function showToast(msg, ms = 3200) {
@@ -151,6 +175,196 @@ async function apiFetch(path, method = "GET", body = null) {
 }
 
 /* --------------------------------------------------------------------------
+   Stage 13: Secret Whispers & Per-Viewer Speaker Selection
+-------------------------------------------------------------------------- */
+
+function updateWhisperUi() {
+  const speaker = getActiveSpeaker();
+  if (whisperMode && (!speaker || speaker === "Party")) {
+    whisperMode = false;
+  }
+  const btn = document.getElementById("btnWhisperToggle");
+  const banner = document.getElementById("whisperBanner");
+  const row = document.querySelector(".composer-row");
+  const input = document.getElementById("chatInput");
+  const sendBtn = document.getElementById("btnSend");
+
+  if (btn) btn.classList.toggle("whisper-active", whisperMode);
+  if (row) row.classList.toggle("whisper-mode", whisperMode);
+
+  if (banner) {
+    if (whisperMode) {
+      banner.innerHTML = `
+        <span>🤫 <strong>Private Whisper</strong> as <strong>${escapeHtml(speaker)}</strong> — only you and the DM will see this.</span>
+        <button class="xs" onclick="toggleWhisperMode(false)">Cancel</button>
+      `;
+      banner.classList.add("active");
+    } else {
+      banner.classList.remove("active");
+      banner.innerHTML = "";
+    }
+  }
+  if (input) {
+    input.placeholder = whisperMode
+      ? `Whisper privately to the DM as ${speaker}...`
+      : "Declare your action or ask 'What does ___ look like?'...";
+  }
+  if (sendBtn && !localTurnInFlight) {
+    sendBtn.textContent = whisperMode ? "🤫 Send" : "Send";
+  }
+}
+
+function toggleWhisperMode(forceState = null) {
+  const next = forceState !== null ? Boolean(forceState) : !whisperMode;
+  if (next && getActiveSpeaker() === "Party") {
+    showToast("Pick your character in the speaker dropdown first to whisper privately.", 3800);
+    document.getElementById("speakerSelect")?.focus();
+    return;
+  }
+  whisperMode = next;
+  updateWhisperUi();
+  if (whisperMode) document.getElementById("chatInput")?.focus();
+}
+
+function onSpeakerChange() {
+  const speaker = document.getElementById("speakerSelect").value || "Party";
+  localStorage.setItem(_speakerStorageKey(), speaker);
+  whisperMode = false;
+  updateWhisperUi();
+  // Clear the previous character's private messages straight away, then reload as the new viewer
+  document.querySelectorAll("#chatFeed .msg.whisper").forEach(el => el.remove());
+  lastMessagesFingerprint = "";
+  if (config.apiPin) pollCoopSync(true);
+}
+
+/* --------------------------------------------------------------------------
+   Stage 13: Push-to-Talk Voice Input (Web Speech API, en-GB)
+-------------------------------------------------------------------------- */
+
+function _setVoiceUi(listening, previewText = "") {
+  voiceListening = listening;
+  const btn = document.getElementById("btnVoiceInput");
+  const banner = document.getElementById("voiceStatusBanner");
+  if (btn) {
+    btn.classList.toggle("voice-listening", listening);
+    btn.textContent = listening ? "⏹" : "🎙";
+    btn.title = listening ? "Stop listening" : "Push-to-Talk Voice Input (en-GB)";
+  }
+  if (banner) {
+    if (listening) {
+      const liveTxt = previewText
+        ? `“${escapeHtml(previewText)}”`
+        : "Listening (en-GB)... speak your action, then tap ⏹ or pause.";
+      banner.innerHTML = `
+        <span>🎙 <strong>Listening:</strong> ${liveTxt}</span>
+        <button class="xs" onclick="stopVoiceInput()">Done</button>
+      `;
+      banner.classList.add("active");
+    } else {
+      banner.classList.remove("active");
+      banner.innerHTML = "";
+    }
+  }
+}
+
+function stopVoiceInput() {
+  if (voiceRecognizer) {
+    try { voiceRecognizer.stop(); } catch { /* ignore */ }
+  }
+  _setVoiceUi(false);
+}
+
+function toggleVoiceInput() {
+  if (voiceListening) {
+    stopVoiceInput();
+    return;
+  }
+
+  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SpeechRec) {
+    showToast("Voice input isn't supported in this browser — try Safari on iPhone/iPad or Chrome.", 4500);
+    return;
+  }
+
+  // Stop any active DM TTS first so iOS Safari releases the audio session cleanly
+  stopSpeech();
+
+  const input = document.getElementById("chatInput");
+  voiceBaseText = input.value.trim();
+  voiceFinalTranscript = "";
+
+  const rec = new SpeechRec();
+  rec.lang = "en-GB";
+  rec.continuous = false;
+  rec.interimResults = true;
+  rec.maxAlternatives = 1;
+  voiceRecognizer = rec;
+
+  rec.onstart = () => {
+    _setVoiceUi(true, "");
+  };
+
+  rec.onresult = event => {
+    let interim = "";
+    let finals = "";
+    for (let i = 0; i < event.results.length; i++) {
+      const res = event.results[i];
+      const txt = res[0]?.transcript || "";
+      if (res.isFinal) {
+        finals += txt;
+      } else {
+        interim += txt;
+      }
+    }
+    voiceFinalTranscript = finals.trim();
+    const combinedSpoken = [voiceFinalTranscript, interim.trim()].filter(Boolean).join(" ");
+    const merged = [voiceBaseText, combinedSpoken].filter(Boolean).join(" ");
+    input.value = merged;
+    _setVoiceUi(true, combinedSpoken);
+  };
+
+  rec.onerror = event => {
+    const code = event?.error || "error";
+    if (code === "not-allowed" || code === "service-not-allowed") {
+      showToast("Microphone permission denied — allow mic access in browser settings.", 4500);
+    } else if (code === "no-speech") {
+      showToast("No speech heard — tap 🎙 to try again.", 2600);
+    } else if (code !== "aborted") {
+      showToast(`Voice input error: ${code}`, 3500);
+    }
+    voiceRecognizer = null;
+    _setVoiceUi(false);
+  };
+
+  rec.onend = () => {
+    if (voiceFinalTranscript) {
+      input.value = [voiceBaseText, voiceFinalTranscript].filter(Boolean).join(" ");
+    }
+    voiceRecognizer = null;
+    _setVoiceUi(false);
+    input.focus();
+  };
+
+  try {
+    rec.start();
+  } catch (e) {
+    voiceRecognizer = null;
+    _setVoiceUi(false);
+    showToast(`Could not start microphone: ${e.message}`, 3500);
+  }
+}
+
+// Drops the recogniser without letting its late "end" event refill the input box
+function cancelVoiceInput() {
+  const rec = voiceRecognizer;
+  if (!rec) return;
+  voiceRecognizer = null;
+  rec.onresult = rec.onerror = rec.onend = null;
+  try { rec.abort(); } catch { /* ignore */ }
+  _setVoiceUi(false);
+}
+
+/* --------------------------------------------------------------------------
    Real-Time Cross-Country Co-Op Sync Engine
 -------------------------------------------------------------------------- */
 
@@ -202,11 +416,20 @@ async function manualSyncNow() {
 }
 
 async function pollCoopSync(forceFull = false) {
-  if (syncPollInFlight || localTurnInFlight || !config.apiPin) return;
+  if (!config.apiPin) return;
+  if (syncPollInFlight || localTurnInFlight) {
+    if (forceFull) syncForcePending = true;
+    return;
+  }
   syncPollInFlight = true;
   try {
     const since = forceFull ? 0 : lastSyncVersion;
-    const res = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/sync?since_version=${since}`);
+    const viewer = getActiveSpeaker();
+    const res = await apiFetch(
+      `/campaigns/${encodeURIComponent(config.campaignId)}/sync?since_version=${since}&viewer=${encodeURIComponent(viewer)}`
+    );
+    // The player switched character mid-request: drop this reply, a fresh sync is already queued
+    if (viewer !== getActiveSpeaker()) return;
 
     updateCoopBusyBanner(res.dm_busy, res.dm_busy_by);
     setSyncDot(
@@ -243,11 +466,22 @@ async function pollCoopSync(forceFull = false) {
     setSyncDot("err", "Sync reconnecting...");
   } finally {
     syncPollInFlight = false;
+    _runPendingSync();
   }
 }
 
+function _runPendingSync() {
+  if (!syncForcePending || syncPollInFlight || localTurnInFlight) return;
+  syncForcePending = false;
+  pollCoopSync(true);
+}
+
+function _messagesFingerprint(messages) {
+  return messages.map(m => m.msg_id || `${m.role}:${m.created_at}`).join("|");
+}
+
 function syncChatFeedFromServer(messages, activeGrid, announceNewDm = false) {
-  const fp = messages.map(m => m.msg_id || `${m.role}:${m.created_at}`).join("|");
+  const fp = _messagesFingerprint(messages);
   if (fp === lastMessagesFingerprint) {
     warmPendingVisualCards(currentState?.recent_art || []);
     return;
@@ -277,7 +511,9 @@ function syncChatFeedFromServer(messages, activeGrid, announceNewDm = false) {
       m.text,
       m.actions_taken || [],
       "",
-      isLast ? activeGrid : null
+      isLast ? activeGrid : null,
+      null,
+      m
     );
     if (m.role === "model") {
       newestDmCard = card;
@@ -299,7 +535,16 @@ function syncChatFeedFromServer(messages, activeGrid, announceNewDm = false) {
   warmPendingVisualCards(currentState?.recent_art || []);
 
   const newLastId = fp ? fp.split("|").pop() : "";
-  if (announceNewDm && newLastId && newLastId !== prevLastId && newestDmMsg && prefs.autoReadDm && newestDmCard) {
+  // Never auto-read private whispers aloud so secrets don't leak over video chat
+  if (
+    announceNewDm &&
+    newLastId &&
+    newLastId !== prevLastId &&
+    newestDmMsg &&
+    newestDmMsg.visibility !== "whisper" &&
+    prefs.autoReadDm &&
+    newestDmCard
+  ) {
     const readBtn = newestDmCard.querySelector("button");
     speakText(newestDmMsg.text, readBtn);
   }
@@ -328,6 +573,9 @@ function setSideTab(tab) {
   if (tab === "world") loadMapView();
   if (tab === "gallery") loadGallery();
   if (tab === "lore" && currentState) warmNpcPortraits(currentState.npcs || []);
+  if (tab === "grid" && currentState?.active_grid) {
+    requestAnimationFrame(() => renderGridSvgOverlay());
+  }
 }
 
 function setLoreSubtab(tab) {
@@ -478,6 +726,10 @@ async function saveSettings(event) {
     lastSyncVersion = 0;
     lastMessagesFingerprint = "";
     dismissedStaleKey = null;
+    whisperMode = false;
+    document.getElementById("speakerSelect").value = "Party";
+    clearGridOverlay(false);
+    updateWhisperUi();
     document.getElementById("chatFeed").innerHTML =
       `<div class="empty">Switched campaign. Tap <strong>Start / Recap</strong> to load your opening.</div>`;
   }
@@ -673,10 +925,16 @@ function applyState(state) {
     `S${camp.current_session || 1} • ${camp.active_location || "Unknown"} • ${camp.world_clock || "Day 1"}`;
 
   const sel = document.getElementById("speakerSelect");
-  const prev = sel.value;
+  const savedSpeaker = getActiveSpeaker();
   sel.innerHTML = `<option value="Party">Party</option>` +
     (state.characters || []).map(c => `<option value="${escapeHtml(c.name)}">${escapeHtml(c.name)}</option>`).join("");
-  if ([...sel.options].some(o => o.value === prev)) sel.value = prev;
+  if ([...sel.options].some(o => o.value === savedSpeaker)) {
+    sel.value = savedSpeaker;
+  } else {
+    sel.value = "Party";
+    localStorage.removeItem(_speakerStorageKey());
+  }
+  updateWhisperUi();
 
   renderCombatBar(state.combat);
   renderParty(state.characters || []);
@@ -1345,18 +1603,23 @@ async function removeNpcQuest(npcId, idx) {
    Table (Chat), Visual Recap Opener, Read-Aloud & Undo / Reroll
 -------------------------------------------------------------------------- */
 
-function appendMessage(role, text, actions = [], extraClass = "", gridSnapshot = null, recapImage = null) {
+function appendMessage(role, text, actions = [], extraClass = "", gridSnapshot = null, recapImage = null, meta = null) {
   const feed = document.getElementById("chatFeed");
   const empty = feed.querySelector(".empty");
   if (empty) empty.remove();
 
   const div = document.createElement("div");
-  div.className = `msg ${role} ${extraClass}`.trim();
+  const isWhisper = meta?.visibility === "whisper";
+  div.className = `msg ${role} ${extraClass} ${isWhisper ? "whisper" : ""}`.trim();
   div.dataset.role = role;
   div.dataset.rawText = text;
 
   let label = role === "model" ? "Dungeon Master" : "Player";
   if (extraClass === "recap") label = `Previously on Session ${(currentState?.campaign?.current_session) || ""}...`;
+
+  const whisperBadge = isWhisper
+    ? ` <span class="badge whisper">🤫 Private: ${escapeHtml((meta.visible_to || []).join(", ") || "you")}</span>`
+    : "";
 
   let recapImgHtml = "";
   if (recapImage && recapImage.image_data_url) {
@@ -1403,7 +1666,7 @@ function appendMessage(role, text, actions = [], extraClass = "", gridSnapshot =
 
   div.innerHTML = `
     <div class="msg-header">
-      <div class="msg-label">${escapeHtml(label)}</div>
+      <div class="msg-label">${escapeHtml(label)}${whisperBadge}</div>
       ${readBtnHtml}
     </div>
     ${recapImgHtml}
@@ -1432,12 +1695,16 @@ function buildMiniGridSvg(grid) {
       rects += `<rect x="${c * cell}" y="${r * cell}" width="${cell}" height="${cell}" fill="#17141f" stroke="#2f283b" stroke-width="1"/>`;
     }
   }
-  (grid.terrain || []).forEach(t => {
+  const fog = fogView(grid);
+  fog.hiddenCells.forEach(({ c, r }) => {
+    rects += `<rect x="${c * cell}" y="${r * cell}" width="${cell}" height="${cell}" fill="#07060a"/>`;
+  });
+  fog.terrain.forEach(t => {
     const pos = parseCoord(t.coord);
     if (!pos) return;
     rects += `<rect x="${pos.c * cell + 2}" y="${pos.r * cell + 2}" width="${cell - 4}" height="${cell - 4}" rx="3" fill="${terrainColorHex(t.type)}"/>`;
   });
-  (grid.tokens || []).forEach(tk => {
+  fog.tokens.forEach(tk => {
     const pos = parseCoord(tk.coord);
     if (!pos) return;
     const cx = pos.c * cell + cell / 2;
@@ -1456,7 +1723,7 @@ async function startSession() {
   btn.disabled = true;
   btn.textContent = "Loading...";
   try {
-    const data = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/session/start`, "POST");
+    const data = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/session/start?viewer=${encodeURIComponent(getActiveSpeaker())}`, "POST");
     if (data.state?.campaign?.sync_version) {
       lastSyncVersion = Number(data.state.campaign.sync_version);
     }
@@ -1471,12 +1738,12 @@ async function startSession() {
     const recapCard = appendMessage("model", data.recap, [], "recap", null, data.recap_image || null);
     const msgs = data.recent_messages || [];
     msgs.forEach(m => {
-      appendMessage(m.role, m.text, m.actions_taken || []);
+      appendMessage(m.role, m.text, m.actions_taken || [], "", null, null, m);
       if (Array.isArray(m.visual_requests) && m.visual_requests.length) {
         m.visual_requests.forEach(v => appendInlineVisualCard(v, false));
       }
     });
-    lastMessagesFingerprint = msgs.map(m => m.msg_id || `${m.role}:${m.created_at}`).join("|");
+    lastMessagesFingerprint = _messagesFingerprint(msgs);
     warmPendingVisualCards(data.state?.recent_art || []);
     switchView("chat");
     showToast(`Session ${data.session_number} ready!`);
@@ -1506,20 +1773,23 @@ function handleChatKey(e) {
   }
 }
 
-async function sendChat(overrideMsg = null, overrideSpeaker = null) {
+async function sendChat(overrideMsg = null, overrideSpeaker = null, overrideWhisper = null) {
   if (remoteDmBusy) {
     showToast("Wait a moment — the DM is answering another player.", 3500);
     return;
   }
   stopSpeech();
+  cancelVoiceInput();
   const input = document.getElementById("chatInput");
   const msg = (overrideMsg !== null ? overrideMsg : input.value).trim();
   if (!msg) return;
-  const speaker = overrideSpeaker || document.getElementById("speakerSelect").value || "Party";
+  const speaker = overrideSpeaker || getActiveSpeaker();
+  const isWhisper = overrideWhisper !== null ? overrideWhisper : whisperMode;
+  const turnMeta = isWhisper ? { visibility: "whisper", visible_to: [speaker] } : null;
   const btn = document.getElementById("btnSend");
 
   if (overrideMsg === null) input.value = "";
-  const userCard = appendMessage("user", `[${speaker}]: ${msg}`);
+  const userCard = appendMessage("user", `[${speaker}]: ${msg}`, [], "", null, null, turnMeta);
   localTurnInFlight = true;
   btn.disabled = true;
   btn.textContent = "...";
@@ -1536,10 +1806,17 @@ async function sendChat(overrideMsg = null, overrideSpeaker = null) {
     const data = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/chat`, "POST", {
       speaker,
       message: msg,
-      show_available_actions: prefs.actionCoach
+      show_available_actions: prefs.actionCoach,
+      is_whisper: isWhisper
     });
     thinking.remove();
-    const dmCard = appendMessage("model", data.dm_reply, data.actions_taken || [], "", data.state?.active_grid || null);
+    // Secret notes the DM slipped to this character during a public turn
+    (data.private_whispers || []).forEach(w => {
+      appendMessage("model", w.text, [], "", null, null, { visibility: "whisper", visible_to: [w.recipient] });
+    });
+    const dmCard = appendMessage(
+      "model", data.dm_reply, data.actions_taken || [], "", data.state?.active_grid || null, null, turnMeta
+    );
     if (data.state?.campaign?.sync_version) {
       lastSyncVersion = Number(data.state.campaign.sync_version);
     }
@@ -1557,7 +1834,7 @@ async function sendChat(overrideMsg = null, overrideSpeaker = null) {
       appendInlineVisualCard(v, true);
     });
 
-    if (prefs.autoReadDm && dmCard) {
+    if (prefs.autoReadDm && dmCard && !isWhisper) {
       const readBtn = dmCard.querySelector("button");
       speakText(data.dm_reply, readBtn);
     }
@@ -1573,7 +1850,8 @@ async function sendChat(overrideMsg = null, overrideSpeaker = null) {
   } finally {
     localTurnInFlight = false;
     btn.disabled = remoteDmBusy;
-    btn.textContent = "Send";
+    updateWhisperUi();
+    _runPendingSync();
   }
 }
 
@@ -1601,7 +1879,9 @@ async function undoLastTurn(reroll = false) {
   if (!confirm(promptText)) return;
 
   try {
-    const res = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/chat/undo`, "POST");
+    const res = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/chat/undo?viewer=${encodeURIComponent(getActiveSpeaker())}`, "POST");
+    const userCards = document.querySelectorAll("#chatFeed .msg.user");
+    const lastCardWasWhisper = Boolean(userCards[userCards.length - 1]?.classList.contains("whisper"));
     _stripLastTurnFromFeed();
     if (res.state?.campaign?.sync_version) {
       lastSyncVersion = Number(res.state.campaign.sync_version);
@@ -1610,13 +1890,16 @@ async function undoLastTurn(reroll = false) {
 
     const removedUser = (res.removed || []).find(r => r.role === "user");
     const parsed = removedUser ? _parseSpeakerMessage(removedUser.text) : null;
+    // A rerolled whisper must stay a whisper
+    const wasWhisper = removedUser?.visibility ? removedUser.visibility === "whisper" : lastCardWasWhisper;
 
     if (reroll && parsed && parsed.text) {
       showToast("Rerolling DM response...");
-      await sendChat(parsed.text, parsed.speaker);
+      await sendChat(parsed.text, parsed.speaker, wasWhisper);
     } else {
       if (parsed && parsed.text) {
         document.getElementById("chatInput").value = parsed.text;
+        if (wasWhisper && parsed.speaker === getActiveSpeaker()) toggleWhisperMode(true);
         document.getElementById("chatInput").focus();
       }
       showToast("Last turn undone — your text is back in the input box.", 4500);
@@ -1939,6 +2222,7 @@ function setBattleZoom(newSize) {
   const pct = Math.round((battleTileSize / 62) * 100);
   const lbl = document.getElementById("gridZoomLbl");
   if (lbl) lbl.textContent = `${pct}%`;
+  requestAnimationFrame(() => renderGridSvgOverlay());
 }
 
 function fitBattleGrid() {
@@ -1960,16 +2244,26 @@ function renderBattleGrid(grid) {
     subEl.textContent = "No active encounter map yet.";
     vp.innerHTML = `<div class="empty" style="padding:20px; text-align:center;">No active battle grid yet. Ask the DM to set up a grid when exploring a room or starting combat.</div>`;
     closeTileInspector();
+    clearGridOverlay(false);
+    gridOverlayRoomKey = "";
+    updateGridToolsUi();
     return;
   }
 
   titleEl.textContent = `${grid.room_name || "Active Encounter"}`;
-  subEl.textContent = `${grid.width}×${grid.height} squares (${grid.width * 5}ft × ${grid.height * 5}ft) • N↑ • Tap any square to inspect`;
+  subEl.textContent = `${grid.width}×${grid.height} squares (${grid.width * 5}ft × ${grid.height * 5}ft) • N↑${grid.fog_enabled ? " • 🌫 Fog of War" : ""}`;
+
+  // A ruler or spell template from the last room means nothing in a new one
+  const roomKey = `${grid.room_name}|${grid.width}|${grid.height}`;
+  if (gridOverlayRoomKey && gridOverlayRoomKey !== roomKey) clearGridOverlay(false);
+  gridOverlayRoomKey = roomKey;
+  updateGridToolsUi();
+  const fog = fogView(grid);
 
   const terrainMap = {};
-  (grid.terrain || []).forEach(t => { terrainMap[String(t.coord || "").toUpperCase()] = t; });
+  fog.terrain.forEach(t => { terrainMap[String(t.coord || "").toUpperCase()] = t; });
   const tokenMap = {};
-  (grid.tokens || []).forEach(tk => {
+  fog.tokens.forEach(tk => {
     const key = String(tk.coord || "").toUpperCase();
     if (!tokenMap[key]) tokenMap[key] = [];
     tokenMap[key].push(tk);
@@ -1992,6 +2286,8 @@ function renderBattleGrid(grid) {
       const tks = tokenMap[coord] || [];
       const terCls = ter ? terrainClass(ter.type) : "";
       const selCls = selectedTileCoord === coord ? "selected" : "";
+      const hidden = fog.isHidden(coord);
+      const veilHtml = hidden && !tks.length ? `<span class="fog-veil-icon">🌫</span>` : "";
 
       const terHtml = ter && !tks.length
         ? `<span class="tile-ter-lbl">${escapeHtml(ter.label || ter.type)}</span>`
@@ -2009,9 +2305,9 @@ function renderBattleGrid(grid) {
         : "";
 
       stage.innerHTML += `
-        <div class="grid-tile ${terCls} ${selCls}" onclick="inspectTile('${coord}')">
+        <div class="grid-tile ${terCls} ${selCls} ${hidden ? "fog-hidden" : ""}" data-coord="${coord}" onclick="handleTileTap('${coord}')">
           <span class="tile-coord">${coord}</span>
-          ${tkHtml || terHtml}
+          ${tkHtml || terHtml || veilHtml}
         </div>
       `;
     }
@@ -2020,6 +2316,296 @@ function renderBattleGrid(grid) {
   vp.innerHTML = "";
   vp.appendChild(stage);
   if (selectedTileCoord) renderTileInspector(selectedTileCoord);
+  renderGridTools();
+}
+
+/* --------------------------------------------------------------------------
+   Stage 13: Tactical Grid Tools (Ruler, Spell AoE Templates & Fog of War)
+-------------------------------------------------------------------------- */
+
+// What the party can see. Player tokens stay visible even on a shrouded square.
+function fogView(grid) {
+  const terrain = grid?.terrain || [];
+  const tokens = grid?.tokens || [];
+  if (!grid?.fog_enabled) {
+    return { isHidden: () => false, hiddenCells: [], terrain, tokens };
+  }
+  const revealed = new Set((grid.revealed_coords || []).map(c => String(c).toUpperCase()));
+  const isHidden = coord => !revealed.has(String(coord || "").toUpperCase());
+  const hiddenCells = [];
+  for (let r = 0; r < grid.height; r++) {
+    for (let c = 0; c < grid.width; c++) {
+      if (isHidden(`${colLabel(c)}${r + 1}`)) hiddenCells.push({ c, r });
+    }
+  }
+  return {
+    isHidden,
+    hiddenCells,
+    terrain: terrain.filter(t => !isHidden(t.coord)),
+    tokens: tokens.filter(tk => tk.kind === "player" || !isHidden(tk.coord))
+  };
+}
+
+function handleTileTap(coord) {
+  if (gridToolMode === "ruler") return tapRuler(coord);
+  if (gridToolMode === "aoe") return tapAoe(coord);
+  if (gridToolMode === "fog") return tapFogBrush(coord);
+  inspectTile(coord);
+}
+
+function setGridToolMode(mode) {
+  gridToolMode = mode;
+  if (mode !== "inspect") closeTileInspector();
+  updateGridToolsUi();
+  renderGridTools();
+}
+
+function updateGridToolsUi() {
+  const markActive = (selector, key, value) => {
+    document.querySelectorAll(selector).forEach(b => b.classList.toggle("gold", b.dataset[key] === value));
+  };
+  markActive(".grid-mode-btn", "mode", gridToolMode);
+  markActive(".aoe-shape-btn", "shape", aoeState.shape);
+  markActive(".fog-brush-btn", "brush", fogBrushMode);
+  document.getElementById("aoeControlsBar").style.display = gridToolMode === "aoe" ? "flex" : "none";
+  document.getElementById("fogControlsBar").style.display = gridToolMode === "fog" ? "flex" : "none";
+
+  const fogOn = Boolean(currentState?.active_grid?.fog_enabled);
+  const fogBtn = document.getElementById("btnFogToggle");
+  fogBtn.textContent = fogOn ? "🌫 Fog: ON" : "🌫 Fog: OFF";
+  fogBtn.classList.toggle("emerald", fogOn);
+}
+
+function clearGridOverlay(rerender = true) {
+  rulerState = { from: null, to: null };
+  aoeState.origin = null;
+  aoeState.target = null;
+  if (rerender) renderGridTools();
+}
+
+/* --- Ruler --- */
+
+function tapRuler(coord) {
+  if (!rulerState.from || rulerState.to) {
+    rulerState = { from: coord, to: null };
+  } else {
+    rulerState.to = coord;
+  }
+  renderGridTools();
+}
+
+function gridDistances(fromCoord, toCoord) {
+  const a = parseCoord(fromCoord);
+  const b = parseCoord(toCoord);
+  const dx = Math.abs(a.c - b.c);
+  const dy = Math.abs(a.r - b.r);
+  return {
+    gridFt: Math.max(dx, dy) * 5, // 5e default: a diagonal step costs 5 ft
+    straightFt: Math.round(Math.hypot(dx, dy) * 5)
+  };
+}
+
+/* --- Spell AoE templates --- */
+
+function aoeNeedsDirection() {
+  return aoeState.shape === "cone" || aoeState.shape === "line";
+}
+
+function setAoeShape(shape) {
+  aoeState.shape = shape;
+  aoeState.target = null;
+  updateGridToolsUi();
+  renderGridTools();
+}
+
+function setAoeSize(value) {
+  aoeState.sizeFt = parseInt(value, 10) || 20;
+  renderGridTools();
+}
+
+function tapAoe(coord) {
+  if (!aoeNeedsDirection() || !aoeState.origin) {
+    aoeState.origin = coord;
+    aoeState.target = null;
+  } else if (coord === aoeState.origin) {
+    clearGridOverlay(false);
+  } else {
+    aoeState.target = coord;
+  }
+  renderGridTools();
+}
+
+// Squares whose centre falls inside the template. Cones and lines leave out the caster's own square.
+function aoeCoords(grid) {
+  const { shape, sizeFt, origin, target } = aoeState;
+  const o = parseCoord(origin);
+  const t = parseCoord(target);
+  if (!o || (aoeNeedsDirection() && !t)) return [];
+
+  const size = sizeFt / 5;
+  const eps = 1e-6;
+  const lo = Math.floor((size - 1) / 2);
+  const len = t ? Math.hypot(t.c - o.c, t.r - o.r) : 1;
+  const ux = t ? (t.c - o.c) / len : 0;
+  const uy = t ? (t.r - o.r) / len : 0;
+
+  const inside = (dx, dy) => {
+    if (shape === "sphere") return Math.hypot(dx, dy) <= size + eps;
+    if (shape === "cube") return dx >= -lo && dx < size - lo && dy >= -lo && dy < size - lo;
+    const along = dx * ux + dy * uy;
+    const across = Math.abs(dx * uy - dy * ux);
+    if (along <= eps || along > size + eps) return false;
+    // 5e: a cone is as wide as its distance from the caster; a line is 5 ft wide
+    return across <= (shape === "cone" ? along / 2 : 0.5) + eps;
+  };
+
+  const out = [];
+  for (let r = 0; r < grid.height; r++) {
+    for (let c = 0; c < grid.width; c++) {
+      if (inside(c - o.c, r - o.r)) out.push(`${colLabel(c)}${r + 1}`);
+    }
+  }
+  return out;
+}
+
+/* --- Drawing the overlay and the readout --- */
+
+function renderGridTools() {
+  const grid = currentState?.active_grid;
+  const coords = grid && gridToolMode === "aoe" ? new Set(aoeCoords(grid)) : new Set();
+  const ruler = gridToolMode === "ruler" ? rulerState : { from: null, to: null };
+  const aoeOrigin = gridToolMode === "aoe" ? aoeState.origin : null;
+
+  document.querySelectorAll("#battleViewport .grid-tile").forEach(el => {
+    const coord = el.dataset.coord;
+    el.classList.toggle("tile-ruler-a", coord === ruler.from);
+    el.classList.toggle("tile-ruler-b", coord === ruler.to);
+    el.classList.toggle("tile-aoe", coords.has(coord));
+    el.classList.toggle("tile-aoe-origin", coord === aoeOrigin);
+  });
+  renderGridReadout(grid, coords);
+  renderGridSvgOverlay();
+}
+
+function renderGridReadout(grid, aoeSet) {
+  const box = document.getElementById("gridToolReadout");
+  let html = "";
+  if (grid && gridToolMode === "ruler") {
+    const { from, to } = rulerState;
+    if (from && to) {
+      const d = gridDistances(from, to);
+      html = `<span>📏 <strong>${from} → ${to}</strong>: <strong>${d.gridFt} ft</strong> on the grid • ${d.straightFt} ft straight line</span>
+        <button class="xs" onclick="clearGridOverlay()">Clear</button>`;
+    } else {
+      html = from ? `<span>📏 From <strong>${from}</strong>. Tap the end square.</span>` : `<span>📏 Tap the start square.</span>`;
+    }
+  } else if (grid && gridToolMode === "aoe") {
+    const { shape, sizeFt, origin, target } = aoeState;
+    if (!origin) {
+      html = `<span>🔥 ${aoeNeedsDirection() ? "Tap the caster's square." : "Tap the centre of the spell."}</span>`;
+    } else if (aoeNeedsDirection() && !target) {
+      html = `<span>🔥 From <strong>${origin}</strong>. Tap a square to aim the ${shape}.</span>`;
+    } else {
+      const caught = fogView(grid).tokens.filter(tk => aoeSet.has(String(tk.coord || "").toUpperCase()));
+      const names = caught.length
+        ? caught.map(tk => `<span class="badge ${tk.kind === "enemy" ? "cond" : "gold"}">${escapeHtml(tk.name)} (${escapeHtml(tk.coord)})</span>`).join(" ")
+        : `<span class="meta-line">No visible creatures caught.</span>`;
+      html = `<span>🔥 <strong>${sizeFt} ft ${shape === "sphere" ? "radius " : ""}${shape}</strong> ${target ? `${origin} → ${target}` : `at ${origin}`} • Caught ${caught.length}</span>
+        <div class="row-wrap">${names}</div>`;
+    }
+  } else if (grid && gridToolMode === "fog") {
+    html = grid.fog_enabled
+      ? `<span>🌫 Tap squares to ${fogBrushMode === "hide1" ? "hide" : "reveal"} them. Everyone at the table sees the change.</span>`
+      : `<span>🌫 Fog is off. Turn it on with the Fog button first.</span>`;
+  }
+  box.innerHTML = html;
+  box.classList.toggle("active", Boolean(html));
+}
+
+function renderGridSvgOverlay() {
+  const stage = document.querySelector("#battleViewport .battle-stage");
+  if (!stage) return;
+  stage.querySelector(".grid-overlay-svg")?.remove();
+
+  const centre = coord => {
+    const el = coord && stage.querySelector(`.grid-tile[data-coord="${coord}"]`);
+    return el ? { x: el.offsetLeft + el.offsetWidth / 2, y: el.offsetTop + el.offsetHeight / 2 } : null;
+  };
+  const isRuler = gridToolMode === "ruler";
+  const isAim = gridToolMode === "aoe" && aoeNeedsDirection();
+  if (!isRuler && !isAim) return;
+  const a = centre(isRuler ? rulerState.from : aoeState.origin);
+  const b = centre(isRuler ? rulerState.to : aoeState.target);
+  if (!a || !b || !stage.clientWidth) return;
+
+  const colour = isRuler ? "#5098e6" : "#ffd166";
+  const label = isRuler ? `${gridDistances(rulerState.from, rulerState.to).gridFt} ft` : "";
+  const mx = (a.x + b.x) / 2;
+  const my = (a.y + b.y) / 2;
+  stage.insertAdjacentHTML("beforeend", `
+    <svg class="grid-overlay-svg" viewBox="0 0 ${stage.clientWidth} ${stage.clientHeight}">
+      <line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="${colour}" stroke-width="3" stroke-dasharray="8 5" stroke-linecap="round"/>
+      <circle cx="${a.x}" cy="${a.y}" r="5" fill="${colour}"/>
+      <circle cx="${b.x}" cy="${b.y}" r="5" fill="${colour}"/>
+      ${label ? `<rect x="${mx - 28}" y="${my - 12}" width="56" height="24" rx="8" fill="#0d0b10" stroke="${colour}"/>
+      <text x="${mx}" y="${my + 5}" text-anchor="middle" fill="#fff" font-size="13" font-weight="700" font-family="sans-serif">${label}</text>` : ""}
+    </svg>
+  `);
+}
+
+/* --- Fog of War --- */
+
+// Requests run one at a time: the backend rewrites the whole grid, so parallel taps would undo each other
+function patchGridFog(payload) {
+  const campaignId = config.campaignId;
+  fogRequestQueue = fogRequestQueue.then(async () => {
+    try {
+      const grid = await apiFetch(`/campaigns/${encodeURIComponent(campaignId)}/grid/fog`, "PATCH", payload);
+      if (currentState && config.campaignId === campaignId) {
+        currentState.active_grid = grid;
+        renderBattleGrid(grid);
+      }
+    } catch (e) {
+      showToast(`Fog error: ${e.message}`, 4000);
+    }
+  });
+  return fogRequestQueue;
+}
+
+function _hasGridForFog() {
+  if (currentState?.active_grid) return true;
+  showToast("No active battle grid yet.");
+  return false;
+}
+
+function toggleGridFogEnabled() {
+  if (!_hasGridForFog()) return;
+  patchGridFog({ fog_enabled: !currentState.active_grid.fog_enabled });
+}
+
+function setFogBrush(brush) {
+  fogBrushMode = brush;
+  updateGridToolsUi();
+  renderGridTools();
+}
+
+function tapFogBrush(coord) {
+  const grid = currentState?.active_grid;
+  if (!grid?.fog_enabled) {
+    showToast("Fog of War is off. Turn it on with the Fog button first.");
+    return;
+  }
+  if (fogBrushMode === "hide1") return patchGridFog({ hide_areas: [coord] });
+  if (fogBrushMode === "reveal1") return patchGridFog({ reveal_areas: [coord] });
+  const { c, r } = parseCoord(coord);
+  const from = `${colLabel(Math.max(0, c - 1))}${Math.max(0, r - 1) + 1}`;
+  const to = `${colLabel(Math.min(grid.width - 1, c + 1))}${Math.min(grid.height - 1, r + 1) + 1}`;
+  return patchGridFog({ reveal_areas: [`${from}:${to}`] });
+}
+
+function fogRevealOrHideAll(reveal) {
+  if (!_hasGridForFog()) return;
+  patchGridFog(reveal ? { reveal_all: true } : { fog_enabled: true, hide_all: true });
 }
 
 function inspectTile(coord) {
@@ -2042,13 +2628,16 @@ function renderTileInspector(coord) {
   const box = document.getElementById("tileInspector");
   if (!grid) return closeTileInspector();
 
-  const ter = (grid.terrain || []).find(t => String(t.coord || "").toUpperCase() === coord);
-  const tks = (grid.tokens || []).filter(tk => String(tk.coord || "").toUpperCase() === coord);
-  const allTokens = grid.tokens || [];
+  // Only what the party can see: fogged terrain and creatures are left out
+  const fog = fogView(grid);
+  const hidden = fog.isHidden(coord);
+  const ter = fog.terrain.find(t => String(t.coord || "").toUpperCase() === coord);
+  const allTokens = fog.tokens;
+  const tks = allTokens.filter(tk => String(tk.coord || "").toUpperCase() === coord);
 
   let body = `
     <div class="row-wrap between">
-      <strong style="color:var(--gold);">Square ${escapeHtml(coord)} ${ter ? `• ${escapeHtml(ter.label || ter.type)}` : "• Open Floor"}</strong>
+      <strong style="color:var(--gold);">Square ${escapeHtml(coord)} ${ter ? `• ${escapeHtml(ter.label || ter.type)}` : hidden ? "• 🌫 Unexplored" : "• Open Floor"}</strong>
       <button class="sm" onclick="closeTileInspector()">✕</button>
     </div>
   `;
@@ -2073,7 +2662,7 @@ function renderTileInspector(coord) {
       `;
     }).join("");
   } else {
-    body += `<div class="meta-line">No miniatures on ${escapeHtml(coord)}.</div>`;
+    body += `<div class="meta-line">${hidden ? "Hidden by Fog of War." : `No miniatures on ${escapeHtml(coord)}.`}</div>`;
   }
 
   if (allTokens.length) {
@@ -2162,7 +2751,13 @@ function downloadGridPng() {
     }
   }
 
-  (grid.terrain || []).forEach(t => {
+  const fog = fogView(grid);
+  ctx.fillStyle = "#07060a";
+  fog.hiddenCells.forEach(({ c, r }) => {
+    ctx.fillRect(padL + c * cell + 1, padT + r * cell + 1, cell - 2, cell - 2);
+  });
+
+  fog.terrain.forEach(t => {
     const pos = parseCoord(t.coord);
     if (!pos) return;
     const x = padL + pos.c * cell + 3;
@@ -2174,7 +2769,7 @@ function downloadGridPng() {
     ctx.fillText((t.label || t.type || "").slice(0, 11), x + (cell - 6) / 2, y + (cell - 6) / 2);
   });
 
-  (grid.tokens || []).forEach(tk => {
+  fog.tokens.forEach(tk => {
     const pos = parseCoord(tk.coord);
     if (!pos) return;
     const cx = padL + pos.c * cell + cell / 2;
@@ -2949,6 +3544,8 @@ async function generatePortrait(charId, charName) {
 
 window.addEventListener("DOMContentLoaded", () => {
   updateCoachUi();
+  updateWhisperUi();
+  updateGridToolsUi();
   refreshVoices();
   if ("speechSynthesis" in window) {
     window.speechSynthesis.onvoiceschanged = refreshVoices;

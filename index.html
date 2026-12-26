@@ -194,6 +194,7 @@
             <option value="">-- Select Drive Map --</option>
           </select>
           <button class="sm gold" id="btnGenWorldMap" onclick="generateScaleMap()">🗺 Paint World Map</button>
+          <button class="sm" onclick="openBookMaps()">📖 Book Maps</button>
           <button class="sm" onclick="loadMapView(true)">↻</button>
         </div>
 
@@ -492,6 +493,7 @@
         <div class="field">
           <label for="newCampBook">Adventure book the DM uses</label>
           <select id="newCampBook" style="padding:8px; font-size:0.86rem;"></select>
+          <button type="button" class="sm" onclick="openExtractor()">📥 Load a new book from a PDF</button>
         </div>
         <label class="toggle-row" id="newCampArchiveRow">
           <span>Archive <strong id="newCampArchiveName"></strong> at the same time (you can restore it later)</span>
@@ -511,6 +513,7 @@
       <div class="row-wrap">
         <button type="button" class="sm gold" onclick="openChronicle()">📖 Chronicle</button>
         <button type="button" class="sm" onclick="openAdventureBook()">📚 Adventure Book</button>
+        <button type="button" class="sm" onclick="openExtractor()">📥 Book Extractor</button>
         <button type="button" class="sm" onclick="openTvRemote()">📺 TV Screen</button>
         <button type="button" class="sm" onclick="openTableModels()">🏰 Real-World Models</button>
         <button type="button" class="sm" id="btnFightDifficulty" onclick="openFightDifficulty()">⚔ Fight Difficulty</button>
@@ -588,6 +591,7 @@
 </div>
 
 <div id="toast"></div>
-<script src="./app.js?v=20.4"></script>
+<script src="./app.js?v=21.0"></script>
+<script src="./extractor.js?v=21.0"></script>
 </body>
 </html>

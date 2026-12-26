@@ -3867,7 +3867,7 @@ async function generateScaleMap() {
     if (res.art_id) galleryImageCache[res.art_id] = res.image_data_url;
     await refreshState(true);
     renderMapStage();
-    showToast(isLocal ? "Street map painted & saved to Drive/Maps/Local!" : "World map painted & saved to Drive/Maps!");
+    showToast((isLocal ? "Street map painted & saved to Drive/Maps/Local!" : "World map painted & saved to Drive/Maps!") + (res.used_book_map ? " It follows the book's own map." : ""));
   } catch (e) {
     showToast(`Map generation failed: ${e.message}`, 5000);
   } finally {

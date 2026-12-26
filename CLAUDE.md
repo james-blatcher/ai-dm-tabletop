@@ -21,14 +21,16 @@ Never open or repeat any file there that holds a password or key.
 ## This repository
 
 - `index.html` is the layout, `styles.css` the look, `app.js` all the behaviour. `manifest.json` and `icon-512.png` make it installable.
+- `extractor.js` is the Book Extractor and the Book Maps pop-up. It loads after `app.js` and uses its helpers.
+- `vendor/` holds two free libraries, copied in unchanged: pdf.js 4.10.38 (legacy build) draws PDF pages, and pdf-lib 1.17.1 splits them. They only load when the extractor runs.
 - Plain HTML, CSS and JavaScript. There is no build step, package manager or test suite.
 - `main` is the live site. Merging publishes it.
 
 ## Rules
 
 - **This repository is public.** Never add PINs, keys, passwords, Drive links or ids, or personal details.
-- When `styles.css` or `app.js` changes, raise its `?v=` number in `index.html`. Never rename the files.
-- Before committing, run `node --check app.js` and check the file wasn't cut short. A truncated upload has broken the live site before.
+- When `styles.css`, `app.js` or `extractor.js` changes, raise its `?v=` number in `index.html`. Never rename the files.
+- Before committing, run `node --check` on `app.js` and `extractor.js` and check the file wasn't cut short. A truncated upload has broken the live site before.
 - Every pop-up must respect iPhone safe areas. Check phone and desktop widths.
 - New pop-ups should use the shared one: `openTablePopup(title, details, html)`. Its Close button stays in view, and sync never wipes a form in it.
 - Anything that deletes or resets asks for the name to be typed (`confirmFieldHtml`), and says what is kept.
@@ -42,6 +44,7 @@ Never open or repeat any file there that holds a password or key.
 - Tapping an attack, spell or item on the sheet (or ⓘ in My actions) opens `openAbout`, which shows what the server's `/describe` route returns. The drawings of each shape are in `SHAPES`, and its names must match `shape` in the backend's `details_2014.json`.
 - `?tv=1` turns the page into the shared TV screen. It always asks the server as `Party`. Never give it a way to load as a character, and never let it paint or save anything.
 - The names in `SOUND_BLOCKS` must match `SOUNDS` in the backend's `table_engine.py`.
+- A campaign book is opened on the player's own device and sent to the server in parts, because it's too big for the Drive bridge. Nothing from a book ever goes in this repository. The players are the ones using it, so names and pictures from the book only show behind a spoilers button.
 - Rules text comes from the server. Don't copy rulebook pages into this repository.
 - Grid squares are named like `X3 Y-2`, to match the real grids: `X0 Y0` is the centre, X rises to the right and Y rises upwards. Use `squareName` and `parseCoord`, and never count from the top left in anything a player sees.
 - Physical dice are the default, and Action Coach is off by default.

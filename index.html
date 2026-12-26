@@ -11,7 +11,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/png" href="./icon-512.png" />
   <link rel="apple-touch-icon" href="./icon-512.png" />
-  <link rel="stylesheet" href="./styles.css?v=13.3" />
+  <link rel="stylesheet" href="./styles.css?v=13.4" />
 </head>
 <body data-view="chat">
 
@@ -66,7 +66,7 @@
         <button id="btnWhisperToggle" onclick="toggleWhisperMode()" title="Secret Whisper to DM (private to your character)">🤫</button>
         <button class="gold" id="btnDiceTray" onclick="openDiceTray()" title="Digital Dice Tray (physical dice are default)">🎲</button>
         <button id="btnVoiceInput" onclick="toggleVoiceInput()" title="Push-to-Talk Voice Input (en-GB)">🎙</button>
-        <textarea id="chatInput" rows="1" placeholder="Declare your action or ask the DM..." onkeydown="handleChatKey(event)"></textarea>
+        <textarea id="chatInput" rows="1" placeholder="Declare your action or ask 'What does ___ look like?'..." onkeydown="handleChatKey(event)"></textarea>
         <button class="primary" id="btnSend" onclick="sendChat()">Send</button>
       </div>
     </div>
@@ -496,6 +496,6 @@
 </div>
 
 <div id="toast"></div>
-<script src="./app.js?v=13.3"></script>
+<script src="./app.js?v=13.4"></script>
 </body>
 </html>

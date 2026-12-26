@@ -231,8 +231,8 @@ nav.bottom-nav button {
   border-radius: 0;
   background: transparent;
   color: var(--muted);
-  /* Bottom padding keeps labels above the iPhone home bar while the highlight reaches the edge */
-  padding: 9px 4px max(10px, calc(env(safe-area-inset-bottom, 0px) - 10px));
+  /* Labels sit just above the iPhone home bar, which takes up the bottom 13px or so */
+  padding: 9px 4px max(10px, calc(env(safe-area-inset-bottom, 0px) - 18px));
   font-size: 0.72rem;
   display: flex;
   flex-direction: column;
@@ -670,13 +670,9 @@ details.tool-log ul { margin: 6px 0 2px 16px; }
 .composer-row textarea {
   flex: 1;
   resize: none;
-  min-height: 44px;
+  line-height: 1.35;
+  min-height: 66px; /* two full lines, so the hint isn't cut off */
   max-height: 120px;
-}
-.composer-row textarea::placeholder {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .composer-row.whisper-mode textarea {
   border-color: var(--whisper);

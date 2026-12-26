@@ -11,6 +11,8 @@
   --crimson: #cf3d4e;
   --emerald: #34b378;
   --sky: #5098e6;
+  --whisper: #9b72f2;
+  --whisper-dim: #261842;
   --radius: 12px;
   --tile-size: 62px;
 }
@@ -139,6 +141,22 @@ button.primary { background: var(--crimson); border-color: var(--crimson); color
 button.gold { background: var(--gold-dim); border-color: var(--gold); color: var(--gold); }
 button.active-toggle { background: var(--crimson); border-color: #ff8c99; color: #fff; }
 button.emerald { background: #153b29; border-color: var(--emerald); color: #9ff0c8; }
+button.whisper-active {
+  background: var(--whisper-dim);
+  border-color: var(--whisper);
+  color: #e4d4ff;
+  box-shadow: 0 0 10px rgba(155, 114, 242, 0.45);
+}
+button.voice-listening {
+  background: var(--crimson);
+  border-color: #ff9aa6;
+  color: #fff;
+  animation: pulseMic 1.05s infinite;
+}
+@keyframes pulseMic {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(207, 61, 78, 0.75); }
+  50% { box-shadow: 0 0 0 8px rgba(207, 61, 78, 0); }
+}
 button.sm { padding: 5px 8px; font-size: 0.74rem; }
 button.xs { padding: 3px 7px; font-size: 0.7rem; }
 
@@ -345,6 +363,35 @@ nav.bottom-nav button.active {
 }
 .coop-busy-bar.active { display: flex; }
 
+/* Stage 13: Whisper & Voice Status Banners */
+.whisper-banner {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: linear-gradient(90deg, #261842, #1a122c);
+  border: 1px solid var(--whisper);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 0.78rem;
+  color: #e4d4ff;
+}
+.whisper-banner.active { display: flex; }
+
+.voice-banner {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: linear-gradient(90deg, #33131b, #1d1219);
+  border: 1px solid var(--crimson);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 0.78rem;
+  color: #ffc2ca;
+}
+.voice-banner.active { display: flex; }
+
 .init-track {
   display: flex;
   gap: 6px;
@@ -405,6 +452,18 @@ nav.bottom-nav button.active {
   max-width: 100%;
   background: linear-gradient(135deg, #231824, #16121b);
   border: 1px solid var(--gold);
+}
+/* Stage 13: Secret Whisper Messages */
+.msg.whisper {
+  background: linear-gradient(135deg, #22163b, #151026);
+  border: 1px dashed var(--whisper);
+  box-shadow: 0 2px 14px rgba(155, 114, 242, 0.16);
+}
+.msg.model.whisper {
+  border-left: 3px solid var(--whisper);
+}
+.msg.whisper .msg-label {
+  color: #cbb0ff;
 }
 
 .recap-hero-wrap {
@@ -596,7 +655,7 @@ details.tool-log ul { margin: 6px 0 2px 16px; }
 }
 .composer-row {
   display: flex;
-  gap: 6px;
+  gap: 5px;
   align-items: flex-end;
 }
 .composer-row textarea {
@@ -604,6 +663,10 @@ details.tool-log ul { margin: 6px 0 2px 16px; }
   resize: none;
   min-height: 44px;
   max-height: 120px;
+}
+.composer-row.whisper-mode textarea {
+  border-color: var(--whisper);
+  background: #1b132b;
 }
 
 /* Cards & Badges */
@@ -658,6 +721,7 @@ details.tool-log ul { margin: 6px 0 2px 16px; }
 }
 .badge.cond { border-color: var(--crimson); color: #ffa3ad; }
 .badge.gold { border-color: var(--gold); color: var(--gold); background: var(--gold-dim); }
+.badge.whisper { border-color: var(--whisper); color: #e4d4ff; background: var(--whisper-dim); }
 .badge.disp-hostile { background: #3b131b; border-color: var(--crimson); color: #ff9ba6; }
 .badge.disp-wary { background: #332714; border-color: var(--gold); color: #f5d388; }
 .badge.disp-friendly { background: #143625; border-color: var(--emerald); color: #9cf2c6; }
@@ -705,7 +769,7 @@ details.tool-log ul { margin: 6px 0 2px 16px; }
 .between { justify-content: space-between; }
 .empty { color: var(--muted); font-size: 0.88rem; padding: 10px 0; }
 
-/* Zoomable Square Battle Map */
+/* Zoomable Square Battle Map + Stage 13 Tactical Tools & Fog of War */
 .map-toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -717,6 +781,45 @@ details.tool-log ul { margin: 6px 0 2px 16px; }
   border-radius: var(--radius);
   padding: 10px 12px;
 }
+
+.grid-tools-bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 7px 10px;
+}
+
+.grid-subbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  background: #14101c;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 7px 10px;
+}
+
+.grid-tool-readout {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  background: linear-gradient(90deg, #21192d, #16121f);
+  border: 1px solid var(--gold);
+  border-radius: 10px;
+  padding: 8px 11px;
+  font-size: 0.8rem;
+  color: var(--text);
+}
+.grid-tool-readout.active { display: flex; }
 
 .map-viewport {
   flex: 1;
@@ -733,12 +836,22 @@ details.tool-log ul { margin: 6px 0 2px 16px; }
 }
 
 .battle-stage {
+  position: relative;
   display: inline-grid;
   gap: 2px;
   background: #231d2c;
   padding: 8px;
   border-radius: 10px;
   border: 2px solid #483b57;
+}
+
+.grid-overlay-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 4;
 }
 
 .grid-hdr {
@@ -781,6 +894,41 @@ details.tool-log ul { margin: 6px 0 2px 16px; }
 .grid-tile.ter-fire, .grid-tile.ter-lava { background: #592019; border-color: #e66135; }
 .grid-tile.ter-stairs { background: #2f2a3f; border-color: #7c719c; }
 .grid-tile.ter-other { background: #272230; border-color: #4f465e; }
+
+/* Stage 13: Fog of War & Tactical Overlays */
+.grid-tile.fog-hidden {
+  background: repeating-linear-gradient(
+    -45deg,
+    #0a080f,
+    #0a080f 6px,
+    #130f1c 6px,
+    #130f1c 12px
+  ) !important;
+  border-color: #1f1a29 !important;
+}
+.grid-tile.fog-hidden .tile-coord {
+  color: rgba(166, 154, 176, 0.22);
+}
+.fog-veil-icon {
+  font-size: 0.72rem;
+  opacity: 0.26;
+  pointer-events: none;
+  user-select: none;
+}
+
+.grid-tile.tile-ruler-a,
+.grid-tile.tile-ruler-b {
+  border-color: var(--sky) !important;
+  box-shadow: inset 0 0 0 2px var(--sky), 0 0 8px rgba(80, 152, 230, 0.5);
+}
+
+.grid-tile.tile-aoe {
+  box-shadow: inset 0 0 0 999px rgba(235, 92, 52, 0.28), inset 0 0 0 1px rgba(255, 160, 90, 0.75);
+}
+.grid-tile.tile-aoe-origin {
+  border-color: #ffd166 !important;
+  box-shadow: inset 0 0 0 2px #ffd166, inset 0 0 0 999px rgba(235, 92, 52, 0.36);
+}
 
 .tile-coord {
   position: absolute;

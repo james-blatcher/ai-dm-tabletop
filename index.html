@@ -11,7 +11,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/png" href="./icon-512.png" />
   <link rel="apple-touch-icon" href="./icon-512.png" />
-  <link rel="stylesheet" href="./styles.css?v=11.0" />
+  <link rel="stylesheet" href="./styles.css?v=12.0" />
 </head>
 <body data-view="chat">
 
@@ -48,6 +48,7 @@
     <div class="composer">
       <div class="quick-chips">
         <button class="sm" onclick="fillPrompt('We inspect the room carefully. What stands out?')">Inspect room</button>
+        <button class="sm" onclick="fillPrompt('What does ... look like?')">👁 Show me...</button>
         <button class="sm" onclick="fillPrompt('Set up a 5ft tactical grid for this area so we can place our minis.')">Request grid</button>
         <button class="sm" onclick="fillPrompt('We take a short rest and tend our wounds.')">Short rest</button>
         <button class="sm gold" id="btnSceneArt" onclick="generateSceneArt()">🎨 Illustrate</button>
@@ -60,7 +61,7 @@
           <option value="Party">Party</option>
         </select>
         <button class="gold" id="btnDiceTray" onclick="openDiceTray()" title="Digital Dice Tray (physical dice are default)">🎲</button>
-        <textarea id="chatInput" rows="1" placeholder="Declare your action..." onkeydown="handleChatKey(event)"></textarea>
+        <textarea id="chatInput" rows="1" placeholder="Declare your action or ask 'What does ___ look like?'..." onkeydown="handleChatKey(event)"></textarea>
         <button class="primary" id="btnSend" onclick="sendChat()">Send</button>
       </div>
     </div>
@@ -181,10 +182,21 @@
         <div class="row-wrap between">
           <div>
             <strong style="color:var(--gold);">Art &amp; Handouts Gallery</strong>
-            <div class="meta-line">Archived scenes, portraits, NPCs &amp; maps from Google Drive.</div>
+            <div class="meta-line">Archived items, handouts, landmarks, recaps, NPCs &amp; maps from Drive.</div>
           </div>
           <button class="sm" onclick="loadGallery()">↻ Refresh</button>
         </div>
+
+        <div id="galleryFilterBar" class="filter-pills">
+          <button class="active" data-filter="all" onclick="setGalleryFilter('all')">All</button>
+          <button data-filter="item" onclick="setGalleryFilter('item')">🗡 Items</button>
+          <button data-filter="handout" onclick="setGalleryFilter('handout')">📜 Handouts</button>
+          <button data-filter="landmark" onclick="setGalleryFilter('landmark')">🏛 Landmarks</button>
+          <button data-filter="scenes" onclick="setGalleryFilter('scenes')">🎨 Scenes &amp; Recaps</button>
+          <button data-filter="characters" onclick="setGalleryFilter('characters')">🎭 NPCs &amp; Party</button>
+          <button data-filter="maps" onclick="setGalleryFilter('maps')">🗺 Maps</button>
+        </div>
+
         <div id="galleryList" class="card-grid">
           <div class="empty">Open Gallery to load your campaign artwork archive.</div>
         </div>
@@ -367,9 +379,9 @@
       </div>
     </div>
 
-    <!-- TABLETOP OPTIONS, CO-OP SYNC, NPC PORTRAITS & DM READ-ALOUD -->
+    <!-- TABLETOP OPTIONS, CO-OP SYNC, ART & DM READ-ALOUD -->
     <div class="settings-section">
-      <h3>Co-Op Sync, NPC Art &amp; DM Read-Aloud</h3>
+      <h3>Co-Op Sync, Visual Art &amp; DM Read-Aloud</h3>
       <label class="toggle-row">
         <span><strong>Live Co-Op Sync</strong> (auto-updates every 3s for remote players)</span>
         <input id="cfgCoopSync" type="checkbox" checked />
@@ -377,6 +389,10 @@
       <label class="toggle-row">
         <span><strong>Auto-Paint NPC Portraits</strong> (paints notable NPCs as you meet them)</span>
         <input id="cfgAutoPaintNpc" type="checkbox" checked />
+      </label>
+      <label class="toggle-row">
+        <span><strong>Auto-Paint Items, Handouts &amp; Landmarks</strong> (special discoveries; chat requests always paint)</span>
+        <input id="cfgAutoPaintVis" type="checkbox" checked />
       </label>
       <label class="toggle-row">
         <span><strong>Show Available Actions</strong> (Action Coach — off by default)</span>
@@ -427,6 +443,6 @@
 </div>
 
 <div id="toast"></div>
-<script src="./app.js?v=11.0"></script>
+<script src="./app.js?v=12.0"></script>
 </body>
 </html>

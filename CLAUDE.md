@@ -1,0 +1,40 @@
+# AI Dungeon Master: frontend
+
+The web page for a private D&D 5e app where Gemini plays the Dungeon Master. This repository is the frontend, published by GitHub Pages. The backend is a separate private repository, `james-niall-ai-dnd`.
+
+## Read first
+
+James keeps the project's reference files in Google Drive, at the top level of the folder "Dungeons and Dragons AI":
+
+1. `AI_DM_Project_Intro.md`: what the project is and who it's for
+2. `AI_DM_Project_Structure.md`: how every part is built and connected
+3. `AI_DM_Upgrade_Stages.md`: what's done, in progress and planned
+
+If you have Google Drive access, find them by name and read them before planning or changing anything. Their links change when they're updated, so don't save links to them. If you can't reach Drive, say so and work from this file and the code.
+
+If those files disagree with the code, trust the code and tell James.
+
+When your work changes the structure or finishes a stage, update the matching Drive file, or give James the exact text to add.
+
+Never open or repeat any file there that holds a password or key.
+
+## This repository
+
+- `index.html` is the layout, `styles.css` the look, `app.js` all the behaviour. `manifest.json` and `icon-512.png` make it installable.
+- Plain HTML, CSS and JavaScript. There is no build step, package manager or test suite.
+- `main` is the live site. Merging publishes it.
+
+## Rules
+
+- **This repository is public.** Never add PINs, keys, passwords, Drive links or ids, or personal details.
+- When `styles.css` or `app.js` changes, raise its `?v=` number in `index.html`. Never rename the files.
+- Before committing, run `node --check app.js` and check the file wasn't cut short. A truncated upload has broken the live site before.
+- Every pop-up must respect iPhone safe areas. Check phone and desktop widths.
+- Physical dice are the default, and Action Coach is off by default.
+- Show dates as DD/MM/YYYY.
+
+## Working with James
+
+- Stages are split into Part A (backend) and Part B (frontend). Say when one pull request must be merged before the other.
+- Put changes on a branch and open a pull request. James decides when to merge.
+- Give complete files if James asks to paste code by hand.

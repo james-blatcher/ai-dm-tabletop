@@ -30,6 +30,10 @@ Never open or repeat any file there that holds a password or key.
 - When `styles.css` or `app.js` changes, raise its `?v=` number in `index.html`. Never rename the files.
 - Before committing, run `node --check app.js` and check the file wasn't cut short. A truncated upload has broken the live site before.
 - Every pop-up must respect iPhone safe areas. Check phone and desktop widths.
+- New pop-ups should use the shared one: `openTablePopup(title, details, html)`. Its Close button stays in view, and sync never wipes a form in it.
+- Put names and other text from the DM in `data-` attributes, not inside `onclick` code. An apostrophe would break it.
+- Pass the active speaker as `viewer` when loading state or using shops and loot, or whispered ones stay hidden.
+- Rules text comes from the server. Don't copy rulebook pages into this repository.
 - Physical dice are the default, and Action Coach is off by default.
 - Show dates as DD/MM/YYYY.
 

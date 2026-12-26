@@ -11,7 +11,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/png" href="./icon-512.png" />
   <link rel="apple-touch-icon" href="./icon-512.png" />
-  <link rel="stylesheet" href="./styles.css?v=13.4" />
+  <link rel="stylesheet" href="./styles.css?v=14.0" />
 </head>
 <body data-view="chat">
 
@@ -56,6 +56,7 @@
         <button class="sm" onclick="fillPrompt('We take a short rest and tend our wounds.')">Short rest</button>
         <button class="sm gold" id="btnSceneArt" onclick="generateSceneArt()">🎨 Illustrate</button>
         <button class="sm" id="btnCoachToggle" onclick="toggleActionCoach()">🧭 Coach: OFF</button>
+        <button class="sm" id="btnAmbience" onclick="openAmbience()" title="Background sound, on this device only">🎵 Ambience</button>
         <button class="sm" onclick="undoLastTurn(false)" title="Undo last turn">↩ Undo</button>
         <button class="sm" onclick="undoLastTurn(true)" title="Regenerate last DM reply">↻ Reroll</button>
       </div>
@@ -227,6 +228,7 @@
           </div>
         </div>
 
+        <div id="openOffers"></div>
         <div id="partyList" class="card-grid"></div>
       </div>
 
@@ -317,6 +319,17 @@
 <!-- FULL LIVE 5E CHARACTER SHEET MODAL -->
 <div id="sheetModal" class="modal-backdrop" onclick="if(event.target===this) closeCharacterSheet()">
   <div class="modal sheet-modal" id="sheetContent"></div>
+</div>
+
+<!-- STAGE 14 SHARED POP-UP: RULES, CONCENTRATION, RESTS, LEVEL-UPS, SHOPS, LOOT & AMBIENCE -->
+<div id="tablePopup" class="modal-backdrop" onclick="if(event.target===this) closeTablePopup()">
+  <div class="modal table-popup" role="dialog" aria-modal="true" aria-labelledby="tablePopupTitle">
+    <div class="table-popup-head">
+      <h2 id="tablePopupTitle"></h2>
+      <button onclick="closeTablePopup()">✕ Close</button>
+    </div>
+    <div id="tablePopupBody" class="table-popup-body"></div>
+  </div>
 </div>
 
 <!-- FULL DYNAMIC NPC DOSSIER MODAL -->
@@ -496,6 +509,6 @@
 </div>
 
 <div id="toast"></div>
-<script src="./app.js?v=13.4"></script>
+<script src="./app.js?v=14.0"></script>
 </body>
 </html>

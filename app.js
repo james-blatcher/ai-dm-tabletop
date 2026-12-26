@@ -232,7 +232,12 @@ function onSpeakerChange() {
   whisperMode = false;
   updateWhisperUi();
   // Clear the previous character's private messages straight away, then reload as the new viewer
-  document.querySelectorAll("#chatFeed .msg.whisper").forEach(el => el.remove());
+  document.querySelectorAll("#chatFeed .msg.whisper, #chatFeed .inline-offer-card.private").forEach(el => el.remove());
+  if (currentState?.offers) {
+    currentState.offers = currentState.offers.filter(o => !o.visible_to.length);
+    renderOpenOffers(currentState.offers);
+  }
+  closeTablePopup();
   lastMessagesFingerprint = "";
   if (config.apiPin) pollCoopSync(true);
 }
@@ -242,6 +247,7 @@ function onSpeakerChange() {
 -------------------------------------------------------------------------- */
 
 function _setVoiceUi(listening, previewText = "") {
+  if (voiceListening && !listening) pauseAmbienceForMic(false);
   voiceListening = listening;
   const btn = document.getElementById("btnVoiceInput");
   const banner = document.getElementById("voiceStatusBanner");
@@ -333,6 +339,7 @@ function toggleVoiceInput() {
       showToast(`Voice input error: ${code}`, 3500);
     }
     voiceRecognizer = null;
+    pauseAmbienceForMic(false); // it can fail before it ever starts listening
     _setVoiceUi(false);
   };
 
@@ -345,10 +352,12 @@ function toggleVoiceInput() {
     input.focus();
   };
 
+  pauseAmbienceForMic(true);
   try {
     rec.start();
   } catch (e) {
     voiceRecognizer = null;
+    pauseAmbienceForMic(false);
     _setVoiceUi(false);
     showToast(`Could not start microphone: ${e.message}`, 3500);
   }
@@ -529,6 +538,7 @@ function syncChatFeedFromServer(messages, activeGrid, announceNewDm = false) {
     if (Array.isArray(m.visual_requests) && m.visual_requests.length) {
       m.visual_requests.forEach(v => appendInlineVisualCard(v, false));
     }
+    appendOfferCards(m.offers);
   });
 
   lastMessagesFingerprint = fp;
@@ -730,6 +740,8 @@ async function saveSettings(event) {
     document.getElementById("speakerSelect").value = "Party";
     clearGridOverlay(false);
     updateWhisperUi();
+    currentState = null;
+    closeTablePopup();
     document.getElementById("chatFeed").innerHTML =
       `<div class="empty">Switched campaign. Tap <strong>Start / Recap</strong> to load your opening.</div>`;
   }
@@ -905,7 +917,7 @@ async function archiveFromStalePrompt() {
 
 async function refreshState(silent = false) {
   try {
-    const state = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/state`);
+    const state = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/state?viewer=${encodeURIComponent(getActiveSpeaker())}`);
     if (state.campaign?.sync_version) {
       lastSyncVersion = Number(state.campaign.sync_version);
     }
@@ -956,6 +968,7 @@ function applyState(state) {
     const freshNpc = (state.npcs || []).find(n => (n.npc_id || n.entity_id) === openNpcId);
     if (freshNpc) renderNpcDossier(freshNpc);
   }
+  refreshStage14(state);
 }
 
 function renderCombatBar(combat) {
@@ -1742,6 +1755,7 @@ async function startSession() {
       if (Array.isArray(m.visual_requests) && m.visual_requests.length) {
         m.visual_requests.forEach(v => appendInlineVisualCard(v, false));
       }
+      appendOfferCards(m.offers);
     });
     lastMessagesFingerprint = _messagesFingerprint(msgs);
     warmPendingVisualCards(data.state?.recent_art || []);
@@ -1833,6 +1847,7 @@ async function sendChat(overrideMsg = null, overrideSpeaker = null, overrideWhis
     (data.visual_requests || []).forEach(v => {
       appendInlineVisualCard(v, true);
     });
+    appendOfferCards(data.offers);
 
     if (prefs.autoReadDm && dmCard && !isWhisper) {
       const readBtn = dmCard.querySelector("button");
@@ -1857,7 +1872,7 @@ async function sendChat(overrideMsg = null, overrideSpeaker = null, overrideWhis
 
 function _stripLastTurnFromFeed() {
   const feed = document.getElementById("chatFeed");
-  const nodes = [...feed.querySelectorAll(".msg:not(.recap), .inline-npc-card, .inline-visual-card")];
+  const nodes = [...feed.querySelectorAll(".msg:not(.recap), .inline-npc-card, .inline-visual-card, .inline-offer-card")];
   for (let i = nodes.length - 1; i >= 0; i--) {
     const role = nodes[i].dataset.role;
     nodes[i].remove();
@@ -2818,7 +2833,7 @@ function renderParty(chars) {
     const initials = escapeHtml((c.name || "?").slice(0, 2).toUpperCase());
     const slots = Object.entries(c.spell_slots || {}).sort(([a], [b]) => Number(a) - Number(b))
       .map(([lvl, s]) => `<span class="badge">L${lvl}: ${s.current}/${s.max}</span>`).join(" ");
-    const conds = (c.conditions || []).map(x => `<span class="badge cond">${escapeHtml(x)}</span>`).join(" ");
+    const conds = [concentrationBadges(c), condBadges(c)].filter(Boolean).join(" ");
 
     return `
       <div class="card party-card" onclick="openCharacterSheet('${escapeHtml(c.char_id)}')">
@@ -2831,7 +2846,7 @@ function renderParty(chars) {
             </div>
             <div class="meta-line">${escapeHtml([c.race, c.char_class, c.subclass].filter(Boolean).join(" • "))}</div>
             <div class="row-wrap" style="font-size:0.8rem; margin-top:4px;">
-              <span><strong>HP</strong> ${c.hp}/${c.max_hp}</span>
+              <span><strong>HP</strong> ${c.hp}/${c.max_hp}${c.temp_hp ? ` <span class="badge gold">+${c.temp_hp} temp</span>` : ""}</span>
               <span><strong>AC</strong> ${c.ac || 10}</span>
               <span><strong>Gold</strong> ${c.gold || 0}</span>
             </div>
@@ -2844,7 +2859,10 @@ function renderParty(chars) {
           <button class="sm" onclick="nudgeChar('${escapeHtml(c.char_id)}', {hp_delta:-5})">-5 HP</button>
           <button class="sm" onclick="nudgeChar('${escapeHtml(c.char_id)}', {hp_delta:-1})">-1</button>
           <button class="sm" onclick="nudgeChar('${escapeHtml(c.char_id)}', {hp_delta:5})">+5 HP</button>
-          <button class="sm gold" onclick="nudgeChar('${escapeHtml(c.char_id)}', {hp_delta:999, restore_all_slots:true})">Long Rest</button>
+          <button class="sm" onclick="promptHp('${escapeHtml(c.char_id)}')">± HP</button>
+          <button class="sm" onclick="openShortRest('${escapeHtml(c.char_id)}')">Short Rest</button>
+          <button class="sm gold" onclick="takeLongRest('${escapeHtml(c.char_id)}')">Long Rest</button>
+          ${c.level_up_available ? `<button class="sm emerald" onclick="openLevelUp('${escapeHtml(c.char_id)}')">⬆ Level Up</button>` : ""}
           <button class="sm" onclick="openCharacterSheet('${escapeHtml(c.char_id)}')">Full Sheet →</button>
         </div>
       </div>
@@ -2931,7 +2949,9 @@ function renderFullSheet(c) {
         <div class="row-wrap" style="margin-top:8px;">
           <button class="sm gold" onclick="syncCharacterDrive('${escapeHtml(c.char_id)}','${escapeHtml(defaultFolder)}')">☁ Sync Sheet &amp; Art from Drive</button>
           <button class="sm" onclick="generatePortrait('${escapeHtml(c.char_id)}','${escapeHtml(c.name)}')">🎨 Paint Portrait</button>
-          <button class="sm" onclick="nudgeChar('${escapeHtml(c.char_id)}',{hp_delta:999, restore_all_slots:true})">⛺ Long Rest</button>
+          <button class="sm" onclick="openShortRest('${escapeHtml(c.char_id)}')">🔥 Short Rest</button>
+          <button class="sm" onclick="takeLongRest('${escapeHtml(c.char_id)}')">⛺ Long Rest</button>
+          ${(c.level || 1) < 20 ? `<button class="sm ${c.level_up_available ? "emerald" : ""}" onclick="openLevelUp('${escapeHtml(c.char_id)}')">⬆ Level Up</button>` : ""}
         </div>
       </div>
     </div>
@@ -2943,6 +2963,8 @@ function renderFullSheet(c) {
         <button class="sm" onclick="nudgeChar('${escapeHtml(c.char_id)}',{hp_delta:-1})">-1</button>
         <button class="sm" onclick="nudgeChar('${escapeHtml(c.char_id)}',{hp_delta:1})">+1</button>
         <button class="sm" onclick="nudgeChar('${escapeHtml(c.char_id)}',{hp_delta:5})">+5 HP</button>
+        <button class="sm" onclick="promptHp('${escapeHtml(c.char_id)}')">± HP</button>
+        <button class="sm" onclick="promptTempHp('${escapeHtml(c.char_id)}')">+ Temp HP</button>
       </div>
       <div class="row-wrap">
         <button class="sm" onclick="promptGold('${escapeHtml(c.char_id)}')">± Gold (${c.gold || 0} gp)</button>
@@ -2951,14 +2973,14 @@ function renderFullSheet(c) {
     </div>
 
     <div class="stat-strip">
-      <div class="stat-box"><div class="lbl">HP</div><div class="val">${c.hp}/${c.max_hp}</div></div>
+      <div class="stat-box"><div class="lbl">HP</div><div class="val">${c.hp}/${c.max_hp}</div>${c.temp_hp ? `<div class="sub">+${c.temp_hp} temp</div>` : ""}</div>
       <div class="stat-box"><div class="lbl">AC</div><div class="val">${c.ac || 10}</div></div>
       <div class="stat-box"><div class="lbl">Init</div><div class="val">${fmtSigned(c.initiative_bonus)}</div></div>
       <div class="stat-box"><div class="lbl">Speed</div><div class="val" style="font-size:0.95rem;">${escapeHtml(c.speed || "30 ft")}</div></div>
       <div class="stat-box"><div class="lbl">Prof</div><div class="val">${fmtSigned(c.proficiency_bonus)}</div></div>
       <div class="stat-box"><div class="lbl">Pass. Perc</div><div class="val">${c.passive_perception || 10}</div></div>
-      <div class="stat-box"><div class="lbl">Hit Dice</div><div class="val" style="font-size:0.95rem;">${escapeHtml(c.hit_dice || `${c.level || 1}d8`)}</div></div>
-      <div class="stat-box"><div class="lbl">XP</div><div class="val" style="font-size:0.95rem;">${c.xp || 0}</div></div>
+      <div class="stat-box"><div class="lbl">Hit Dice</div><div class="val" style="font-size:0.95rem;">${escapeHtml(hitDiceText(c))}</div></div>
+      <div class="stat-box"><div class="lbl">XP</div><div class="val" style="font-size:0.95rem;">${c.xp || 0}</div>${c.xp_for_next_level ? `<div class="sub">next ${c.xp_for_next_level}</div>` : ""}</div>
     </div>
 
     <div class="ability-grid">${abilitiesHtml}</div>
@@ -2973,7 +2995,9 @@ function renderFullSheet(c) {
         <h4>Attacks &amp; Combat</h4>
         ${attacksHtml}
         <h4 style="margin-top:6px;">Active Conditions</h4>
-        ${badgeList(c.conditions, "cond")}
+        <div class="row-wrap">${condBadges(c)}<button class="xs" onclick="openConditionList('${escapeHtml(c.char_id)}')">+ Condition</button></div>
+        <h4 style="margin-top:6px;">Concentration</h4>
+        <div class="row-wrap">${concentrationBadges(c)}<button class="xs" onclick="openConcentration('${escapeHtml(c.char_id)}')">${c.concentration ? "Change" : "Concentrate on a spell"}</button></div>
       </div>
 
       <div class="sheet-section">
@@ -3539,6 +3563,842 @@ async function generatePortrait(charId, charName) {
 }
 
 /* --------------------------------------------------------------------------
+   Stage 14: Shared Pop-up for Rules, Rests, Level-Ups, Shops, Loot & Ambience
+-------------------------------------------------------------------------- */
+
+let tablePopup = null; // { kind, ...details } while the pop-up is open
+let tableActionInFlight = false;
+let conditionRules = null;
+let seenConcentrationChecks = new Set();
+
+function openTablePopup(title, popup, bodyHtml) {
+  tablePopup = popup;
+  document.getElementById("tablePopupTitle").textContent = title;
+  const body = document.getElementById("tablePopupBody");
+  body.innerHTML = bodyHtml;
+  body.scrollTop = 0;
+  document.getElementById("tablePopup").classList.add("open");
+}
+
+function setTablePopupBody(html) {
+  document.getElementById("tablePopupBody").innerHTML = html;
+}
+
+function closeTablePopup() {
+  tablePopup = null;
+  document.getElementById("tablePopup").classList.remove("open");
+  maybeAskConcentrationSave();
+}
+
+function findChar(charId) {
+  return (currentState?.characters || []).find(c => c.char_id === charId);
+}
+
+// Two characters can share a name, so add the id when it's needed to tell them apart
+function charLabel(c) {
+  const twins = (currentState?.characters || []).filter(x => x.name === c.name).length > 1;
+  return twins ? `${c.name} (${c.char_id})` : c.name;
+}
+
+function charPath(charId, tail = "") {
+  return `/campaigns/${encodeURIComponent(config.campaignId)}/characters/${encodeURIComponent(charId)}${tail}`;
+}
+
+// Runs one save at a time, so a double tap can't buy or roll twice
+async function runTableAction(work) {
+  if (tableActionInFlight) return null;
+  tableActionInFlight = true;
+  document.getElementById("tablePopup").classList.add("busy");
+  try {
+    const res = await work();
+    await refreshState(true);
+    return res;
+  } catch (e) {
+    showToast(e.message, 5000);
+    return null;
+  } finally {
+    tableActionInFlight = false;
+    document.getElementById("tablePopup").classList.remove("busy");
+  }
+}
+
+// Called after every sync. Forms are left alone so nobody loses what they're typing.
+function refreshStage14(state) {
+  renderOpenOffers(state.offers || []);
+  document.querySelectorAll("#chatFeed .inline-offer-card").forEach(fillOfferCard);
+  if (tablePopup?.kind === "offer") renderOfferPopup();
+  if (tablePopup?.kind === "save" && !findConcentrationCheck(tablePopup.charId, tablePopup.checkId)) closeTablePopup();
+  else maybeAskConcentrationSave();
+}
+
+/* ---- Conditions ---- */
+
+async function loadConditionRules() {
+  if (!conditionRules) conditionRules = await apiFetch("/rules/conditions");
+  return conditionRules.conditions;
+}
+
+function condBadges(c) {
+  return (c.conditions || []).map(x =>
+    `<button class="badge cond tap" data-cond="${escapeHtml(x)}" data-char="${escapeHtml(c.char_id)}" onclick="event.stopPropagation(); openCondition(this.dataset.cond, this.dataset.char)">${escapeHtml(x)}</button>`
+  ).join(" ");
+}
+
+// "Exhaustion 2", "poisoned (1 hour)" and "Paralysed" all find their rule
+function matchCondition(rules, name) {
+  const words = String(name).toLowerCase().replace(/paralysed/g, "paralyzed").match(/[a-z]+/g) || [];
+  return Object.keys(rules).find(k => words.includes(k.toLowerCase()));
+}
+
+async function openCondition(name, charId) {
+  let rules;
+  try {
+    rules = await loadConditionRules();
+  } catch (e) {
+    return showToast(`Couldn't load the rules: ${e.message}`, 4000);
+  }
+  const key = matchCondition(rules, name);
+  const c = findChar(charId);
+  const active = (c?.conditions || []).includes(name);
+  const text = key
+    ? `<ul class="rule-list">${rules[key].map(r => `<li>${escapeHtml(r)}</li>`).join("")}</ul>`
+    : `<div class="popup-note">This isn't one of the standard conditions, so ask the DM what it does.</div>`;
+  openTablePopup(name, { kind: "condition" }, `
+    ${text}
+    ${c ? `<button class="${active ? "" : "primary"}" data-cond="${escapeHtml(name)}" data-char="${escapeHtml(charId)}" onclick="setCondition(this.dataset.char, this.dataset.cond, ${!active})">${active ? "Remove from" : "Add to"} ${escapeHtml(charLabel(c))}</button>` : ""}
+    <div class="popup-small">${escapeHtml(conditionRules.attribution)}</div>
+  `);
+}
+
+async function openConditionList(charId) {
+  try {
+    const rules = await loadConditionRules();
+    openTablePopup("Conditions", { kind: "condition" }, `
+      <div class="popup-note">Tap one to read its rules, then add it.</div>
+      <div class="choice-grid">${Object.keys(rules).map(k =>
+        `<button data-cond="${escapeHtml(k)}" data-char="${escapeHtml(charId)}" onclick="openCondition(this.dataset.cond, this.dataset.char)">${escapeHtml(k)}</button>`).join("")}</div>
+    `);
+  } catch (e) {
+    showToast(`Couldn't load the rules: ${e.message}`, 4000);
+  }
+}
+
+async function setCondition(charId, name, add) {
+  const res = await runTableAction(() => apiFetch(charPath(charId), "PATCH", add ? { add_conditions: [name] } : { remove_conditions: [name] }));
+  if (res) closeTablePopup();
+}
+
+/* ---- Concentration ---- */
+
+function findConcentrationCheck(charId, checkId) {
+  return (findChar(charId)?.concentration_checks || []).find(k => k.check_id === checkId);
+}
+
+function concentrationBadges(c) {
+  const id = escapeHtml(c.char_id);
+  const spell = c.concentration
+    ? `<button class="badge conc tap" data-char="${id}" onclick="event.stopPropagation(); openConcentration(this.dataset.char)">🧠 ${escapeHtml(c.concentration.spell)}</button>` : "";
+  const checks = c.concentration_checks || [];
+  const save = checks.length
+    ? `<button class="badge cond tap" data-char="${id}" onclick="event.stopPropagation(); openConcentrationSave(this.dataset.char)">⚠ CON save DC ${Number(checks[0].dc)}${checks.length > 1 ? ` (+${checks.length - 1} more)` : ""}</button>` : "";
+  return [spell, save].filter(Boolean).join(" ");
+}
+
+function openConcentration(charId) {
+  const c = findChar(charId);
+  if (!c) return;
+  const id = escapeHtml(charId);
+  const spells = [...new Set([...(c.spells_prepared || []), ...(c.spells_known || []), ...(c.cantrips || [])])];
+  openTablePopup(`🧠 ${c.name}'s concentration`, { kind: "concentration" }, `
+    ${c.concentration ? `
+      <div>Concentrating on <strong>${escapeHtml(c.concentration.spell)}</strong>.</div>
+      <button data-char="${id}" onclick="sendConcentration(this.dataset.char, { action: 'end' })">End concentration</button>` : ""}
+    <div class="field">
+      <label for="concSpell">${c.concentration ? "Switch to another spell" : "Which spell?"}</label>
+      <input id="concSpell" list="concSpellList" placeholder="e.g. Web" autocomplete="off" />
+      <datalist id="concSpellList">${spells.map(s => `<option value="${escapeHtml(s)}"></option>`).join("")}</datalist>
+    </div>
+    <button class="primary" data-char="${id}" onclick="sendConcentration(this.dataset.char, { action: 'start', spell: document.getElementById('concSpell').value })">Start concentrating</button>
+    <div class="popup-note">You can only concentrate on one spell at a time.</div>
+  `);
+}
+
+async function sendConcentration(charId, body) {
+  const res = await runTableAction(() => apiFetch(charPath(charId, "/concentration"), "POST", body));
+  if (!res) return;
+  closeTablePopup();
+  showToast((res.changes || []).join(" • ") || "Updated.", 4500);
+}
+
+// Pops up on the device playing that character, or on a shared device set to "Party"
+function maybeAskConcentrationSave() {
+  if (tablePopup) return;
+  const speaker = getActiveSpeaker();
+  for (const c of currentState?.characters || []) {
+    if (speaker !== "Party" && speaker !== c.name) continue;
+    const check = (c.concentration_checks || []).find(k => !seenConcentrationChecks.has(k.check_id));
+    if (check) return openConcentrationSave(c.char_id, check.check_id);
+  }
+}
+
+function openConcentrationSave(charId, checkId = "") {
+  const c = findChar(charId);
+  const checks = c?.concentration_checks || [];
+  const check = checks.find(k => k.check_id === checkId) || checks[0];
+  if (!check) return;
+  seenConcentrationChecks.add(check.check_id);
+  openTablePopup(`⚠ ${c.name}: keep concentrating?`, { kind: "save", charId, checkId: check.check_id }, `
+    <div class="save-dc"><span>CON save</span><strong>DC ${Number(check.dc)}</strong></div>
+    <div>${escapeHtml(c.name)} took <strong>${Number(check.damage)}</strong> damage while concentrating on <strong>${escapeHtml(check.spell)}</strong>.</div>
+    ${checks.length > 1 ? `<div class="popup-note">${checks.length} saves are waiting, one for each hit. If several were really the same hit, skip the extras.</div>` : ""}
+    <div class="field">
+      <label for="concTotal">Your total: d20 ${fmtSigned(check.save_bonus)}</label>
+      <div class="row-wrap">
+        <input id="concTotal" type="number" inputmode="numeric" style="width:110px;" />
+        <button onclick="rollConcentrationSave(${Number(check.save_bonus)})">🎲 Roll for me</button>
+      </div>
+    </div>
+    <div id="concRollNote" class="popup-note"></div>
+    <div class="row-wrap">
+      <button class="primary" onclick="submitConcentrationSave()">Settle save</button>
+      <button onclick="sendConcentration(tablePopup.charId, { action: 'dismiss', check_id: tablePopup.checkId })">Skip, no save needed</button>
+    </div>
+  `);
+}
+
+function rollConcentrationSave(bonus) {
+  const roll = Math.floor(Math.random() * 20) + 1;
+  document.getElementById("concTotal").value = roll + bonus;
+  document.getElementById("concRollNote").textContent = `Rolled ${roll} on the d20, ${fmtSigned(bonus)} = ${roll + bonus}`;
+}
+
+function submitConcentrationSave() {
+  const total = parseInt(document.getElementById("concTotal").value, 10);
+  if (Number.isNaN(total)) return showToast("Enter your save total first.");
+  sendConcentration(tablePopup.charId, { action: "save", save_total: total, check_id: tablePopup.checkId });
+}
+
+/* ---- HP ---- */
+
+async function promptHp(charId) {
+  const val = prompt("Damage or healing, as one hit (e.g. -12 for damage, +8 for healing):", "-");
+  const delta = parseInt(val, 10);
+  if (delta) await nudgeChar(charId, { hp_delta: delta });
+}
+
+async function promptTempHp(charId) {
+  const amount = parseInt(prompt("Temporary HP gained. It doesn't stack, so the higher amount is kept:", ""), 10);
+  if (amount > 0) await nudgeChar(charId, { grant_temp_hp: amount });
+}
+
+function hitDiceText(c) {
+  return (c.hit_dice_pools || []).map(p => `${p.current}/${p.max} d${p.die}`).join(", ") || c.hit_dice || `${c.level || 1}d8`;
+}
+
+/* ---- Rests ---- */
+
+async function takeLongRest(charId) {
+  const c = findChar(charId);
+  if (!c || !confirm(`Finish a long rest for ${charLabel(c)}? This restores HP, spell slots and half their hit dice.`)) return;
+  const res = await runTableAction(() => apiFetch(charPath(charId, "/rest/long"), "POST", {}));
+  if (res) showToast((res.changes || []).join(" • ") || "Already fully rested.", 5000);
+}
+
+async function openShortRest(charId) {
+  let o;
+  try {
+    o = await apiFetch(charPath(charId, "/rest"));
+  } catch (e) {
+    return showToast(`Couldn't open the rest: ${e.message}`, 4500);
+  }
+  const pools = o.hit_dice_pools.filter(p => p.current > 0);
+  const rec = o.slot_recovery;
+  const missing = Object.entries(rec?.slots_missing || {});
+
+  let dice = `<div class="popup-note">No hit dice left. A long rest brings some back.</div>`;
+  if (o.hp >= o.max_hp) dice = `<div class="popup-note">Already at full HP, so there's no need to spend hit dice.</div>`;
+  else if (pools.length) dice = `
+    <div class="row-wrap">
+      <div class="field"><label for="restDie">Die</label>
+        <select id="restDie" onchange="fillRestCounts()">${pools.map(p => `<option value="${p.die}">d${p.die} (${p.current} of ${p.max} left)</option>`).join("")}</select></div>
+      <div class="field"><label for="restCount">How many?</label><select id="restCount" onchange="renderRestRolls()"></select></div>
+    </div>
+    <div id="restRolls" class="row-wrap"></div>
+    <div id="restPreview" class="popup-note"></div>`;
+
+  let recovery = "";
+  if (rec && !rec.available) recovery = `<div class="popup-note">${escapeHtml(rec.name)} is already used until the next long rest.</div>`;
+  else if (rec && missing.length) recovery = `
+    <div class="popup-note">Restore spent slots worth up to ${rec.slot_levels_total} level${rec.slot_levels_total === 1 ? "" : "s"} in total, once per long rest.</div>
+    <div class="row-wrap">${missing.map(([lvl, n]) => `
+      <div class="field"><label for="restSlot${escapeHtml(lvl)}">Level ${escapeHtml(lvl)}</label>
+        <select class="rest-slot" id="restSlot${escapeHtml(lvl)}" data-level="${escapeHtml(lvl)}">${Array.from({ length: n + 1 }, (_, i) => `<option>${i}</option>`).join("")}</select></div>`).join("")}</div>`;
+  else if (rec) recovery = `<div class="popup-note">${escapeHtml(rec.name)}: no spent slots to restore.</div>`;
+
+  openTablePopup(`🔥 Short rest: ${o.name}`, { kind: "rest", charId, options: o }, `
+    <div class="popup-section"><h4>Hit dice (HP ${o.hp}/${o.max_hp})</h4>${dice}</div>
+    ${rec ? `<div class="popup-section"><h4>${escapeHtml(rec.name)}</h4>${recovery}</div>` : ""}
+    ${o.features_refreshed.length ? `<div class="popup-section"><h4>Also refreshed</h4><div>${o.features_refreshed.map(escapeHtml).join(", ")}</div></div>` : ""}
+    <button class="primary" onclick="submitShortRest()">Finish short rest</button>
+  `);
+  fillRestCounts();
+}
+
+function fillRestCounts() {
+  const dieSel = document.getElementById("restDie");
+  if (!dieSel) return;
+  const pool = tablePopup.options.hit_dice_pools.find(p => p.die === Number(dieSel.value));
+  document.getElementById("restCount").innerHTML = Array.from({ length: pool.current + 1 }, (_, i) => `<option>${i}</option>`).join("");
+  renderRestRolls();
+}
+
+function renderRestRolls() {
+  const count = Number(document.getElementById("restCount").value);
+  const die = Number(document.getElementById("restDie").value);
+  document.getElementById("restRolls").innerHTML = Array.from({ length: count }, (_, i) =>
+    `<input class="rest-roll" type="number" inputmode="numeric" min="1" max="${die}" aria-label="Roll ${i + 1}" placeholder="d${die}" oninput="previewRest()" />`
+  ).join("") + (count ? `<button onclick="rollRestDice()">🎲 Roll for me</button>` : "");
+  previewRest();
+}
+
+function rollRestDice() {
+  const die = Number(document.getElementById("restDie").value);
+  document.querySelectorAll(".rest-roll").forEach(el => { el.value = Math.floor(Math.random() * die) + 1; });
+  previewRest();
+}
+
+function previewRest() {
+  const { con_mod: con, hp, max_hp: max } = tablePopup.options;
+  const boxes = [...document.querySelectorAll(".rest-roll")];
+  const healed = boxes.reduce((sum, el) => sum + (el.value ? Math.max(0, Number(el.value) + con) : 0), 0);
+  document.getElementById("restPreview").textContent = boxes.length
+    ? `Enter what each die shows. CON (${fmtSigned(con)} each) is added for you. HP ${hp} → ${Math.min(max, hp + healed)}`
+    : "Choose how many hit dice to spend.";
+}
+
+async function submitShortRest() {
+  const boxes = [...document.querySelectorAll(".rest-roll")];
+  if (boxes.some(el => !el.value)) return showToast("Enter a roll for each hit die first.");
+  const { charId } = tablePopup;
+  const body = {
+    hit_dice_rolls: boxes.map(el => Number(el.value)),
+    recover_slots: [...document.querySelectorAll(".rest-slot")].flatMap(el => Array(Number(el.value)).fill(Number(el.dataset.level)))
+  };
+  if (boxes.length) body.die = Number(document.getElementById("restDie").value);
+  const res = await runTableAction(() => apiFetch(charPath(charId, "/rest/short"), "POST", body));
+  if (!res) return;
+  closeTablePopup();
+  showToast((res.changes || []).join(" • ") || "Short rest finished.", 5000);
+}
+
+/* ---- Level-Up ---- */
+
+const ABILITIES = ["STR", "DEX", "CON", "INT", "WIS", "CHA"];
+
+async function openLevelUp(charId, className = "") {
+  let p;
+  try {
+    p = await apiFetch(charPath(charId, `/level-up?class_name=${encodeURIComponent(className)}`));
+  } catch (e) {
+    return showToast(e.message, 5000);
+  }
+  const c = findChar(charId);
+  if (!c) return;
+  const title = `⬆ ${p.name}: level ${p.new_level}`;
+
+  if (!p.available) {
+    return openTablePopup(title, { kind: "level", charId }, `
+      <div>${escapeHtml(p.name)} has <strong>${p.xp}</strong> XP and needs <strong>${p.xp_needed}</strong> for level ${p.new_level}.</div>
+      <div class="popup-note">If your table levels up at story milestones instead, you can allow it now.</div>
+      <button onclick="allowMilestone()">Allow a milestone level</button>
+    `);
+  }
+
+  const slotText = Object.entries(p.spell_slots.after).map(([l, s]) => `L${escapeHtml(l)}: ${s.max}`).join(", ");
+  const slotsChanged = JSON.stringify(p.spell_slots.before) !== JSON.stringify(p.spell_slots.after);
+  const prof = p.proficiency_bonus;
+  const abilityOptions = first => `<option value="">${first}</option>` + ABILITIES.map(a => `<option value="${a}">${a} (${Number(c.abilities?.[a] ?? 10)})</option>`).join("");
+
+  openTablePopup(title, { kind: "level", charId, plan: p }, `
+    ${p.class_options.length ? `
+      <div class="field"><label for="lvlClass">Class to level</label>
+        <select id="lvlClass" onchange="openLevelUp(tablePopup.charId, this.value)">${p.class_options.map(n => `<option ${n === p.class_name ? "selected" : ""}>${escapeHtml(n)}</option>`).join("")}</select></div>` : ""}
+    ${p.notes.map(n => `<div class="popup-note">${escapeHtml(n)}</div>`).join("")}
+
+    <div class="popup-section"><h4>Done for you</h4>
+      <div>${escapeHtml(p.class_name)} level ${p.class_level}${prof.after !== prof.before ? `. Proficiency bonus ${fmtSigned(prof.after)}` : ""}${slotsChanged ? `. Spell slots ${slotText}` : ""}.</div></div>
+
+    <div class="popup-section"><h4>Hit points</h4>
+      <div class="field"><label for="lvlHp">Your d${p.hit_die} roll, or leave empty for the average (${p.average_hp_roll})</label>
+        <div class="row-wrap"><input id="lvlHp" type="number" inputmode="numeric" min="1" max="${p.hit_die}" style="width:110px;" />
+          <button onclick="document.getElementById('lvlHp').value = Math.floor(Math.random() * ${p.hit_die}) + 1">🎲 Roll for me</button></div></div>
+      <div class="popup-note">CON (${fmtSigned(p.con_mod)}) is added for you.</div></div>
+
+    ${p.ability_score_improvement ? `
+      <div class="popup-section"><h4>Ability scores or a feat</h4>
+        <div class="popup-note">Raise two abilities by 1, or pick the same one twice for +2. For a feat, type its name, and only pick an ability if the feat gives +1.</div>
+        <div class="row-wrap"><select id="lvlAb1" aria-label="First ability">${abilityOptions("+1 to...")}</select><select id="lvlAb2" aria-label="Second ability">${abilityOptions("+1 to...")}</select></div>
+        <input id="lvlFeat" placeholder="Feat instead (e.g. War Caster)" /></div>` : ""}
+
+    ${p.choose_subclass ? `
+      <div class="popup-section"><h4>Subclass</h4><input id="lvlSubclass" placeholder="e.g. School of Evocation" /></div>` : ""}
+
+    <div class="popup-section"><h4>New features and spells</h4>
+      <button id="btnLvlRules" class="gold" onclick="lookUpLevelRules()">📖 Look up what this level gives</button>
+      <div id="lvlRules" class="msg-body"></div>
+      <div class="field"><label for="lvlFeatures">Features, one per line</label><textarea id="lvlFeatures" rows="2"></textarea></div>
+      <div class="field"><label for="lvlSpells">New spells, one per line</label><textarea id="lvlSpells" rows="2"></textarea></div>
+      <div class="field"><label for="lvlCantrips">New cantrips, one per line</label><textarea id="lvlCantrips" rows="1"></textarea></div></div>
+
+    <button class="primary" onclick="submitLevelUp()">Level up to ${p.new_level}</button>
+  `);
+}
+
+async function allowMilestone() {
+  const { charId } = tablePopup;
+  const res = await runTableAction(() => apiFetch(charPath(charId, "/milestone"), "POST", {}));
+  if (res) await openLevelUp(charId);
+}
+
+async function lookUpLevelRules() {
+  const popup = tablePopup;
+  const btn = document.getElementById("btnLvlRules");
+  const sub = document.getElementById("lvlSubclass")?.value.trim() || findChar(popup.charId)?.subclass || "";
+  btn.disabled = true;
+  btn.textContent = "Reading the Player's Handbook...";
+  let html;
+  try {
+    const p = await apiFetch(charPath(popup.charId, `/level-up?include_rules=true&class_name=${encodeURIComponent(popup.plan.class_options.length ? popup.plan.class_name : "")}&subclass=${encodeURIComponent(sub)}`));
+    html = p.rules?.answer ? renderMarkdown(p.rules.answer) : `<div class="popup-note">${escapeHtml(p.rules?.error || "Nothing found.")}</div>`;
+  } catch (e) {
+    html = `<div class="popup-note">${escapeHtml(e.message)}</div>`;
+  }
+  if (tablePopup !== popup) return; // closed or changed class while it was loading
+  document.getElementById("lvlRules").innerHTML = html;
+  btn.disabled = false;
+  btn.textContent = "📖 Look it up again";
+}
+
+async function submitLevelUp() {
+  const { charId, plan } = tablePopup;
+  const val = id => document.getElementById(id)?.value.trim() || "";
+  const lines = id => val(id).split("\n").map(s => s.trim()).filter(Boolean);
+  const increases = {};
+  [val("lvlAb1"), val("lvlAb2")].filter(Boolean).forEach(a => { increases[a] = (increases[a] || 0) + 1; });
+  const res = await runTableAction(() => apiFetch(charPath(charId, "/level-up"), "POST", {
+    class_name: plan.class_options.length ? plan.class_name : "",
+    hp_roll: val("lvlHp") ? parseInt(val("lvlHp"), 10) : null,
+    subclass: val("lvlSubclass"),
+    ability_increases: increases,
+    feat: val("lvlFeat"),
+    add_features: lines("lvlFeatures"),
+    add_spells: lines("lvlSpells"),
+    add_cantrips: lines("lvlCantrips")
+  }));
+  if (!res) return;
+  openTablePopup(`🎉 ${res.character.name} is level ${res.character.level}!`, { kind: "level-done" },
+    `<ul class="rule-list">${res.changes.map(x => `<li>${escapeHtml(x)}</li>`).join("")}</ul><button class="primary" onclick="closeTablePopup()">Done</button>`);
+}
+
+/* ---- Shops & Loot ---- */
+
+function findOffer(offerId) {
+  return (currentState?.offers || []).find(o => o.offer_id === offerId);
+}
+
+function offerPath(offerId, action) {
+  return `/campaigns/${encodeURIComponent(config.campaignId)}/offers/${encodeURIComponent(offerId)}/${action}?viewer=${encodeURIComponent(getActiveSpeaker())}`;
+}
+
+function offerSummary(o) {
+  if (o.kind === "shop") return `${o.merchant ? `${o.merchant} • ` : ""}${o.items.length} item${o.items.length === 1 ? "" : "s"} for sale`;
+  const left = o.items.filter(i => !i.claimed_by).length;
+  return [o.gold ? `${o.gold} gp` : "", left ? `${left} item${left === 1 ? "" : "s"}` : ""].filter(Boolean).join(" and ") + " to share";
+}
+
+function appendOfferCards(offers) {
+  const feed = document.getElementById("chatFeed");
+  (offers || []).forEach(o => {
+    const card = document.createElement("div");
+    card.className = "inline-offer-card";
+    card.dataset.offerId = o.offer_id;
+    card.dataset.kind = o.kind;
+    card.dataset.title = o.title;
+    feed.appendChild(card);
+    fillOfferCard(card);
+  });
+  if (offers?.length) feed.scrollTop = feed.scrollHeight;
+}
+
+function fillOfferCard(card) {
+  const o = findOffer(card.dataset.offerId);
+  const isPrivate = Boolean(o?.visible_to?.length);
+  card.classList.toggle("private", isPrivate);
+  card.innerHTML = `
+    <div class="offer-icon">${card.dataset.kind === "shop" ? "🛒" : "💰"}</div>
+    <div class="offer-text">
+      <strong>${escapeHtml(card.dataset.title)}</strong>${isPrivate ? ` <span class="badge whisper">🤫 Private</span>` : ""}
+      <div class="popup-note">${o ? escapeHtml(offerSummary(o)) : card.dataset.kind === "shop" ? "This shop has closed." : "All shared out."}</div>
+    </div>
+    ${o ? `<button class="gold" data-offer="${escapeHtml(o.offer_id)}" onclick="openOffer(this.dataset.offer)">${o.kind === "shop" ? "Browse" : "Share out"}</button>` : ""}
+  `;
+}
+
+function renderOpenOffers(offers) {
+  document.getElementById("openOffers").innerHTML = offers.map(o => `
+    <button class="${o.visible_to.length ? "whisper-active" : "gold"}" data-offer="${escapeHtml(o.offer_id)}" onclick="openOffer(this.dataset.offer)">${o.kind === "shop" ? "🛒" : "💰"} ${escapeHtml(o.title)}</button>`).join("");
+}
+
+function openOffer(offerId) {
+  const o = findOffer(offerId);
+  if (!o) return showToast("That has closed.");
+  const who = offerCharacters(o);
+  const me = who.find(c => c.name === getActiveSpeaker()) || who[0];
+  openTablePopup(`${o.kind === "shop" ? "🛒" : "💰"} ${o.title}`, {
+    kind: "offer", offerId, charId: me?.char_id || "", skipSplit: new Set()
+  }, "");
+  renderOfferPopup();
+}
+
+function offerCharacters(o) {
+  const allowed = (o.visible_to || []).map(n => n.trim().toLowerCase());
+  return (currentState?.characters || []).filter(c => !allowed.length || allowed.includes(c.name.trim().toLowerCase()));
+}
+
+function renderOfferPopup() {
+  const o = findOffer(tablePopup.offerId);
+  if (!o) return setTablePopupBody(`<div class="popup-note">Nothing left here.</div><button onclick="closeTablePopup()">Done</button>`);
+  const who = offerCharacters(o);
+  const me = who.find(c => c.char_id === tablePopup.charId) || who[0];
+  if (!me) return setTablePopupBody(`<div class="popup-note">Add a character on the Party tab first.</div>`);
+  tablePopup.charId = me.char_id;
+
+  const picker = `
+    <div class="field"><label for="offerChar">${o.kind === "shop" ? "Buying for" : "Claiming for"}</label>
+      <select id="offerChar" onchange="tablePopup.charId = this.value; renderOfferPopup()">${who.map(c =>
+        `<option value="${escapeHtml(c.char_id)}" ${c === me ? "selected" : ""}>${escapeHtml(charLabel(c))}: ${c.gold} gp</option>`).join("")}</select></div>`;
+
+  const items = o.items.map(i => {
+    let button;
+    let note = "";
+    if (o.kind === "shop") {
+      const soldOut = i.stock === 0;
+      note = i.stock === null ? "" : soldOut ? "Sold out" : `${i.stock} left`;
+      button = `<button class="gold" data-item="${escapeHtml(i.item_id)}" onclick="buyOfferItem(this.dataset.item)" ${soldOut || me.gold < i.price_gp ? "disabled" : ""}>${i.price_gp} gp</button>`;
+    } else {
+      button = i.claimed_by
+        ? `<span class="badge">${escapeHtml(i.claimed_by)}</span>`
+        : `<button class="gold" data-item="${escapeHtml(i.item_id)}" onclick="claimOffer({ item_id: this.dataset.item })">Claim</button>`;
+    }
+    return `<div class="offer-row"><div class="offer-text"><strong>${escapeHtml(i.name)}</strong>
+      ${i.description ? `<div class="popup-note">${escapeHtml(i.description)}</div>` : ""}${note ? `<div class="popup-small">${note}</div>` : ""}</div>${button}</div>`;
+  }).join("");
+
+  let gold = "";
+  if (o.kind === "loot" && o.gold > 0) {
+    const sharing = who.filter(c => !tablePopup.skipSplit.has(c.char_id));
+    const share = sharing.length ? Math.floor(o.gold / sharing.length) : 0;
+    const left = o.gold - share * sharing.length;
+    gold = `<div class="popup-section"><h4>${o.gold} gp</h4>
+      <div class="row-wrap">${who.map(c => `<label class="split-name"><input type="checkbox" value="${escapeHtml(c.char_id)}" onchange="toggleSplit(this.value)" ${tablePopup.skipSplit.has(c.char_id) ? "" : "checked"} /> ${escapeHtml(charLabel(c))}</label>`).join("")}</div>
+      <div class="row-wrap">
+        <button class="primary" onclick="splitOfferGold()" ${share ? "" : "disabled"}>${share ? `Split: ${share} gp each${left ? ` (${left} left over)` : ""}` : "Too little to split"}</button>
+        <button onclick="claimOffer({ gold: ${Number(o.gold)} })">All to ${escapeHtml(charLabel(me))}</button>
+      </div></div>`;
+  }
+
+  setTablePopupBody(`
+    ${o.visible_to.length ? `<div class="popup-note">🤫 Only ${escapeHtml(o.visible_to.join(", "))} can see this.</div>` : ""}
+    ${o.merchant ? `<div class="popup-note">Run by ${escapeHtml(o.merchant)}</div>` : ""}
+    ${gold}${picker}${items}
+    ${o.log.length ? `<div class="popup-section"><h4>So far</h4>${o.log.slice(-6).reverse().map(l => `<div class="popup-note">${escapeHtml(l.text)}</div>`).join("")}</div>` : ""}
+    <button class="sm" onclick="closeOffer()">${o.kind === "shop" ? "Leave the shop" : "Leave the rest behind"}</button>
+  `);
+}
+
+function toggleSplit(charId) {
+  const skip = tablePopup.skipSplit;
+  if (!skip.delete(charId)) skip.add(charId);
+  renderOfferPopup();
+}
+
+async function useOffer(action, body) {
+  const { offerId } = tablePopup;
+  const res = await runTableAction(() => apiFetch(offerPath(offerId, action), "POST", body));
+  if (res?.changes) showToast(res.changes.join(" • "), 4000);
+  return res;
+}
+
+function buyOfferItem(itemId) {
+  return useOffer("buy", { char_id: tablePopup.charId, item_id: itemId });
+}
+
+function claimOffer(what) {
+  return useOffer("claim", { char_id: tablePopup.charId, ...what });
+}
+
+function splitOfferGold() {
+  const o = findOffer(tablePopup.offerId);
+  if (!o) return;
+  return useOffer("split", { char_ids: offerCharacters(o).map(c => c.char_id).filter(id => !tablePopup.skipSplit.has(id)) });
+}
+
+async function closeOffer() {
+  if (!confirm("Close this for everyone who can see it?")) return;
+  if (await useOffer("close", {})) closeTablePopup();
+}
+
+/* --------------------------------------------------------------------------
+   Stage 14: Ambient Soundscapes (made on this device, never sent to anyone)
+-------------------------------------------------------------------------- */
+
+const AMBIENCE_LAYERS = {
+  hearth: { name: "🍺 Tavern hearth", build: buildHearth },
+  rain: { name: "🌧 Rain", build: buildRain },
+  wind: { name: "🌬 Dungeon wind", build: buildWind },
+  embers: { name: "🔥 Infernal embers", build: buildEmbers },
+  drums: { name: "🥁 Combat drums", build: buildDrums }
+};
+
+const ambience = { ctx: null, master: null, noise: {}, layers: {}, timer: null, volume: loadAmbienceVolume() };
+
+function loadAmbienceVolume() {
+  const saved = parseFloat(localStorage.getItem("aidm_ambience_vol"));
+  return saved >= 0 && saved <= 1 ? saved : 0.4;
+}
+
+function openAmbience() {
+  openTablePopup("🎵 Ambience", { kind: "ambience" }, `
+    <div class="popup-note">Plays on this device only. On a video call, use headphones so your microphone doesn't pick it up.</div>
+    <div class="choice-grid" id="ambienceChoices"></div>
+    <div class="field"><label for="ambienceVol">Volume</label>
+      <input id="ambienceVol" type="range" min="0" max="1" step="0.05" value="${ambience.volume}" oninput="setAmbienceVolume(this.value)" style="padding:0;" /></div>
+    <button onclick="stopAmbience()">Stop all</button>
+    <div class="popup-note">No sound on iPhone? Check the silent switch and the volume. It pauses while the microphone listens and goes quieter while the DM reads aloud.</div>
+  `);
+  updateAmbienceUi();
+}
+
+function updateAmbienceUi() {
+  const grid = document.getElementById("ambienceChoices");
+  if (grid) grid.innerHTML = Object.entries(AMBIENCE_LAYERS).map(([id, l]) =>
+    `<button class="${ambience.layers[id] ? "emerald" : ""}" aria-pressed="${Boolean(ambience.layers[id])}" onclick="toggleAmbience('${id}')">${l.name}</button>`).join("");
+  document.getElementById("btnAmbience").classList.toggle("emerald", Object.keys(ambience.layers).length > 0);
+}
+
+// "ambient" lets iPhones mix this with a call or music. Safari only.
+function setAudioSession(type) {
+  try { if (navigator.audioSession) navigator.audioSession.type = type; } catch { /* not supported */ }
+}
+
+function toggleAmbience(id) {
+  if (ambience.layers[id]) {
+    stopAmbienceLayer(id);
+    if (!Object.keys(ambience.layers).length) stopAmbience();
+    return updateAmbienceUi();
+  }
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (!Ctx) return showToast("This browser can't play ambience.");
+  setAudioSession("ambient");
+  if (!ambience.ctx) {
+    ambience.ctx = new Ctx();
+    ambience.master = ambience.ctx.createGain();
+    ambience.master.gain.value = 0;
+    // The compressor stops several loud layers together from distorting
+    ambience.master.connect(ambience.ctx.createDynamicsCompressor()).connect(ambience.ctx.destination);
+    ambience.noise = { white: makeNoise(ambience.ctx, false), brown: makeNoise(ambience.ctx, true) };
+  }
+  if (!voiceListening) ambience.ctx.resume();
+
+  const out = ambience.ctx.createGain();
+  out.gain.setValueAtTime(0, ambience.ctx.currentTime);
+  out.gain.linearRampToValueAtTime(1, ambience.ctx.currentTime + 1.5);
+  out.connect(ambience.master);
+  const layer = { out, sources: [], tick: null, next: ambience.ctx.currentTime + 0.2 };
+  AMBIENCE_LAYERS[id].build(layer);
+  ambience.layers[id] = layer;
+  if (!ambience.timer) ambience.timer = setInterval(tickAmbience, 400);
+  tickAmbience();
+  updateAmbienceUi();
+}
+
+function stopAmbienceLayer(id) {
+  const layer = ambience.layers[id];
+  if (!layer) return;
+  delete ambience.layers[id];
+  const now = ambience.ctx.currentTime;
+  layer.out.gain.cancelScheduledValues(now);
+  layer.out.gain.setTargetAtTime(0, now, 0.2);
+  layer.sources.forEach(s => s.stop(now + 1.2));
+  setTimeout(() => layer.out.disconnect(), 1500);
+}
+
+function stopAmbience() {
+  Object.keys(ambience.layers).forEach(stopAmbienceLayer);
+  clearInterval(ambience.timer);
+  ambience.timer = null;
+  setAudioSession("auto");
+  updateAmbienceUi();
+}
+
+function setAmbienceVolume(v) {
+  ambience.volume = Number(v);
+  localStorage.setItem("aidm_ambience_vol", String(ambience.volume));
+  applyAmbienceVolume();
+}
+
+function applyAmbienceVolume() {
+  if (!ambience.ctx) return;
+  const speaking = "speechSynthesis" in window && window.speechSynthesis.speaking;
+  ambience.master.gain.setTargetAtTime(ambience.volume * (speaking ? 0.3 : 1), ambience.ctx.currentTime, 0.15);
+}
+
+// The microphone needs the audio session to itself on iPhone
+function pauseAmbienceForMic(paused) {
+  if (!ambience.ctx || !Object.keys(ambience.layers).length) return;
+  setAudioSession(paused ? "auto" : "ambient");
+  if (paused) ambience.ctx.suspend();
+  else ambience.ctx.resume();
+}
+
+// Schedules crackles and drum beats a little ahead, and turns down for DM read-aloud
+function tickAmbience() {
+  applyAmbienceVolume();
+  const now = ambience.ctx.currentTime;
+  Object.values(ambience.layers).forEach(layer => {
+    if (!layer.tick) return;
+    if (layer.next < now) layer.next = now + 0.05; // the tab was asleep
+    while (layer.next < now + 1.5) layer.next += layer.tick(layer.next);
+  });
+}
+
+function makeNoise(ctx, brown) {
+  const len = ctx.sampleRate * 6;
+  const fade = ctx.sampleRate;
+  const raw = new Float32Array(len + fade);
+  let last = 0;
+  for (let i = 0; i < raw.length; i++) {
+    const w = Math.random() * 2 - 1;
+    last = (last + 0.02 * w) / 1.02;
+    raw[i] = brown ? last * 3.5 : w;
+  }
+  const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+  const data = buf.getChannelData(0);
+  data.set(raw.subarray(0, len));
+  // Fade the end into the start so the loop has no click
+  for (let i = 0; i < fade; i++) {
+    const t = i / fade;
+    data[i] = raw[i] * Math.sqrt(t) + raw[len + i] * Math.sqrt(1 - t);
+  }
+  return buf;
+}
+
+function addNoise(layer, colour, filterType, freq, q, gain) {
+  const { ctx } = ambience;
+  const src = ctx.createBufferSource();
+  src.buffer = ambience.noise[colour];
+  src.loop = true;
+  const filter = ctx.createBiquadFilter();
+  filter.type = filterType;
+  filter.frequency.value = freq;
+  filter.Q.value = q;
+  const g = ctx.createGain();
+  g.gain.value = gain;
+  src.connect(filter).connect(g).connect(layer.out);
+  src.start(0, Math.random() * 5);
+  layer.sources.push(src);
+  return { filter, g };
+}
+
+function addWobble(layer, param, rate, depth) {
+  const lfo = ambience.ctx.createOscillator();
+  const g = ambience.ctx.createGain();
+  lfo.frequency.value = rate;
+  g.gain.value = depth;
+  lfo.connect(g).connect(param);
+  lfo.start();
+  layer.sources.push(lfo);
+}
+
+function playCrackle(layer, at, low, high, loud) {
+  const { ctx } = ambience;
+  const src = ctx.createBufferSource();
+  src.buffer = ambience.noise.white;
+  const band = ctx.createBiquadFilter();
+  band.type = "bandpass";
+  band.frequency.value = low + Math.random() * (high - low);
+  band.Q.value = 2;
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(loud * (0.3 + Math.random() * 0.7), at);
+  g.gain.exponentialRampToValueAtTime(0.0001, at + 0.02 + Math.random() * 0.05);
+  src.connect(band).connect(g).connect(layer.out);
+  src.start(at, Math.random() * 5, 0.1);
+}
+
+function buildHearth(layer) {
+  addNoise(layer, "brown", "lowpass", 220, 0.5, 0.45);
+  const murmur = addNoise(layer, "brown", "bandpass", 420, 1.4, 0.5); // distant voices
+  addWobble(layer, murmur.g.gain, 0.23, 0.2);
+  addWobble(layer, murmur.filter.frequency, 0.61, 110);
+  layer.tick = at => { playCrackle(layer, at, 1200, 4500, 0.9); return 0.05 + Math.random() ** 2 * 0.9; };
+}
+
+function buildRain(layer) {
+  addNoise(layer, "white", "bandpass", 3200, 0.4, 0.16);
+  const body = addNoise(layer, "brown", "highpass", 250, 0.3, 0.5);
+  addWobble(layer, body.g.gain, 0.09, 0.15);
+  layer.tick = at => { playCrackle(layer, at, 2500, 6500, 0.25); return 0.02 + Math.random() * 0.12; };
+}
+
+function buildWind(layer) {
+  const low = addNoise(layer, "brown", "bandpass", 320, 1.6, 1.1);
+  addWobble(layer, low.filter.frequency, 0.07, 140);
+  addWobble(layer, low.g.gain, 0.11, 0.55);
+  const howl = addNoise(layer, "white", "bandpass", 720, 14, 0.3);
+  addWobble(layer, howl.filter.frequency, 0.05, 210);
+  addWobble(layer, howl.g.gain, 0.083, 0.22);
+}
+
+function buildEmbers(layer) {
+  addNoise(layer, "brown", "lowpass", 140, 0.7, 0.8);
+  [55, 82.7].forEach(freq => {
+    const osc = ambience.ctx.createOscillator();
+    const filter = ambience.ctx.createBiquadFilter();
+    const g = ambience.ctx.createGain();
+    osc.type = "sawtooth";
+    osc.frequency.value = freq;
+    filter.frequency.value = 190;
+    g.gain.value = 0.13;
+    osc.connect(filter).connect(g).connect(layer.out);
+    osc.start();
+    layer.sources.push(osc);
+    addWobble(layer, g.gain, 0.06 + freq / 2000, 0.07);
+  });
+  layer.tick = at => { playCrackle(layer, at, 500, 2200, 1); return 0.1 + Math.random() ** 2 * 1.3; };
+}
+
+function buildDrums(layer) {
+  const pattern = [1, 0, 0, 0.45, 0.8, 0, 0.45, 0, 1, 0, 0.5, 0.5, 0.8, 0, 0.35, 0.55];
+  let step = 0;
+  layer.tick = at => {
+    const hit = pattern[step++ % pattern.length];
+    if (hit) {
+      const osc = ambience.ctx.createOscillator();
+      const g = ambience.ctx.createGain();
+      osc.frequency.setValueAtTime(hit > 0.7 ? 125 : 175, at);
+      osc.frequency.exponentialRampToValueAtTime(hit > 0.7 ? 48 : 85, at + 0.13);
+      g.gain.setValueAtTime(hit * 0.9, at);
+      g.gain.exponentialRampToValueAtTime(0.0001, at + 0.42);
+      osc.connect(g).connect(layer.out);
+      osc.start(at);
+      osc.stop(at + 0.45);
+      playCrackle(layer, at, 180, 420, hit * 1.2); // the stick on the skin
+    }
+    return 0.17;
+  };
+}
+
+/* --------------------------------------------------------------------------
    Boot
 -------------------------------------------------------------------------- */
 
@@ -3555,6 +4415,8 @@ window.addEventListener("DOMContentLoaded", () => {
   attachPinchZoom("worldViewport", ratio => setWorldZoom(mapCache[activeMapScale].zoom * ratio));
 
   document.addEventListener("visibilitychange", () => {
+    // iPhones pause sound when the app goes into the background
+    if (document.visibilityState === "visible" && ambience.timer && !voiceListening) ambience.ctx.resume();
     if (document.visibilityState === "visible" && prefs.liveCoopSync && config.apiPin) {
       pollCoopSync(false);
     }

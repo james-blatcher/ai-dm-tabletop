@@ -1378,3 +1378,85 @@ details.tool-log ul { margin: 6px 0 2px 16px; }
 @media (min-width: 960px) {
   #toast { bottom: 20px; }
 }
+
+/* Stage 14: Shared Pop-up. The title bar stays put and only the body scrolls,
+   so Close is always in reach. The backdrop keeps it clear of the iPhone clock and home bar. */
+.modal.table-popup {
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+}
+.table-popup-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 10px 10px 16px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.table-popup-head h2 { color: var(--gold); font-size: 1.05rem; line-height: 1.3; min-width: 0; overflow-wrap: anywhere; }
+.table-popup-head button { min-height: 40px; flex-shrink: 0; }
+.table-popup-body {
+  padding: 14px 16px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+  min-height: 0;
+  font-size: 0.9rem;
+  -webkit-overflow-scrolling: touch;
+}
+.table-popup-body > * { flex-shrink: 0; }
+.table-popup-body button { min-height: 40px; white-space: normal; }
+.table-popup-body input:not([type="checkbox"]):not([type="range"]), .table-popup-body textarea { min-width: 0; max-width: 100%; }
+.table-popup-body .field > input, .table-popup-body textarea { width: 100%; }
+#tablePopup.busy .table-popup-body { opacity: 0.55; pointer-events: none; }
+
+.popup-note { font-size: 0.82rem; color: var(--muted); overflow-wrap: anywhere; }
+.popup-small { font-size: 0.72rem; color: var(--muted); }
+.popup-section {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.popup-section h4 { font-size: 0.86rem; color: var(--gold); }
+.rule-list { margin-left: 18px; display: flex; flex-direction: column; gap: 6px; }
+.choice-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 8px; }
+.save-dc { display: flex; align-items: baseline; justify-content: space-between; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+.save-dc strong { font-size: 1.7rem; color: var(--gold); line-height: 1.1; }
+.rest-roll { width: 74px; }
+.split-name { display: inline-flex; align-items: center; gap: 7px; min-height: 36px; }
+.split-name input { width: 20px; height: 20px; accent-color: var(--gold); }
+
+.badge.tap { cursor: pointer; padding: 5px 10px; white-space: normal; text-align: left; }
+.badge.conc { border-color: var(--sky); color: #b5d6ff; }
+
+.offer-row { display: flex; align-items: center; gap: 10px; border-top: 1px solid var(--border); padding-top: 10px; }
+.offer-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.offer-row button { min-width: 68px; }
+.inline-offer-card {
+  align-self: flex-start;
+  width: 100%;
+  max-width: 94%;
+  background: var(--surface);
+  border: 1px solid var(--gold);
+  border-radius: var(--radius);
+  padding: 11px 12px;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.inline-offer-card.private { border: 1px dashed var(--whisper); }
+.inline-offer-card button { min-height: 40px; }
+.offer-icon { font-size: 1.6rem; line-height: 1; }
+#openOffers { display: flex; flex-wrap: wrap; gap: 8px; }
+#openOffers:empty { display: none; }
+.table-popup-body input[type="range"] { accent-color: var(--gold); }
+
+/* Longer messages, such as a rest summary: use the full width and never block a tap */
+#toast { width: max-content; border-radius: 18px; pointer-events: none; }

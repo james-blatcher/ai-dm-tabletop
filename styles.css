@@ -1431,6 +1431,15 @@ details.tool-log ul { margin: 6px 0 2px 16px; }
 .save-dc { display: flex; align-items: baseline; justify-content: space-between; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
 .save-dc strong { font-size: 1.7rem; color: var(--gold); line-height: 1.1; }
 .rest-roll { width: 74px; }
+.die-box { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem; color: var(--muted); }
+.die-box input { width: 74px; font-size: 1.15rem; text-align: center; }
+.die-box.dropped input { opacity: 0.4; }
+.roll-ask { font-size: 1.05rem; }
+.roll-ask strong { color: var(--gold); font-size: 1.35rem; }
+.roll-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--border); max-height: 30vh; overflow-y: auto; flex-shrink: 0; }
+.roll-bar:empty { display: none; }
+.roll-bar button { min-height: 40px; white-space: normal; text-align: left; }
+.archived .roll-bar { display: none; }
 .split-name { display: inline-flex; align-items: center; gap: 7px; min-height: 36px; }
 .split-name input { width: 20px; height: 20px; accent-color: var(--gold); }
 

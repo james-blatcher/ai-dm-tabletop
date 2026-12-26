@@ -248,6 +248,7 @@ function onSpeakerChange() {
   updateWhisperUi();
   // Clear the previous character's private messages straight away, then reload as the new viewer
   document.querySelectorAll("#chatFeed .msg.whisper, #chatFeed .private").forEach(el => el.remove());
+  rollsToSend = null;
   closeNpcDossier();
   closeLightbox();
   if (currentState) {
@@ -263,6 +264,8 @@ function onSpeakerChange() {
     currentState.bargains = [];
     currentState.consequences = (currentState.consequences || []).filter(c => !c.is_private);
     currentState.letters = (currentState.letters || []).filter(l => !l.is_private);
+    currentState.roll_requests = (currentState.roll_requests || []).filter(r => !r.visible_to.length);
+    renderRollBar();
     renderLetters(currentState.letters);
     renderOpenOffers(currentState.offers);
     renderLore(currentState);
@@ -511,6 +514,7 @@ async function pollCoopSync(forceFull = false) {
   } finally {
     syncPollInFlight = false;
     _runPendingSync();
+    sendRollsWhenFree();
   }
 }
 
@@ -796,6 +800,8 @@ function leaveOldCampaign() {
   lastSyncVersion = 0;
   missingCampaignId = "";
   document.getElementById("speakerSelect").value = "Party";
+  rollsToSend = null;
+  renderRollBar();
   closeTablePopup();
   document.getElementById("chatFeed").innerHTML =
     `<div class="empty">Switched campaign. Tap <strong>Start / Recap</strong> to load your opening.</div>`;
@@ -1909,7 +1915,7 @@ function handleChatKey(e) {
   }
 }
 
-async function sendChat(overrideMsg = null, overrideSpeaker = null, overrideWhisper = null) {
+async function sendChat(overrideMsg = null, overrideSpeaker = null, overrideWhisper = null, sendRolls = false) {
   if (remoteDmBusy) {
     showToast("Wait a moment — the DM is answering another player.", 3500);
     return;
@@ -1943,9 +1949,15 @@ async function sendChat(overrideMsg = null, overrideSpeaker = null, overrideWhis
       speaker,
       message: msg,
       show_available_actions: prefs.actionCoach,
-      is_whisper: isWhisper
+      is_whisper: isWhisper,
+      send_rolls: sendRolls
     });
     thinking.remove();
+    // The server adds any dice results that were waiting to go
+    if (data.player_message && data.player_message !== msg) {
+      userCard.dataset.rawText = `[${speaker}]: ${data.player_message}`;
+      userCard.querySelector(".msg-body").innerHTML = renderMarkdown(userCard.dataset.rawText);
+    }
     // Secret notes the DM slipped to this character during a public turn
     (data.private_whispers || []).forEach(w => {
       appendMessage("model", w.text, [], "", null, null, { visibility: "whisper", visible_to: [w.recipient] });
@@ -1984,7 +1996,13 @@ async function sendChat(overrideMsg = null, overrideSpeaker = null, overrideWhis
       userCard.remove();
       if (overrideMsg === null) input.value = msg;
     }
-    showToast(`DM turn failed: ${e.message}`, 5000);
+    if (sendRolls) {
+      userCard.remove();
+      // The DM is busy, or another device sent them first. The next sync tells which.
+      if (e.status === 409) rollsToSend = { speaker, whisper: isWhisper };
+      syncForcePending = true;
+    }
+    if (!sendRolls || e.status !== 409) showToast(`DM turn failed: ${e.message}`, 5000);
     setSyncDot("live", "Live Co-Op Sync active");
   } finally {
     localTurnInFlight = false;
@@ -3918,7 +3936,7 @@ function closeTablePopup() {
   document.getElementById("tablePopupTitle").textContent = "";
   setTablePopupBody("");
   clearChroniclePrint();
-  maybeAskConcentrationSave();
+  askForRolls();
 }
 
 function findChar(charId) {
@@ -3959,7 +3977,9 @@ function refreshStage14(state) {
   document.querySelectorAll("#chatFeed .inline-offer-card").forEach(fillOfferCard);
   if (tablePopup?.kind === "offer") renderOfferPopup();
   if (tablePopup?.kind === "save" && !findConcentrationCheck(tablePopup.charId, tablePopup.checkId)) closeTablePopup();
-  else maybeAskConcentrationSave();
+  else if (tablePopup?.kind === "roll" && !waitingRolls().some(r => r.roll_id === tablePopup.rollId)) closeTablePopup();
+  else askForRolls();
+  renderRollBar();
 }
 
 /* ---- Conditions ---- */
@@ -4114,6 +4134,134 @@ function submitConcentrationSave() {
   const total = parseInt(document.getElementById("concTotal").value, 10);
   if (Number.isNaN(total)) return showToast("Enter your save total first.");
   sendConcentration(tablePopup.charId, { action: "save", save_total: total, check_id: tablePopup.checkId });
+}
+
+/* ---- Rolls the DM asks for ---- */
+
+let seenRolls = new Set();
+let rollsToSend = null; // { speaker, whisper } when this device has results to send as soon as the DM is free
+
+function askForRolls() {
+  maybeAskConcentrationSave();
+  if (tvMode || tablePopup || currentState?.campaign?.archived) return;
+  const next = myRolls().find(r => !seenRolls.has(r.roll_id));
+  if (next) openRoll(next.roll_id);
+}
+
+function waitingRolls() {
+  return (currentState?.roll_requests || []).filter(r => r.status === "waiting");
+}
+
+// A shared device set to "Party" rolls for everyone
+function myRolls() {
+  const speaker = getActiveSpeaker();
+  return waitingRolls().filter(r => speaker === "Party" || sameName(r.char_name, speaker));
+}
+
+function rollDiceText(r) {
+  return r.dice.map(d => `${d.count}x D${d.sides}`).join(" and ");
+}
+
+function rollSides(r) {
+  return r.dice.flatMap(d => Array(d.count).fill(d.sides));
+}
+
+function openRoll(rollId) {
+  const r = waitingRolls().find(x => x.roll_id === rollId);
+  if (!r) return showToast("That roll isn't needed any more.");
+  seenRolls.add(rollId);
+  const keep = r.mode ? ` and keep the ${r.mode === "adv" ? "higher" : "lower"}` : "";
+  openTablePopup(`🎲 ${r.char_name}: ${r.label}`, { kind: "roll", rollId, roll: r }, `
+    ${r.visible_to.length ? `<div><span class="badge whisper">🤫 Private: only you and the DM</span></div>` : ""}
+    <div class="roll-ask">Roll <strong>${rollDiceText(r)}</strong>${keep}</div>
+    <div class="popup-note">Type what ${rollSides(r).length > 1 ? "each die" : "your die"} landed on, or let the app roll.${r.bonus ? ` The app will ${bonusText(r.bonus)} for you.` : ""}</div>
+    <div class="row-wrap">${rollSides(r).map((sides, i) => `
+      <label class="die-box">D${sides}<input class="roll-die" type="number" inputmode="numeric" min="1" max="${sides}" aria-label="Die ${i + 1}, a D${sides}" oninput="previewRoll()" /></label>`).join("")}</div>
+    <button onclick="rollForMe()">🎲 Roll digital dice for me</button>
+    <div class="field">
+      <label for="rollExtra">Anything extra, such as Bless or Guidance (optional)</label>
+      <input id="rollExtra" type="number" min="-100" max="100" placeholder="0" oninput="previewRoll()" />
+    </div>
+    <div class="save-dc"><span id="rollSum">Your total</span><strong id="rollTotal">–</strong></div>
+    <div class="row-wrap">
+      <button class="primary" onclick="submitRoll()">Send my roll</button>
+      <button onclick="skipRoll()">Skip, not needed</button>
+    </div>
+  `);
+}
+
+function rollForMe() {
+  document.querySelectorAll(".roll-die").forEach(el => { el.value = Math.floor(Math.random() * Number(el.max)) + 1; });
+  previewRoll();
+}
+
+// What's typed in, or null while a die is missing or impossible
+function readRoll() {
+  const boxes = [...document.querySelectorAll(".roll-die")];
+  const faces = boxes.map(el => Number(el.value));
+  const extra = Number(document.getElementById("rollExtra").value || 0);
+  if (!faces.every((n, i) => Number.isInteger(n) && n >= 1 && n <= Number(boxes[i].max))) return null;
+  return Number.isInteger(extra) && Math.abs(extra) <= 100 ? { faces, extra } : null;
+}
+
+function previewRoll() {
+  const { roll } = tablePopup;
+  const typed = readRoll();
+  const boxes = [...document.querySelectorAll(".die-box")];
+  let kept = 0;
+  if (typed) kept = roll.mode ? Math[roll.mode === "adv" ? "max" : "min"](...typed.faces) : typed.faces.reduce((a, b) => a + b, 0);
+  const keptAt = typed && roll.mode ? typed.faces.indexOf(kept) : -1;
+  boxes.forEach((el, i) => el.classList.toggle("dropped", keptAt >= 0 && i !== keptAt));
+  const added = typed ? [roll.bonus, typed.extra].filter(Boolean).map(n => ` ${n < 0 ? "−" : "+"} ${Math.abs(n)}`).join("") : "";
+  document.getElementById("rollSum").textContent = added ? `${kept}${added}` : "Your total";
+  document.getElementById("rollTotal").textContent = typed ? kept + roll.bonus + typed.extra : "–";
+}
+
+function submitRoll() {
+  const typed = readRoll();
+  if (!typed) return showToast("Enter a number each die can land on first.");
+  return settleRoll("", typed);
+}
+
+function skipRoll() {
+  return settleRoll("/skip", {});
+}
+
+async function settleRoll(tail, body) {
+  const { rollId, roll } = tablePopup;
+  const speaker = getActiveSpeaker();
+  const res = await runTableAction(() => apiFetch(
+    `/campaigns/${encodeURIComponent(config.campaignId)}/rolls/${encodeURIComponent(rollId)}${tail}?viewer=${encodeURIComponent(speaker)}`, "POST", body));
+  if (!res || speaker !== getActiveSpeaker()) return;
+  if (tablePopup?.rollId === rollId) closeTablePopup();
+  if (res.waiting_for.length) return showToast(`${tail ? "Skipped." : "Saved."} Waiting for ${res.waiting_for.join(", ")} to roll.`, 4500);
+  if (res.ready) sendRollResults(roll.visible_to.length > 0);
+}
+
+function sendRollResults(whisper) {
+  rollsToSend = { speaker: getActiveSpeaker(), whisper };
+  sendRollsWhenFree();
+}
+
+function sendRollsWhenFree() {
+  if (!rollsToSend || remoteDmBusy || localTurnInFlight) return;
+  const { speaker, whisper } = rollsToSend;
+  rollsToSend = null;
+  const ready = (currentState?.roll_requests || []).some(r => r.status === "ready" && (r.visible_to.length > 0) === whisper);
+  if (ready && speaker === getActiveSpeaker()) sendChat("🎲 Sending the dice results...", speaker, whisper, true);
+}
+
+function renderRollBar() {
+  const bar = document.getElementById("rollBar");
+  if (tvMode || !bar) return;
+  const mine = myRolls();
+  const others = [...new Set(waitingRolls().filter(r => !mine.includes(r)).map(r => r.char_name))];
+  const ready = secret => (currentState?.roll_requests || []).filter(r => r.status === "ready" && (r.visible_to.length > 0) === secret).length;
+  const send = (n, secret) => n ? `<button class="${secret ? "whisper-active" : "primary"}" onclick="sendRollResults(${secret})">${secret ? "🤫 " : ""}Send ${n} dice result${n === 1 ? "" : "s"} to the DM</button>` : "";
+  bar.innerHTML = mine.map(r => `
+    <button class="${r.visible_to.length ? "whisper-active" : "gold"}" data-roll="${escapeHtml(r.roll_id)}" onclick="openRoll(this.dataset.roll)">🎲 ${escapeHtml(r.char_name)}: ${escapeHtml(r.label)}, ${rollDiceText(r)}</button>`).join("")
+    + (others.length ? `<span class="meta-line" style="white-space:normal;">Waiting for ${escapeHtml(others.join(", "))} to roll</span>` : "")
+    + send(ready(false), false) + send(ready(true), true);
 }
 
 /* ---- HP ---- */

@@ -31,6 +31,8 @@ Never open or repeat any file there that holds a password or key.
 - Before committing, run `node --check app.js` and check the file wasn't cut short. A truncated upload has broken the live site before.
 - Every pop-up must respect iPhone safe areas. Check phone and desktop widths.
 - New pop-ups should use the shared one: `openTablePopup(title, details, html)`. Its Close button stays in view, and sync never wipes a form in it.
+- Anything that deletes or resets asks for the name to be typed (`confirmFieldHtml`), and says what is kept.
+- The chronicle is built in the browser. Its styles are in `CHRONICLE_CSS`, apart from the app's, because the saved file has to stand alone.
 - Put names and other text from the DM in `data-` attributes, not inside `onclick` code. An apostrophe would break it.
 - Pass the active speaker as `viewer` when loading state or using shops and loot, or whispered ones stay hidden.
 - Rules text comes from the server. Don't copy rulebook pages into this repository.

@@ -149,6 +149,7 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 button.primary { background: var(--crimson); border-color: var(--crimson); color: #fff; }
 button.gold { background: var(--gold-dim); border-color: var(--gold); color: var(--gold); }
 button.active-toggle { background: var(--crimson); border-color: #ff8c99; color: #fff; }
+button.danger { background: #3a141b; border-color: var(--crimson); color: #ffb3bd; }
 button.emerald { background: #153b29; border-color: var(--emerald); color: #9ff0c8; }
 button.whisper-active {
   background: var(--whisper-dim);
@@ -1460,3 +1461,23 @@ details.tool-log ul { margin: 6px 0 2px 16px; }
 
 /* Longer messages, such as a rest summary: use the full width and never block a tap */
 #toast { width: max-content; border-radius: 18px; pointer-events: none; }
+
+/* Stage 15: Archived campaigns, housekeeping & the chronicle */
+.archived-banner { display: none; align-items: center; justify-content: space-between; gap: 10px; font-size: 0.86rem; padding: 4px 2px; }
+.archived-banner button { flex-shrink: 0; min-height: 40px; }
+body.archived .archived-banner { display: flex; }
+body.archived .quick-chips, body.archived .composer-row, body.archived #btnStartSession, body.archived #btnEndSession { display: none; }
+.sheet-housekeeping { justify-content: flex-end; border-top: 1px solid var(--border); padding-top: 12px; }
+.table-popup-body label strong { color: var(--text); }
+.table-popup-body progress { width: 100%; height: 10px; accent-color: var(--gold); }
+#tablePopup.wide .table-popup { max-width: 900px; height: 100%; }
+#tablePopup.wide .table-popup-body { flex: 1; }
+.chronicle-frame { flex: 1 1 auto; min-height: 200px; width: 100%; border: 0; border-radius: 8px; background: #fbf5e6; }
+
+#chroniclePrint { display: none; }
+@media print {
+  @page { margin: 15mm; }
+  html:has(#chroniclePrint), body:has(#chroniclePrint) { display: block; height: auto; min-height: 0; overflow: visible; background: none; }
+  body:has(#chroniclePrint) > * { display: none !important; }
+  body:has(#chroniclePrint) > #chroniclePrint { display: block !important; }
+}

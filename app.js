@@ -20,6 +20,7 @@ let syncPollInFlight = false;
 let localTurnInFlight = false;
 let remoteDmBusy = false;
 let syncForcePending = false; // a full sync was asked for while another request was running
+let missingCampaignId = ""; // the campaign the server says is gone, so we only say so once
 
 // Stage 13: Secret Whispers & Push-to-Talk Voice State
 let whisperMode = false;
@@ -457,7 +458,7 @@ async function pollCoopSync(forceFull = false) {
       applyState(res.state);
       checkStaleSession(res.state.session_meta);
 
-      if (prevSession && nextSession && prevSession !== nextSession) {
+      if (prevSession && nextSession > prevSession) {
         const feed = document.getElementById("chatFeed");
         feed.innerHTML = `<div class="empty">Session ${nextSession} started! Tap <strong>Start / Recap</strong> for the new opening &amp; scene art.</div>`;
         lastMessagesFingerprint = "";
@@ -471,8 +472,9 @@ async function pollCoopSync(forceFull = false) {
         loadMapView(true);
       }
     }
-  } catch {
-    setSyncDot("err", "Sync reconnecting...");
+  } catch (e) {
+    if (e.status === 404) showMissingCampaign();
+    else setSyncDot("err", "Sync reconnecting...");
   } finally {
     syncPollInFlight = false;
     _runPendingSync();
@@ -634,6 +636,7 @@ async function openSettings() {
   populateVoiceSelect();
   document.getElementById("settingsModal").classList.add("open");
 
+  renderManageCampaign();
   if (config.apiPin) loadCampaignList();
 }
 
@@ -647,10 +650,14 @@ async function loadCampaignList() {
   try {
     const res = await apiFetch("/campaigns");
     campaignsCache = res.campaigns || [];
+    const options = list => list.map(c =>
+      `<option value="${escapeHtml(c.campaign_id)}" ${c.campaign_id === config.campaignId ? "selected" : ""}>${escapeHtml(c.name || c.campaign_id)} (S${c.current_session || 1})</option>`
+    ).join("");
+    const archived = campaignsCache.filter(c => c.archived);
     sel.innerHTML = `<option value="">-- Switch Saved Campaign (${campaignsCache.length}) --</option>` +
-      campaignsCache.map(c =>
-        `<option value="${escapeHtml(c.campaign_id)}" ${c.campaign_id === config.campaignId ? "selected" : ""}>${escapeHtml(c.name)} (S${c.current_session || 1})</option>`
-      ).join("");
+      options(campaignsCache.filter(c => !c.archived)) +
+      (archived.length ? `<optgroup label="Archived">${options(archived)}</optgroup>` : "");
+    renderManageCampaign();
   } catch {
     sel.innerHTML = `<option value="">(Connect with PIN to load campaigns)</option>`;
   }
@@ -668,32 +675,102 @@ function onSelectSavedCampaign() {
 
 function toggleNewCampaignForm() {
   const f = document.getElementById("newCampForm");
-  f.style.display = f.style.display === "none" ? "flex" : "none";
+  const opening = f.style.display === "none";
+  f.style.display = opening ? "flex" : "none";
+  if (!opening) return;
+  const current = openCampaign();
+  document.getElementById("newCampArchive").checked = false;
+  document.getElementById("newCampArchiveRow").style.display = current && !current.archived ? "flex" : "none";
+  document.getElementById("newCampArchiveName").textContent = current?.name || "";
+  fillBookSelect(document.getElementById("newCampBook"), "", "None, I'll make up my own story");
 }
 
 async function createNewCampaign() {
   const name = document.getElementById("newCampName").value.trim();
   if (!name) return showToast("Enter a campaign name first.");
-  const rawId = document.getElementById("newCampId").value.trim();
-  const campaignId = rawId || name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+  const slug = s => s.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 60);
+  const campaignId = slug(document.getElementById("newCampId").value) || slug(name) || `campaign_${Date.now()}`;
   const artStyle = document.getElementById("newCampStyle").value.trim() || "Dark atmospheric fantasy oil painting, dramatic lighting";
   const driveSubpath = `Campaigns/${campaignId}`;
+  const archiveOld = document.getElementById("newCampArchive").checked;
+  const oldId = config.campaignId;
+  const btn = document.getElementById("btnCreateCamp");
+  btn.disabled = true;
 
   try {
     await apiFetch("/campaigns", "POST", {
       campaign_id: campaignId,
       name,
       art_style_prompt: artStyle,
-      drive_subpath: driveSubpath
+      drive_subpath: driveSubpath,
+      adventure_book_id: document.getElementById("newCampBook").value
     });
-    document.getElementById("cfgCamp").value = campaignId;
-    document.getElementById("cfgDrive").value = driveSubpath;
-    document.getElementById("newCampForm").style.display = "none";
-    showToast(`Created "${name}"! Tap Save & Connect to switch into it.`);
-    await loadCampaignList();
+    let archiveNote = "";
+    if (archiveOld) {
+      showToast(`Created "${name}". Archiving the old one...`, 20000);
+      try {
+        await apiFetch(`/campaigns/${encodeURIComponent(oldId)}/archive`, "POST", { archived: true });
+        archiveNote = " The old one is archived.";
+      } catch (e) {
+        archiveNote = ` The old one wasn't archived: ${e.message}`;
+      }
+    }
+    ["newCampName", "newCampId", "newCampStyle"].forEach(id => { document.getElementById(id).value = ""; });
+    closeSettings();
+    await switchCampaign(campaignId, driveSubpath);
+    showToast(`"${name}" is open.${archiveNote}`, 6000);
   } catch (e) {
     showToast(`Create failed: ${e.message}`, 4500);
+  } finally {
+    btn.disabled = false;
   }
+}
+
+// Forget everything held on this device about the campaign that was open
+function clearCampaignCaches() {
+  portraitCache = {};
+  portraitFileIdCache = {};
+  npcPortraitCache = {};
+  npcPortraitFileIdCache = {};
+  npcPaintingInFlight.clear();
+  visualPaintingInFlight.clear();
+  visualFetchingInFlight.clear();
+  galleryItems = [];
+  galleryImageCache = {};
+  mapCache = {
+    macro: { dataUrl: null, fileId: null, zoom: 1.0, files: [] },
+    local: { dataUrl: null, fileId: null, zoom: 1.0, files: [] }
+  };
+  lastMessagesFingerprint = "";
+  dismissedStaleKey = null;
+  whisperMode = false;
+  clearGridOverlay(false);
+  updateWhisperUi();
+  closeCharacterSheet();
+  closeNpcDossier();
+  document.getElementById("staleSessionModal").classList.remove("open");
+  document.getElementById("galleryList").innerHTML = `<div class="empty">Open Gallery to load your campaign artwork archive.</div>`;
+}
+
+function leaveOldCampaign() {
+  currentState = null;
+  clearCampaignCaches();
+  lastSyncVersion = 0;
+  missingCampaignId = "";
+  document.getElementById("speakerSelect").value = "Party";
+  closeTablePopup();
+  document.getElementById("chatFeed").innerHTML =
+    `<div class="empty">Switched campaign. Tap <strong>Start / Recap</strong> to load your opening.</div>`;
+}
+
+async function switchCampaign(campaignId, driveSubpath) {
+  config.campaignId = campaignId;
+  config.driveSubpath = driveSubpath || `Campaigns/${campaignId}`;
+  localStorage.setItem("aidm_camp", config.campaignId);
+  localStorage.setItem("aidm_drive", config.driveSubpath);
+  leaveOldCampaign();
+  restartSyncLoop();
+  await pollCoopSync(true);
 }
 
 async function saveSettings(event) {
@@ -719,32 +796,7 @@ async function saveSettings(event) {
   prefs.ttsRate = parseFloat(document.getElementById("cfgRate").value || "1.0");
   savePrefs();
 
-  if (prevCamp !== config.campaignId) {
-    portraitCache = {};
-    portraitFileIdCache = {};
-    npcPortraitCache = {};
-    npcPortraitFileIdCache = {};
-    npcPaintingInFlight.clear();
-    visualPaintingInFlight.clear();
-    visualFetchingInFlight.clear();
-    galleryItems = [];
-    galleryImageCache = {};
-    mapCache = {
-      macro: { dataUrl: null, fileId: null, zoom: 1.0, files: [] },
-      local: { dataUrl: null, fileId: null, zoom: 1.0, files: [] }
-    };
-    lastSyncVersion = 0;
-    lastMessagesFingerprint = "";
-    dismissedStaleKey = null;
-    whisperMode = false;
-    document.getElementById("speakerSelect").value = "Party";
-    clearGridOverlay(false);
-    updateWhisperUi();
-    currentState = null;
-    closeTablePopup();
-    document.getElementById("chatFeed").innerHTML =
-      `<div class="empty">Switched campaign. Tap <strong>Start / Recap</strong> to load your opening.</div>`;
-  }
+  if (prevCamp !== config.campaignId) leaveOldCampaign();
 
   closeSettings();
   await pollCoopSync(true);
@@ -873,6 +925,7 @@ function testTtsVoice() {
 
 function checkStaleSession(sessionMeta) {
   if (!sessionMeta || !sessionMeta.started_at || !sessionMeta.message_count) return;
+  if (currentState?.campaign?.archived) return;
   const startedDate = new Date(sessionMeta.started_at);
   const now = new Date();
   const sameDay =
@@ -930,8 +983,15 @@ async function refreshState(silent = false) {
 }
 
 function applyState(state) {
-  currentState = state;
   const camp = state.campaign || {};
+  // Someone reset this campaign, here or on another device
+  if (currentState && (currentState.campaign?.reset_at || "") !== (camp.reset_at || "")) {
+    clearCampaignCaches();
+    document.getElementById("chatFeed").innerHTML =
+      `<div class="empty">This campaign was reset. Tap <strong>Start / Recap</strong> to begin again.</div>`;
+  }
+  currentState = state;
+  document.body.classList.toggle("archived", Boolean(camp.archived));
   document.getElementById("campTitle").textContent = camp.name || config.campaignId;
   document.getElementById("campMeta").textContent =
     `S${camp.current_session || 1} • ${camp.active_location || "Unknown"} • ${camp.world_clock || "Day 1"}`;
@@ -961,6 +1021,7 @@ function applyState(state) {
   if (openSheetCharId && document.getElementById("sheetModal").classList.contains("open")) {
     const freshChar = (state.characters || []).find(c => c.char_id === openSheetCharId);
     if (freshChar) renderFullSheet(freshChar);
+    else closeCharacterSheet();
   }
 
   const openNpcId = document.getElementById("npcModal").dataset.npcId;
@@ -1628,7 +1689,11 @@ function appendMessage(role, text, actions = [], extraClass = "", gridSnapshot =
   div.dataset.rawText = text;
 
   let label = role === "model" ? "Dungeon Master" : "Player";
-  if (extraClass === "recap") label = `Previously on Session ${(currentState?.campaign?.current_session) || ""}...`;
+  if (extraClass === "recap") {
+    const camp = currentState?.campaign || {};
+    const isNew = camp.current_session === 1 && !camp.master_summary && !currentState?.session_meta?.message_count;
+    label = isNew ? "The adventure begins..." : `Previously on Session ${camp.current_session || ""}...`;
+  }
 
   const whisperBadge = isWhisper
     ? ` <span class="badge whisper">🤫 Private: ${escapeHtml((meta.visible_to || []).join(", ") || "you")}</span>`
@@ -1856,7 +1921,7 @@ async function sendChat(overrideMsg = null, overrideSpeaker = null, overrideWhis
     setSyncDot("live", `Live Co-Op Sync v${lastSyncVersion}`);
   } catch (e) {
     thinking.remove();
-    if (e.status === 409) {
+    if (e.status === 409 || e.status === 423) {
       userCard.remove();
       if (overrideMsg === null) input.value = msg;
     }
@@ -3034,6 +3099,11 @@ function renderFullSheet(c) {
         ${c.flaws ? `<div style="font-size:0.82rem;"><strong>Flaws:</strong> ${escapeHtml(c.flaws)}</div>` : ""}
       </div>
     </div>
+
+    <div class="row-wrap sheet-housekeeping">
+      <button class="sm" data-char="${escapeHtml(c.char_id)}" onclick="openResetCharacter(this.dataset.char)">♻ Reset Character</button>
+      <button class="sm danger" data-char="${escapeHtml(c.char_id)}" onclick="openDeleteCharacter(this.dataset.char)">🗑 Delete Character</button>
+    </div>
   `;
 }
 
@@ -3573,6 +3643,7 @@ let seenConcentrationChecks = new Set();
 
 function openTablePopup(title, popup, bodyHtml) {
   tablePopup = popup;
+  document.getElementById("tablePopup").classList.remove("wide");
   document.getElementById("tablePopupTitle").textContent = title;
   const body = document.getElementById("tablePopupBody");
   body.innerHTML = bodyHtml;
@@ -3587,6 +3658,7 @@ function setTablePopupBody(html) {
 function closeTablePopup() {
   tablePopup = null;
   document.getElementById("tablePopup").classList.remove("open");
+  clearChroniclePrint();
   maybeAskConcentrationSave();
 }
 
@@ -4396,6 +4468,575 @@ function buildDrums(layer) {
     }
     return 0.17;
   };
+}
+
+/* --------------------------------------------------------------------------
+   Stage 15: Campaign Housekeeping (Adventure Book, Archive, Reset & Delete)
+-------------------------------------------------------------------------- */
+
+// The campaign that's open. Before the first sync it can come from the saved list.
+function openCampaign() {
+  return currentState?.campaign || campaignsCache.find(c => c.campaign_id === config.campaignId) || null;
+}
+
+function campaignPath(tail = "") {
+  return `/campaigns/${encodeURIComponent(config.campaignId)}${tail}`;
+}
+
+function renderManageCampaign() {
+  const camp = openCampaign();
+  document.getElementById("manageCampaign").style.display = camp ? "flex" : "none";
+  if (!camp) return;
+  document.getElementById("manageCampName").textContent = camp.name || config.campaignId;
+  document.getElementById("manageCampArchived").style.display = camp.archived ? "" : "none";
+  document.getElementById("btnArchiveCamp").textContent = camp.archived ? "↩ Restore" : "🗄 Archive";
+  document.getElementById("btnResetCamp").style.display = camp.archived ? "none" : "";
+}
+
+function showMissingCampaign() {
+  setSyncDot("err", "This campaign wasn't found");
+  if (missingCampaignId === config.campaignId) return;
+  missingCampaignId = config.campaignId;
+  if (syncPollTimer) clearInterval(syncPollTimer);
+  syncPollTimer = null;
+  currentState = null;
+  clearCampaignCaches();
+  closeTablePopup();
+  document.getElementById("chatFeed").innerHTML =
+    `<div class="empty">This campaign wasn't found. It may have been deleted. Choose another one in <strong>Settings</strong>.</div>`;
+  campaignsCache = campaignsCache.filter(c => c.campaign_id !== config.campaignId);
+  openSettings();
+}
+
+// Same rule as the server: capitals, extra spaces and curly apostrophes don't matter
+function sameName(a, b) {
+  const plain = s => String(s || "").replace(/[‘’]/g, "'").trim().replace(/\s+/g, " ").toLowerCase();
+  return plain(a) !== "" && plain(a) === plain(b);
+}
+
+function confirmFieldHtml(name, buttonText, action) {
+  return `
+    <div class="field">
+      <label for="confirmName">To confirm, type <strong>${escapeHtml(name)}</strong></label>
+      <input id="confirmName" data-name="${escapeHtml(name)}" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"
+        oninput="document.getElementById('btnConfirmName').disabled = !sameName(this.value, this.dataset.name)" />
+    </div>
+    <button id="btnConfirmName" class="danger" disabled onclick="${action}">${buttonText}</button>
+  `;
+}
+
+function typedName() {
+  return document.getElementById("confirmName").value;
+}
+
+// Like runTableAction, for changes to a whole campaign, which do their own refresh afterwards
+async function runCampaignAction(work) {
+  if (tableActionInFlight) return;
+  tableActionInFlight = true;
+  const popup = document.getElementById("tablePopup");
+  popup.classList.add("busy");
+  try {
+    await work();
+  } catch (e) {
+    showToast(e.message, 6000);
+  } finally {
+    tableActionInFlight = false;
+    popup.classList.remove("busy");
+  }
+}
+
+/* ---- Adventure book ---- */
+
+async function fillBookSelect(sel, selectedId, noneLabel) {
+  sel.innerHTML = `<option value="">Loading books...</option>`;
+  sel.disabled = true;
+  let books = [];
+  let failed = false;
+  try {
+    books = (await apiFetch("/adventure-books")).books || [];
+  } catch {
+    failed = true;
+  }
+  if (selectedId && !books.some(b => b.book_id === selectedId)) books.push({ book_id: selectedId, title: selectedId });
+  sel.innerHTML = `<option value="">${escapeHtml(noneLabel)}</option>` + books.map(b =>
+    `<option value="${escapeHtml(b.book_id)}" ${b.book_id === selectedId ? "selected" : ""}>${escapeHtml(b.title)}</option>`).join("");
+  sel.disabled = false;
+  if (failed) showToast("Couldn't load the list of adventure books.", 4500);
+}
+
+function openAdventureBook() {
+  const camp = openCampaign();
+  if (!camp) return;
+  closeSettings();
+  openTablePopup("📚 Adventure Book", { kind: "book" }, `
+    <div>Which adventure should the DM look things up in for <strong>${escapeHtml(camp.name)}</strong>?</div>
+    <div class="field"><label for="campBook">Adventure</label><select id="campBook"></select></div>
+    <div class="popup-note">Several campaigns can share one book. The core rulebooks are always included.</div>
+    <button class="gold" onclick="saveAdventureBook()">Save</button>
+  `);
+  fillBookSelect(document.getElementById("campBook"), camp.adventure_book_id || "", "Only a book added for this campaign");
+}
+
+function saveAdventureBook() {
+  const sel = document.getElementById("campBook");
+  if (sel.disabled) return;
+  return runCampaignAction(async () => {
+    await apiFetch(campaignPath(), "PATCH", { adventure_book_id: sel.value });
+    closeTablePopup();
+    await refreshState(true);
+    showToast("Adventure book saved.");
+  });
+}
+
+/* ---- Archive, reset and delete a campaign ---- */
+
+function openArchiveCampaign() {
+  const camp = openCampaign();
+  if (!camp) return;
+  closeSettings();
+  if (camp.archived) {
+    openTablePopup("↩ Restore Campaign", { kind: "archive" }, `
+      <div>Bring <strong>${escapeHtml(camp.name)}</strong> back, so you can play it again?</div>
+      <button class="gold" onclick="setCampaignArchived(false)">Restore</button>
+    `);
+    return;
+  }
+  openTablePopup("🗄 Archive Campaign", { kind: "archive" }, `
+    <div>Put <strong>${escapeHtml(camp.name)}</strong> away for everyone?</div>
+    <ul class="rule-list">
+      <li>Nothing is deleted, and you can restore it at any time.</li>
+      <li>You can still look at it and make its chronicle, but nobody can play it.</li>
+      <li>It moves to the Archived part of the campaign list.</li>
+    </ul>
+    <button class="gold" onclick="setCampaignArchived(true)">Archive</button>
+  `);
+}
+
+function setCampaignArchived(archived) {
+  return runCampaignAction(async () => {
+    const res = await apiFetch(campaignPath("/archive"), "POST", { archived });
+    closeTablePopup();
+    await refreshState(true);
+    const missing = res.recaps_missing;
+    showToast(!archived ? "Restored. You can play on."
+      : missing ? `Archived. ${missing} recap${missing === 1 ? "" : "s"} couldn't be copied from Drive, so leave its Drive folder where it is.`
+      : "Archived.", 6000);
+  });
+}
+
+function openResetCampaign() {
+  const camp = openCampaign();
+  if (!camp) return;
+  closeSettings();
+  openTablePopup("♻ Reset Campaign", { kind: "reset" }, `
+    <div>Take <strong>${escapeHtml(camp.name)}</strong> back to Session 1 for everyone. This can't be undone.</div>
+    <ul class="rule-list">
+      <li><strong>Cleared:</strong> chat, session history, NPCs, quests, maps, grid, shops, loot and the gallery.</li>
+      <li><strong>Kept:</strong> the name, art style, adventure book and everything in Google Drive.</li>
+    </ul>
+    <label class="toggle-row"><span>Keep the heroes, fully healed, with their level, gold and items</span><input id="resetKeepHeroes" type="checkbox" checked /></label>
+    ${confirmFieldHtml(camp.name, "Reset this campaign", "submitResetCampaign()")}
+  `);
+}
+
+function submitResetCampaign() {
+  return runCampaignAction(async () => {
+    await apiFetch(campaignPath("/reset"), "POST", {
+      confirm: typedName(),
+      keep_characters: document.getElementById("resetKeepHeroes").checked
+    });
+    closeTablePopup();
+    await refreshState(true);
+    switchView("chat");
+    showToast("Reset. You're back at Session 1.", 5000);
+  });
+}
+
+function openDeleteCampaign() {
+  const camp = openCampaign();
+  if (!camp) return;
+  closeSettings();
+  openTablePopup("🗑 Delete Campaign", { kind: "delete" }, `
+    <div>Delete <strong>${escapeHtml(camp.name)}</strong> for everyone? This can't be undone.</div>
+    <ul class="rule-list">
+      <li><strong>Deleted:</strong> its heroes, chat, NPCs, quests, maps and gallery list.</li>
+      <li><strong>Kept:</strong> its recaps, pictures and sheets in Google Drive.</li>
+    </ul>
+    ${camp.archived ? "" : `<div class="popup-note">Might you want it again? Archive it instead.</div>
+    <button onclick="openArchiveCampaign()">🗄 Archive instead</button>`}
+    ${confirmFieldHtml(camp.name, "Delete this campaign", "submitDeleteCampaign()")}
+  `);
+}
+
+function submitDeleteCampaign() {
+  return runCampaignAction(async () => {
+    const goneId = config.campaignId;
+    const res = await apiFetch(`${campaignPath()}?confirm=${encodeURIComponent(typedName())}`, "DELETE");
+    localStorage.removeItem(_speakerStorageKey());
+    missingCampaignId = goneId; // so a sync that's already on its way doesn't report it as lost
+    const list = (await apiFetch("/campaigns").catch(() => ({}))).campaigns || [];
+    const next = list.find(c => !c.archived);
+    if (next) {
+      await switchCampaign(next.campaign_id, next.drive_subpath);
+      showToast(`Deleted "${res.name}". Now in "${next.name}".`, 6000);
+    } else {
+      missingCampaignId = "";
+      showMissingCampaign();
+      showToast(`Deleted "${res.name}".`, 5000);
+    }
+  });
+}
+
+/* ---- Reset and delete a character ---- */
+
+function openResetCharacter(charId) {
+  const c = findChar(charId);
+  if (!c) return;
+  openTablePopup(`♻ Reset ${charLabel(c)}`, { kind: "resetChar", charId }, `
+    <div class="popup-section">
+      <h4>Restore to full</h4>
+      <div class="popup-note">Full HP, spell slots, hit dice and features, with no conditions. Level, gold, XP and items stay.</div>
+      <button class="gold" onclick="submitResetCharacter(false)">Restore to full</button>
+    </div>
+    <div class="popup-section">
+      <h4>Start over from the Drive sheet</h4>
+      ${c.drive_folder_subpath
+        ? `<div class="popup-note">Reads the sheet in <strong>${escapeHtml(c.drive_folder_subpath)}</strong> again. Level, gold, XP and items gained in play are lost.</div>
+           ${confirmFieldHtml(c.name, "Start over", "submitResetCharacter(true)")}`
+        : `<div class="popup-note">There's no Drive sheet linked. Use Sync Sheet &amp; Art from Drive first.</div>`}
+    </div>
+  `);
+}
+
+async function submitResetCharacter(fromDrive) {
+  const c = findChar(tablePopup.charId);
+  if (fromDrive) showToast("Reading the sheet from Drive...", 30000);
+  const res = await runTableAction(() => apiFetch(charPath(c.char_id, "/reset"), "POST", {
+    from_drive: fromDrive,
+    confirm: fromDrive ? typedName() : ""
+  }));
+  if (!res) return;
+  closeTablePopup();
+  showToast(fromDrive ? `${c.name} is back to the Drive sheet.` : `${c.name} is fully restored.`);
+}
+
+function openDeleteCharacter(charId) {
+  const c = findChar(charId);
+  if (!c) return;
+  openTablePopup(`🗑 Delete ${charLabel(c)}`, { kind: "deleteChar", charId }, `
+    <div>Remove <strong>${escapeHtml(charLabel(c))}</strong>, Level ${c.level} ${escapeHtml(c.char_class)}, from this campaign? This can't be undone.</div>
+    <div class="popup-note">Their token and turn in combat go too. Their portrait, sheet and bio stay in Google Drive.</div>
+    ${confirmFieldHtml(c.name, "Delete this character", "submitDeleteCharacter()")}
+  `);
+}
+
+async function submitDeleteCharacter() {
+  const { charId } = tablePopup;
+  const res = await runTableAction(() => apiFetch(charPath(charId, `?confirm=${encodeURIComponent(typedName())}`), "DELETE"));
+  if (!res) return;
+  closeTablePopup();
+  showToast(`Deleted ${res.name}.`);
+}
+
+/* --------------------------------------------------------------------------
+   Stage 15: Illustrated Campaign Chronicle
+   Pictures load one at a time from Drive and are built into a single web page,
+   so the saved file works offline and Drive stays private.
+-------------------------------------------------------------------------- */
+
+const CHRONICLE_PICTURE_PX = 1400;
+const CHRONICLE_LOADS_AT_ONCE = 3;
+let chroniclePictures = { campaignId: "", images: {} }; // shrunk copies, so a second go is quick
+
+const CHRONICLE_CSS = `
+  .book { max-width: 780px; margin: 0 auto; padding: 24px 20px 60px; background: #fbf5e6; color: #2b2118;
+    font: 17px/1.65 Georgia, "Iowan Old Style", "Times New Roman", serif; overflow-wrap: anywhere; }
+  .book *, .book *::before { box-sizing: border-box; }
+  .book h1, .book h2, .book h3, .book h4 { color: #6d1f24; line-height: 1.25; font-weight: 700; }
+  .book h1 { font-size: 40px; margin: 20px 0 8px; }
+  .book h2 { font-size: 28px; margin: 52px 0 14px; padding-bottom: 8px; border-bottom: 2px solid #c69a4a; }
+  .book h3 { font-size: 21px; margin: 26px 0 8px; }
+  .book h4 { font-size: 18px; margin: 20px 0 6px; }
+  .book p, .book ul, .book ol, .book blockquote { margin: 0 0 14px; }
+  .book ul, .book ol { padding-left: 24px; }
+  .book blockquote { padding-left: 16px; border-left: 3px solid #c69a4a; font-style: italic; }
+  .book hr { border: 0; border-top: 1px solid #d9c59a; margin: 22px 0; }
+  .book .cover { text-align: center; padding: 28px 0 12px; }
+  .book .cover img { margin: 0 0 24px; }
+  .book .small { color: #75614a; font-size: 15px; }
+  .book .chapter-no { display: block; font-size: 15px; letter-spacing: 1px; color: #96702a; }
+  .book img { display: block; width: 100%; height: auto; border-radius: 6px; border: 1px solid #b99a62; }
+  .book figure { margin: 22px 0; }
+  .book figcaption { text-align: center; font-style: italic; color: #75614a; font-size: 15px; margin-top: 6px; }
+  .book .plates { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 20px; align-items: start; margin: 22px 0; }
+  .book .plates figure { margin: 0; }
+  .book .person { display: flex; gap: 18px; align-items: flex-start; margin: 0 0 26px; }
+  .book .person img { width: 150px; flex: none; }
+  .book .person h3 { margin: 0 0 2px; }
+  .book .person > div { min-width: 0; }
+  @media (max-width: 480px) {
+    .book { padding: 16px 16px 48px; }
+    .book h1 { font-size: 32px; }
+    .book .person img { width: 104px; }
+  }
+  @media print {
+    .book { max-width: none; padding: 0; background: none; font-size: 11.5pt; }
+    .book h2 { break-before: page; margin-top: 0; }
+    .book h1, .book h2, .book h3, .book h4 { break-after: avoid; }
+    .book figure, .book .person { break-inside: avoid; }
+    .book figure img { max-height: 170mm; width: auto; max-width: 100%; margin: 0 auto; }
+    .book .plates { display: block; }
+    .book .plates figure { margin: 0 0 8mm; }
+    .book .plates figure img { max-height: 105mm; }
+  }
+`;
+
+function openChronicle() {
+  const camp = openCampaign();
+  if (!camp) return showToast("Connect to a campaign first.");
+  closeSettings();
+  openTablePopup("📖 Chronicle", { kind: "chronicle" }, `
+    <div>Turn <strong>${escapeHtml(camp.name)}</strong> into an illustrated storybook, to keep, print or send to friends.</div>
+    <div class="popup-note">It has every archived session, your heroes, the people you met, your quests and paintings. The session you're playing now joins once you press End &amp; Archive. Whispers are left out.</div>
+    <button class="gold" onclick="makeChronicle()">Make the Chronicle</button>
+  `);
+}
+
+async function makeChronicle() {
+  const popup = tablePopup;
+  const stopped = () => tablePopup !== popup; // closed, or another pop-up opened
+  const say = text => {
+    const el = document.getElementById("chronicleStatus");
+    if (el) el.textContent = text;
+  };
+  setTablePopupBody(`<div id="chronicleStatus" role="status">Gathering your story...</div><progress id="chronicleBar" max="1" value="0"></progress>
+    <div class="popup-note">Pictures come from Google Drive, so this can take a few minutes. Keep this open.</div>`);
+  try {
+    const data = await apiFetch(campaignPath("/chronicle"));
+    if (stopped()) return;
+    const { images, failed } = await loadChroniclePictures(data, stopped, (done, total) => {
+      say(`Loading pictures: ${done} of ${total}`);
+      const bar = document.getElementById("chronicleBar");
+      if (bar) bar.value = total ? done / total : 1;
+    });
+    if (stopped()) return;
+    popup.name = data.campaign.name;
+    popup.book = chronicleBookHtml(data, images);
+    popup.notes = [
+      data.sessions.length ? "" : "No session has been archived yet, so there are no story chapters. Press End & Archive after you play to add one.",
+      data.recaps_missing ? `${data.recaps_missing} session recap${data.recaps_missing === 1 ? "" : "s"} couldn't be read from Drive.` : "",
+      failed ? `${failed} picture${failed === 1 ? "" : "s"} couldn't be loaded. Make it again to retry.` : ""
+    ].filter(Boolean);
+    showChronicleReady();
+  } catch (e) {
+    if (stopped()) return;
+    setTablePopupBody(`<div>Couldn't make the chronicle: ${escapeHtml(e.message)}</div><button class="gold" onclick="makeChronicle()">Try again</button>`);
+  }
+}
+
+function showChronicleReady() {
+  document.getElementById("tablePopup").classList.remove("wide");
+  setTablePopupBody(`
+    <div><strong>Your chronicle is ready.</strong></div>
+    ${tablePopup.notes.map(n => `<div class="popup-note">⚠ ${escapeHtml(n)}</div>`).join("")}
+    <button class="gold" onclick="readChronicle()">📖 Read it here</button>
+    <button onclick="saveChronicle()">⬇ Save as a web page</button>
+    <button onclick="printChronicle()">🖨 Print or save as PDF</button>
+    <div class="popup-note">The web page is one file that opens in any browser, even offline.</div>
+  `);
+}
+
+// Runs a few loads at a time. A picture that fails is left out, and counted.
+async function loadChroniclePictures(data, stopped, onProgress) {
+  if (chroniclePictures.campaignId !== config.campaignId) chroniclePictures = { campaignId: config.campaignId, images: {} };
+  const { images } = chroniclePictures;
+  const artIds = new Set([...data.sessions.map(s => s.recap_art_id), ...data.art.map(a => a.art_id)].filter(Boolean));
+  const jobs = [
+    ...data.characters.filter(c => c.has_portrait).map(c => ({ key: `char:${c.char_id}`, path: `/characters/${encodeURIComponent(c.char_id)}/portrait`, fresh: true })),
+    ...data.npcs.filter(n => n.has_portrait).map(n => ({ key: `npc:${n.npc_id}`, path: `/npcs/${encodeURIComponent(n.npc_id)}/portrait`, fresh: true })),
+    ...[...artIds].map(id => ({ key: `art:${id}`, path: `/art/${encodeURIComponent(id)}/image`, cached: galleryImageCache[id] }))
+  ];
+  let done = 0;
+  let failed = 0;
+  onProgress(0, jobs.length);
+  const queue = [...jobs];
+  const worker = async () => {
+    while (queue.length && !stopped()) {
+      const job = queue.shift();
+      try {
+        // A portrait can be repainted, so it's loaded again. Other pictures never change.
+        if (job.fresh || !images[job.key]) {
+          delete images[job.key];
+          const url = job.cached || (await apiFetch(campaignPath(job.path))).image_data_url;
+          if (!url) throw new Error("No picture");
+          images[job.key] = await shrinkPicture(url);
+        }
+      } catch {
+        failed += 1;
+      }
+      done += 1;
+      if (!stopped()) onProgress(done, jobs.length);
+    }
+  };
+  await Promise.all(Array.from({ length: CHRONICLE_LOADS_AT_ONCE }, worker));
+  return { images, failed };
+}
+
+async function shrinkPicture(url) {
+  const img = new Image();
+  img.src = url;
+  await img.decode();
+  const scale = Math.min(1, CHRONICLE_PICTURE_PX / Math.max(img.naturalWidth, img.naturalHeight));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(img.naturalWidth * scale);
+  canvas.height = Math.round(img.naturalHeight * scale);
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#fbf5e6"; // JPEG has no see-through parts
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL("image/jpeg", 0.85);
+}
+
+// Recaps use headings and lists that the chat's renderMarkdown doesn't handle
+function storyMarkdown(text) {
+  const inline = s => escapeHtml(s)
+    .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+    .replace(/\*(.+?)\*/g, "<em>$1</em>");
+  const out = [];
+  let list = "";
+  let para = [];
+  const endPara = () => { if (para.length) out.push(`<p>${para.join("<br>")}</p>`); para = []; };
+  const endList = () => { if (list) out.push(`</${list}>`); list = ""; };
+  String(text || "").replace(/\r/g, "").split("\n").forEach(line => {
+    const heading = line.match(/^\s*(#{1,6})\s+(.*)$/);
+    const item = line.match(/^\s*(?:([-*•])|\d+[.)])\s+(.*)$/);
+    if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) {
+      endPara(); endList(); out.push("<hr>");
+    } else if (heading) {
+      endPara(); endList();
+      const tag = heading[1].length <= 2 ? "h3" : "h4";
+      out.push(`<${tag}>${inline(heading[2])}</${tag}>`);
+    } else if (item) {
+      endPara();
+      const kind = item[1] ? "ul" : "ol";
+      if (list !== kind) { endList(); out.push(`<${kind}>`); list = kind; }
+      out.push(`<li>${inline(item[2])}</li>`);
+    } else if (!line.trim()) {
+      endPara(); endList();
+    } else if (/^\s*>/.test(line)) {
+      endPara(); endList(); out.push(`<blockquote>${inline(line.replace(/^\s*>\s?/, ""))}</blockquote>`);
+    } else {
+      endList(); para.push(inline(line.trim()));
+    }
+  });
+  endPara();
+  endList();
+  return out.join("");
+}
+
+function chronicleBookHtml(data, images) {
+  const camp = data.campaign;
+  const esc = escapeHtml;
+  const picture = (key, alt) => images[key] ? `<img src="${images[key]}" alt="${esc(alt)}">` : "";
+  const plate = a => {
+    const img = picture(`art:${a.art_id}`, a.title);
+    return img ? `<figure>${img}<figcaption>${esc(a.title)}</figcaption></figure>` : "";
+  };
+  const plates = list => {
+    const html = list.map(plate).join("");
+    return html ? `<div class="plates">${html}</div>` : "";
+  };
+  const section = (title, html) => html ? `<section><h2>${title}</h2>${html}</section>` : "";
+
+  const recapIds = new Set(data.sessions.map(s => s.recap_art_id).filter(Boolean));
+  const chapters = new Set(data.sessions.map(s => s.session_number));
+  const isMap = a => a.kind === "world_map" || a.kind === "local_map";
+  const loose = data.art.filter(a => !isMap(a) && !recapIds.has(a.art_id) && !chapters.has(a.session_number));
+
+  const coverId = [...data.sessions].reverse().map(s => s.recap_art_id).find(id => images[`art:${id}`]);
+  const dates = data.sessions.length
+    ? [data.sessions[0].started_at || data.sessions[0].ended_at, data.sessions.at(-1).ended_at].map(fmtDateUK)
+    : [fmtDateUK(new Date())];
+
+  const people = (list, prefix, id, describe) => list.map(x => `
+    <div class="person">${picture(`${prefix}:${x[id]}`, x.name)}<div><h3>${esc(x.name)}</h3>${describe(x)}</div></div>`).join("");
+
+  const sessionsHtml = data.sessions.map(s => `
+    <section>
+      <h2><span class="chapter-no">Session ${s.session_number}, ${fmtDateUK(s.ended_at)}</span>${esc(s.title || `Session ${s.session_number}`)}</h2>
+      ${s.recap_markdown ? storyMarkdown(s.recap_markdown) : `<p class="small">The written recap for this session couldn't be found.</p>`}
+      ${plates(data.art.filter(a => a.session_number === s.session_number && !isMap(a) && !recapIds.has(a.art_id)))}
+      ${s.recap_art_id && s.recap_art_id !== coverId ? plate({ art_id: s.recap_art_id, title: "How the session ended" }) : ""}
+    </section>`).join("");
+
+  return `<main class="book">
+    <header class="cover">
+      ${coverId ? picture(`art:${coverId}`, camp.name) : ""}
+      <h1>${esc(camp.name)}</h1>
+      <p class="small">${[...new Set(dates)].join(" to ")}</p>
+      ${data.characters.length ? `<p>The adventures of ${esc(data.characters.map(c => c.name).join(", ").replace(/, ([^,]*)$/, " and $1"))}</p>` : ""}
+    </header>
+    ${section("The Heroes", people(data.characters, "char", "char_id", c => `
+      <p class="small">${esc([`Level ${c.level}`, c.race, c.char_class, c.subclass ? `(${c.subclass})` : ""].filter(Boolean).join(" "))}</p>
+      ${c.visual_description ? `<p>${esc(c.visual_description)}</p>` : ""}${c.backstory ? `<p>${esc(c.backstory)}</p>` : ""}`))}
+    ${sessionsHtml}
+    ${section("The Story So Far", storyMarkdown(camp.master_summary))}
+    ${section("People We Met", people(data.npcs, "npc", "npc_id", n => `
+      <p class="small">${esc([n.role, n.location, n.status, n.friendliness_label].filter(Boolean).join(" • "))}</p>
+      ${n.short_description ? `<p>${esc(n.short_description)}</p>` : ""}
+      ${n.known_facts.length ? `<ul>${n.known_facts.map(f => `<li>${esc(f)}</li>`).join("")}</ul>` : ""}`))}
+    ${section("Quests", data.quests.map(q => `<h3>${esc(q.name)}</h3>${q.status ? `<p class="small">${esc(q.status)}</p>` : ""}${q.notes ? `<p>${esc(q.notes)}</p>` : ""}`).join(""))}
+    ${section("Maps", plates(data.art.filter(isMap)))}
+    ${section("More Paintings", plates(loose))}
+  </main>`;
+}
+
+function chroniclePage() {
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">` +
+    `<title>${escapeHtml(tablePopup.name)}: Chronicle</title><style>html,body{margin:0;background:#fbf5e6}${CHRONICLE_CSS}</style></head><body>${tablePopup.book}</body></html>`;
+}
+
+function readChronicle() {
+  document.getElementById("tablePopup").classList.add("wide");
+  setTablePopupBody(`<div class="row-wrap"><button onclick="showChronicleReady()">← Back</button></div>
+    <iframe class="chronicle-frame" title="Chronicle" sandbox=""></iframe>`);
+  document.querySelector(".chronicle-frame").srcdoc = chroniclePage();
+}
+
+async function saveChronicle() {
+  const filename = `${tablePopup.name.replace(/[^\p{L}\p{N} _-]+/gu, "").trim() || "Campaign"} chronicle ${fmtDateUK(new Date()).replace(/\//g, "-")}.html`;
+  const file = new File([chroniclePage()], filename, { type: "text/html" });
+  // On a phone the share sheet can save to Files or send it on. A laptop just downloads it.
+  if (matchMedia("(pointer: coarse)").matches && navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file] });
+      return;
+    } catch (e) {
+      if (e.name === "AbortError") return;
+    }
+  }
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(file);
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+}
+
+// Prints from this page, because iPhones can print the wrong thing from a frame.
+// It has its own shadow root, so the app's styles and the book's can't mix.
+async function printChronicle() {
+  clearChroniclePrint();
+  const holder = document.createElement("div");
+  holder.id = "chroniclePrint";
+  holder.attachShadow({ mode: "open" }).innerHTML = `<style>${CHRONICLE_CSS}</style>${tablePopup.book}`;
+  document.body.appendChild(holder);
+  await Promise.all([...holder.shadowRoot.querySelectorAll("img")].map(img => img.decode().catch(() => {})));
+  if (holder.isConnected) window.print();
+}
+
+// It stays until the pop-up closes, because an iPhone may still be drawing the pages after print() returns
+function clearChroniclePrint() {
+  document.getElementById("chroniclePrint")?.remove();
 }
 
 /* --------------------------------------------------------------------------

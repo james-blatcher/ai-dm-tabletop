@@ -11,7 +11,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/png" href="./icon-512.png" />
   <link rel="apple-touch-icon" href="./icon-512.png" />
-  <link rel="stylesheet" href="./styles.css?v=14.0" />
+  <link rel="stylesheet" href="./styles.css?v=15.0" />
 </head>
 <body data-view="chat">
 
@@ -46,6 +46,10 @@
     <div id="coopBusyBar" class="coop-busy-bar"></div>
 
     <div class="composer">
+      <div class="archived-banner">
+        <span>🗄 <strong>Archived campaign.</strong> You can look around, but nothing can change.</span>
+        <button class="sm" onclick="openSettings()">Switch campaign</button>
+      </div>
       <div id="whisperBanner" class="whisper-banner"></div>
       <div id="voiceStatusBanner" class="voice-banner"></div>
 
@@ -301,6 +305,12 @@
             <strong style="color:var(--gold);">Rolling Campaign Summary</strong>
             <div id="masterSummary" class="empty">No summary recorded yet.</div>
           </div>
+
+          <div class="card">
+            <strong style="color:var(--gold);">Illustrated Chronicle</strong>
+            <div class="meta-line" style="white-space:normal;">Your campaign as a storybook, with the recaps, heroes, people you met and paintings.</div>
+            <button class="gold" onclick="openChronicle()">📖 Make the Chronicle</button>
+          </div>
         </div>
       </div>
     </div>
@@ -438,10 +448,31 @@
         <input id="newCampName" placeholder="Campaign Name (e.g. Pub One-Shot)" />
         <input id="newCampId" placeholder="Campaign ID slug (optional, auto-filled)" />
         <input id="newCampStyle" placeholder="Art Style (default: dark fantasy oil painting)" />
+        <div class="field">
+          <label for="newCampBook">Adventure book the DM uses</label>
+          <select id="newCampBook" style="padding:8px; font-size:0.86rem;"></select>
+        </div>
+        <label class="toggle-row" id="newCampArchiveRow">
+          <span>Archive <strong id="newCampArchiveName"></strong> at the same time (you can restore it later)</span>
+          <input id="newCampArchive" type="checkbox" />
+        </label>
         <div class="row-wrap">
-          <button type="button" class="sm primary" onclick="createNewCampaign()">Create Campaign</button>
+          <button type="button" class="sm primary" id="btnCreateCamp" onclick="createNewCampaign()">Create &amp; Open</button>
           <button type="button" class="sm" onclick="toggleNewCampaignForm()">Cancel</button>
         </div>
+      </div>
+    </div>
+
+    <!-- STAGE 15: LOOK AFTER THE CAMPAIGN THAT'S OPEN NOW -->
+    <div class="settings-section" id="manageCampaign" style="display:none;">
+      <h3>Open Now</h3>
+      <div><strong id="manageCampName"></strong> <span id="manageCampArchived" class="badge">Archived</span></div>
+      <div class="row-wrap">
+        <button type="button" class="sm gold" onclick="openChronicle()">📖 Chronicle</button>
+        <button type="button" class="sm" onclick="openAdventureBook()">📚 Adventure Book</button>
+        <button type="button" class="sm" id="btnArchiveCamp" onclick="openArchiveCampaign()"></button>
+        <button type="button" class="sm danger" id="btnResetCamp" onclick="openResetCampaign()">♻ Reset</button>
+        <button type="button" class="sm danger" onclick="openDeleteCampaign()">🗑 Delete</button>
       </div>
     </div>
 
@@ -509,6 +540,6 @@
 </div>
 
 <div id="toast"></div>
-<script src="./app.js?v=14.0"></script>
+<script src="./app.js?v=15.0"></script>
 </body>
 </html>

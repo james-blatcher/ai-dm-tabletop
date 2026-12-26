@@ -1630,6 +1630,17 @@ body.tv #tvScreen { display: grid; grid-template-columns: minmax(0, 1fr) clamp(2
   body.tv #tvScreen { grid-template-columns: none; grid-template-rows: 55% minmax(0, 1fr); }
   #tvScreen aside { border-left: none; border-top: 1px solid var(--border); padding-top: 1em; }
 }
+/* Stage 19: Real-world models */
+.plan-wrap { background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 6px; flex-shrink: 0; }
+.plan-wrap svg { display: block; width: 100%; max-height: 62vh; }
+.big-grid .piece { fill: rgba(223, 176, 82, 0.16); stroke: #dfb052; stroke-width: 4; }
+.big-grid .piece.done { stroke: #34b378; fill: rgba(52, 179, 120, 0.14); }
+.big-grid .piece-dot { fill: #dfb052; }
+.big-grid .piece-dot.done { fill: #34b378; }
+.big-grid .piece-no { fill: #0d0b10; font-size: 14px; font-weight: 800; }
+.build-step { display: flex; gap: 12px; align-items: center; flex: 1; min-width: 0; min-height: 44px; cursor: pointer; overflow-wrap: anywhere; }
+.build-step input { width: 22px; height: 22px; flex-shrink: 0; }
+.popup-warning { border: 1px solid var(--crimson); border-radius: 8px; padding: 9px 11px; color: #ffb3bd; }
 #chroniclePrint { display: none; }
 @media print {
   @page { margin: 15mm; }

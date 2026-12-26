@@ -781,6 +781,7 @@ function clearCampaignCaches() {
   whisperMode = false;
   clearStage17();
   clearStage18();
+  clearStage19();
   clearGridOverlay(false);
   updateWhisperUi();
   closeCharacterSheet();
@@ -1073,6 +1074,7 @@ function applyState(state) {
   refreshStage14(state);
   refreshStage17(state);
   refreshStage18(state);
+  refreshStage19(state);
 }
 
 function renderCombatBar(combat) {
@@ -6455,6 +6457,366 @@ function tvMapSvg(cache, map) {
 function renderTvWords(messages) {
   const last = [...(messages || [])].reverse().find(m => m.role === "model" && m.visibility !== "whisper");
   document.getElementById("tvWords").innerHTML = last ? renderMarkdown(last.text.replace(/\*\*AVAILABLE[\s\S]*$/i, "")) : "";
+}
+
+/* --------------------------------------------------------------------------
+   Stage 19: Real-World Models, the Build Guide & Saved Layouts
+-------------------------------------------------------------------------- */
+
+const MODEL_KINDS = {
+  building: "🏠 Building", wall: "🧱 Wall", door: "🚪 Door", furniture: "🪑 Furniture", terrain: "🌳 Scenery", other: "📦 Other", mini: "♟ Miniature"
+};
+let tableShelf = null; // { models, settings, layouts }, loaded when a models pop-up opens
+let builtPieces = new Set(); // ticked off in the build guide, on this device
+
+function refreshStage19(state) {
+  const on = Boolean(state.campaign?.use_table_models);
+  document.getElementById("btnBuildGuide").style.display = on ? "" : "none";
+  if (tablePopup?.kind === "build") on ? renderBuildGuide() : closeTablePopup();
+}
+
+function clearStage19() {
+  builtPieces = new Set();
+}
+
+function sizeText(m) {
+  return `${m.width}×${m.depth}`;
+}
+
+/* ---- The switch and the list ---- */
+
+async function openTableModels() {
+  closeSettings();
+  openTablePopup("🏰 Real-World Models", { kind: "models" }, `<div class="popup-note">Opening the box...</div>`);
+  const popup = tablePopup;
+  try {
+    tableShelf = await apiFetch("/table-models");
+  } catch (e) {
+    if (tablePopup === popup) setTablePopupBody(`<div class="popup-note">${escapeHtml(e.message)}</div>`);
+    return;
+  }
+  if (tablePopup === popup) renderTableModels();
+}
+
+function renderTableModels() {
+  const camp = openCampaign();
+  const { models, layouts, settings } = tableShelf;
+  const canSwitch = camp && !camp.archived;
+  setTablePopupBody(`
+    ${canSwitch ? `<label class="toggle-row"><span><strong>Use real-world models</strong><br />Off when you're on the move. On when you're at the table with the models.</span>
+      <input type="checkbox" ${camp.use_table_models ? "checked" : ""} onchange="setUseTableModels(this)" /></label>
+    <div class="popup-note">When it's on, the DM designs places from the models below, and 🏰 Build guide on the Grid tab shows where each one goes. This switch is for ${escapeHtml(camp.name || "this campaign")} only.</div>` : ""}
+    <div class="popup-section">
+      <h4>Your models${models.length ? ` (${models.length})` : ""}</h4>
+      ${models.length ? models.map(m => `
+        <div class="offer-row">
+          <div class="offer-text"><strong>${escapeHtml(m.name)}</strong>
+            <div class="popup-note">${(MODEL_KINDS[m.kind] || MODEL_KINDS.other)} • ${sizeText(m)} • have ${m.count}</div>
+            ${m.description ? `<div class="popup-note">${escapeHtml(m.description)}</div>` : ""}</div>
+          <button data-model="${escapeHtml(m.model_id)}" onclick="openModelForm(this.dataset.model)">Edit</button>
+        </div>`).join("") : `<div class="popup-note">Nothing here yet. The list is shared by all your campaigns, so you only enter it once.</div>`}
+      <div class="row-wrap">
+        <button class="gold" onclick="openModelBulk()">+ Add several</button>
+        <button onclick="openModelForm()">+ Add one</button>
+      </div>
+    </div>
+    <div class="popup-section">
+      <h4>Your real grid</h4>
+      <div class="popup-note">Leave these empty if you don't know. The DM keeps places small enough to fit.</div>
+      <div class="number-grid">
+        <div class="field"><label for="boardWidth">Squares across</label><input id="boardWidth" type="number" min="2" max="30" inputmode="numeric" value="${settings.board_width || ""}" /></div>
+        <div class="field"><label for="boardDepth">Squares down</label><input id="boardDepth" type="number" min="2" max="30" inputmode="numeric" value="${settings.board_depth || ""}" /></div>
+        <div class="field"><label for="squareCm">One square (cm)</label><input id="squareCm" type="number" min="0" max="50" step="0.01" inputmode="decimal" value="${settings.square_cm || ""}" /></div>
+      </div>
+      <button onclick="saveTableSettings()">Save grid size</button>
+    </div>
+    ${layouts.length ? `<div class="popup-section"><h4>Saved layouts</h4>${layouts.map(x => `
+      <div class="offer-row"><div class="offer-text"><strong>${escapeHtml(x.name)}</strong>
+        <div class="popup-note">${x.width}×${x.height} squares • ${x.pieces} model${x.pieces === 1 ? "" : "s"}</div></div>
+        ${canSwitch ? `<button data-layout="${escapeHtml(x.layout_id)}" onclick="openUseLayout(this.dataset.layout)">Use</button>` : ""}
+        <button data-layout="${escapeHtml(x.layout_id)}" onclick="openRemoveLayout(this.dataset.layout)">Remove</button>
+      </div>`).join("")}</div>` : ""}
+  `);
+}
+
+async function setUseTableModels(box) {
+  box.disabled = true;
+  const res = await runTableAction(() => apiFetch(campaignPath(), "PATCH", { use_table_models: box.checked }));
+  if (tablePopup?.kind !== "models") return;
+  if (res) showToast(res.use_table_models ? "The DM will build with your models from the next grid." : "Real-world models are off.", 4000);
+  renderTableModels();
+}
+
+async function saveTableSettings() {
+  const num = id => Number(document.getElementById(id).value) || 0;
+  const res = await runTableAction(() => apiFetch("/table-models/settings", "PUT", {
+    square_cm: num("squareCm"), board_width: Math.round(num("boardWidth")), board_depth: Math.round(num("boardDepth"))
+  }));
+  if (!res) return;
+  showToast("Grid size saved.");
+  openTableModels();
+}
+
+function openModelForm(modelId = "") {
+  const m = (tableShelf?.models || []).find(x => x.model_id === modelId);
+  openTablePopup(m ? `Edit ${m.name}` : "Add a model", { kind: "model-form", modelId }, `
+    <div class="field"><label for="modelName">Name</label><input id="modelName" maxlength="60" value="${escapeHtml(m?.name || "")}" placeholder="e.g. Ruined stone wall" /></div>
+    <div class="field"><label for="modelKind">What is it?</label><select id="modelKind">
+      ${m ? "" : `<option value="">Work it out from the name</option>`}
+      ${Object.entries(MODEL_KINDS).map(([id, name]) => `<option value="${id}" ${m?.kind === id ? "selected" : ""}>${name}</option>`).join("")}</select></div>
+    <div class="number-grid">
+      <div class="field"><label for="modelWidth">Squares wide</label><input id="modelWidth" type="number" min="1" max="30" inputmode="numeric" value="${m?.width || 1}" /></div>
+      <div class="field"><label for="modelDepth">Squares deep</label><input id="modelDepth" type="number" min="1" max="30" inputmode="numeric" value="${m?.depth || 1}" /></div>
+      <div class="field"><label for="modelCount">How many</label><input id="modelCount" type="number" min="1" max="200" inputmode="numeric" value="${m?.count || 1}" /></div>
+    </div>
+    <div class="field"><label for="modelAbout">Description (optional)</label><textarea id="modelAbout" rows="2" maxlength="300" placeholder="What it looks like, so the DM can describe it">${escapeHtml(m?.description || "")}</textarea></div>
+    <button class="primary" onclick="submitModel()">Save</button>
+    <div class="row-wrap">
+      <button onclick="openTableModels()">Back to the list</button>
+      ${m ? `<button class="danger" onclick="openRemoveModel()">Remove...</button>` : ""}
+    </div>
+  `);
+}
+
+async function submitModel() {
+  const val = id => document.getElementById(id).value.trim();
+  const res = await runTableAction(() => apiFetch("/table-models", "POST", {
+    model_id: tablePopup.modelId, name: val("modelName"), kind: val("modelKind"), description: val("modelAbout"),
+    width: parseInt(val("modelWidth"), 10) || 0, depth: parseInt(val("modelDepth"), 10) || 0, count: parseInt(val("modelCount"), 10) || 1
+  }));
+  if (res) openTableModels();
+}
+
+function openRemoveModel() {
+  const m = tableShelf.models.find(x => x.model_id === tablePopup.modelId);
+  if (!m) return;
+  openTablePopup(`Remove ${m.name}?`, { kind: "model-remove", modelId: m.model_id }, `
+    <div>This takes it off the list for every campaign. Grids and layouts already built with it are kept.</div>
+    ${confirmFieldHtml(m.name, "Remove it", "submitRemoveModel()")}
+  `);
+}
+
+async function submitRemoveModel() {
+  const path = `/table-models/${encodeURIComponent(tablePopup.modelId)}?confirm=${encodeURIComponent(typedName())}`;
+  if (await runTableAction(() => apiFetch(path, "DELETE"))) openTableModels();
+}
+
+function openModelBulk() {
+  openTablePopup("Add several models", { kind: "model-bulk" }, `
+    <div>One model on each line: <strong>name, size, how many, description</strong>. Only the name and size are needed. Size is in grid squares, wide by deep.</div>
+    <textarea id="modelLines" rows="9" aria-label="Models, one per line" placeholder="Stone wall, 2x1, 12, grey brick&#10;Dungeon door, 1x1, 4&#10;Dad's inn, 4x3, 1, two floors with a red roof&#10;Goblin, 1x1, 6"></textarea>
+    <div id="modelProblems"></div>
+    <button class="primary" onclick="submitModelBulk()">Add them</button>
+    <button onclick="openTableModels()">Back to the list</button>
+    <div class="popup-note">Using a name that's already on the list corrects it.</div>
+  `);
+}
+
+async function submitModelBulk() {
+  const text = document.getElementById("modelLines").value;
+  const res = await runTableAction(() => apiFetch("/table-models/bulk", "POST", { text }));
+  if (!res || tablePopup?.kind !== "model-bulk") return;
+  showToast(`${res.saved.length} model${res.saved.length === 1 ? "" : "s"} saved.`);
+  if (!res.problems.length) return openTableModels();
+  // Leave only the lines that need fixing
+  document.getElementById("modelLines").value = res.problems.map(p => p.replace(/: [^:]*$/, "")).join("\n");
+  document.getElementById("modelProblems").innerHTML = `<strong>These need fixing:</strong>${res.problems.map(p => `<div class="popup-note">${escapeHtml(p)}</div>`).join("")}`;
+}
+
+/* ---- Build guide ---- */
+
+function modelSquares(p) {
+  const pos = parseCoord(p.coord);
+  const out = [];
+  for (let r = 0; r < p.depth; r++) for (let c = 0; c < p.width; c++) out.push(`${colLabel(pos.c + c)}${pos.r + r + 1}`);
+  return out;
+}
+
+// What the party can see: a model shows once any part of it is out of the fog
+function buildPlan(grid) {
+  const fog = fogView(grid);
+  const order = Object.keys(MODEL_KINDS);
+  const pieces = (grid.models || []).map(p => ({ ...p, squares: modelSquares(p) }))
+    .filter(p => p.squares.some(sq => !fog.isHidden(sq)));
+  pieces.sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind) || parseCoord(a.coord).r - parseCoord(b.coord).r || parseCoord(a.coord).c - parseCoord(b.coord).c);
+  const covered = new Set(pieces.flatMap(p => p.squares));
+  const draw = {};
+  fog.terrain.filter(t => !covered.has(String(t.coord).toUpperCase())).forEach(t => {
+    const name = t.label || t.type;
+    (draw[name] = draw[name] || []).push(t.coord);
+  });
+  return { pieces, draw, tokens: fog.tokens };
+}
+
+function pieceText(p) {
+  const squares = p.squares;
+  const where = squares.length === 1 ? squares[0] : `${squares[0]} to ${squares[squares.length - 1]}`;
+  const way = p.width > p.depth ? ", long side across" : p.depth > p.width ? ", long side up and down" : "";
+  return `${where}${way}`;
+}
+
+// A miniature with a matching name, while there are any left
+function matchMinis(tokens, models) {
+  const words = text => String(text).toLowerCase().match(/[a-z]{3,}/g) || [];
+  const left = models.filter(m => m.kind === "mini").map(m => ({ ...m }));
+  return tokens.map(tk => {
+    const names = words(`${tk.name} ${tk.token_id}`).map(w => w.replace(/s$/, ""));
+    const mini = left.find(m => m.count > 0 && words(m.name).some(w => names.includes(w.replace(/s$/, ""))));
+    if (mini) mini.count--;
+    return { token: tk, mini };
+  });
+}
+
+function planSvg(grid, pieces) {
+  const cell = 60;
+  const edge = 30;
+  const outlines = pieces.map((p, i) => {
+    const pos = parseCoord(p.coord);
+    const x = edge + pos.c * cell;
+    const y = edge + pos.r * cell;
+    const done = builtPieces.has(p.placement_id);
+    return `<rect class="piece${done ? " done" : ""}" x="${x + 3}" y="${y + 3}" width="${p.width * cell - 6}" height="${p.depth * cell - 6}" rx="7"/>
+      <circle class="piece-dot${done ? " done" : ""}" cx="${x + 15}" cy="${y + 15}" r="12"/><text class="piece-no" x="${x + 15}" y="${y + 20}">${done ? "✓" : i + 1}</text>`;
+  }).join("");
+  return bigGridSvg(grid).replace("</svg>", `${outlines}</svg>`);
+}
+
+function openBuildGuide() {
+  if (!currentState?.active_grid?.width) return showToast("There's no battle grid yet. Ask the DM to set one up.");
+  openTablePopup("🏰 Build guide", { kind: "build" }, "");
+  document.getElementById("tablePopup").classList.add("wide");
+  renderBuildGuide();
+}
+
+function renderBuildGuide() {
+  const grid = currentState?.active_grid;
+  if (!grid?.width) return closeTablePopup();
+  const { models, settings } = currentState.table_models || { models: [], settings: {} };
+  const { pieces, draw, tokens } = buildPlan(grid);
+  const canAct = !currentState.campaign?.archived;
+  const cm = settings.square_cm;
+  const tooBig = (settings.board_width && grid.width > settings.board_width) || (settings.board_depth && grid.height > settings.board_depth);
+  const minis = matchMinis(tokens, models);
+  const hasMinis = models.some(m => m.kind === "mini");
+  const drawn = Object.entries(draw);
+  setTablePopupBody(`
+    <div><strong>${escapeHtml(grid.room_name || "The grid")}</strong>: ${grid.width} squares across by ${grid.height} down${cm ? `, about ${Math.round(grid.width * cm)} × ${Math.round(grid.height * cm)} cm` : ""}. A1 is the top-left corner, and north is up.</div>
+    ${tooBig ? `<div class="popup-warning">This is bigger than your real grid (${settings.board_width || "?"} × ${settings.board_depth || "?"}). Build the part you need first.</div>` : ""}
+    <div class="plan-wrap">${planSvg(grid, pieces)}</div>
+    <div class="popup-section"><h4>Place these</h4>
+      ${pieces.length ? pieces.map((p, i) => `
+        <div class="offer-row">
+          <label class="build-step"><input type="checkbox" ${builtPieces.has(p.placement_id) ? "checked" : ""} data-piece="${escapeHtml(p.placement_id)}" onchange="tickPiece(this)" />
+            <span><strong>${i + 1}. ${escapeHtml(p.name)}</strong><br /><span class="popup-note">${pieceText(p)}</span></span></label>
+          ${canAct ? `<button data-piece="${escapeHtml(p.placement_id)}" data-name="${escapeHtml(p.name)}" onclick="liftPiece(this.dataset.piece, this.dataset.name)">Take off</button>` : ""}
+        </div>`).join("") : `<div class="popup-note">${models.length ? "None of your models are on this grid." : "Add your models in Settings, under Real-World Models."}</div>`}
+      ${grid.fog_enabled ? `<div class="popup-note">🌫 More may appear here as you explore.</div>` : ""}
+    </div>
+    ${drawn.length ? `<div class="popup-section"><h4>Draw these, or use something else</h4>${drawn.map(([name, squares]) =>
+      `<div class="popup-small"><strong>${escapeHtml(name)}</strong>: ${escapeHtml(squares.join(", "))}</div>`).join("")}</div>` : ""}
+    ${tokens.length ? `<div class="popup-section"><h4>Miniatures</h4>${minis.map(({ token, mini }) =>
+      `<div class="popup-small"><strong>${escapeHtml(token.coord)}</strong>: ${escapeHtml(token.name)}${mini ? `, use <strong>${escapeHtml(mini.name)}</strong>` : hasMinis ? ", use any spare miniature" : ""}</div>`).join("")}</div>` : ""}
+    ${canAct ? `<div class="row-wrap">
+      ${models.length ? `<button class="gold" onclick="fitModels()">✨ Fit my models</button><button onclick="openPlaceModel()">+ Place one</button>` : ""}
+      <button onclick="openSaveLayout()">💾 Save this layout</button>
+      <button onclick="openTableModels()">Models and layouts</button>
+    </div>` : ""}
+  `);
+}
+
+function tickPiece(box) {
+  box.checked ? builtPieces.add(box.dataset.piece) : builtPieces.delete(box.dataset.piece);
+  renderBuildGuide();
+}
+
+async function fitModels() {
+  const res = await runTableAction(() => apiFetch(campaignPath("/grid/models/auto"), "POST"));
+  if (res) showToast(res.placed ? `Placed ${res.placed} more model${res.placed === 1 ? "" : "s"}.` : "No more of your models match what's on this grid.", 4000);
+}
+
+async function liftPiece(placementId, name) {
+  const res = await runTableAction(() => apiFetch(campaignPath(`/grid/models/${encodeURIComponent(placementId)}`), "DELETE"));
+  if (!res) return;
+  builtPieces.delete(placementId);
+  showToast(`Took off ${name}.`);
+}
+
+function openPlaceModel() {
+  const { models } = currentState.table_models;
+  const used = {};
+  (currentState.active_grid.models || []).forEach(p => { used[p.model_id] = (used[p.model_id] || 0) + 1; });
+  const free = models.filter(m => m.kind !== "mini" && m.count > (used[m.model_id] || 0));
+  openTablePopup("Place a model", { kind: "model-place" }, free.length ? `
+    <div class="field"><label for="placeModel">Model</label><select id="placeModel">${free.map(m =>
+      `<option value="${escapeHtml(m.model_id)}">${escapeHtml(m.name)} (${sizeText(m)}, ${m.count - (used[m.model_id] || 0)} left)</option>`).join("")}</select></div>
+    <div class="field"><label for="placeCoord">Its top-left square</label><input id="placeCoord" maxlength="4" autocapitalize="characters" autocomplete="off" placeholder="e.g. C4" value="${escapeHtml(selectedTileCoord || "")}" /></div>
+    <label class="split-name"><input id="placeTurned" type="checkbox" /> Turn it sideways</label>
+    <button class="primary" onclick="submitPlaceModel()">Place it</button>
+    <button onclick="openBuildGuide()">Back to the guide</button>
+    <div class="popup-note">Empty squares under it will show it on everyone's grid too.</div>`
+    : `<div>Every model is already on the grid.</div><button onclick="openBuildGuide()">Back to the guide</button>`);
+}
+
+async function submitPlaceModel() {
+  const res = await runTableAction(() => apiFetch(campaignPath("/grid/models"), "POST", {
+    model_id: document.getElementById("placeModel").value, coord: document.getElementById("placeCoord").value.trim(),
+    turned: document.getElementById("placeTurned").checked
+  }));
+  if (res) openBuildGuide();
+}
+
+/* ---- Saved layouts ---- */
+
+function openSaveLayout() {
+  openTablePopup("Save this layout", { kind: "layout-save" }, `
+    <div>Keeps the scenery and where every model goes, so you can set the same table up for a new place. It works in any campaign.${currentState.active_grid.fog_enabled ? " Only the part you've explored is saved." : ""}</div>
+    <div class="field"><label for="layoutName">Name</label><input id="layoutName" maxlength="60" placeholder="e.g. Two-room cellar" /></div>
+    <button class="primary" onclick="submitSaveLayout()">Save</button>
+    <button onclick="openBuildGuide()">Back to the guide</button>
+  `);
+}
+
+async function submitSaveLayout() {
+  const name = document.getElementById("layoutName").value.trim();
+  const res = await runTableAction(() => apiFetch(campaignPath("/table-layouts"), "POST", { name }));
+  if (!res) return;
+  showToast(`Saved "${res.name}". The DM can use it again too.`, 4000);
+  openBuildGuide();
+}
+
+function openUseLayout(layoutId) {
+  const layout = tableShelf.layouts.find(x => x.layout_id === layoutId);
+  if (!layout) return;
+  const now = currentState?.active_grid;
+  openTablePopup(`Use ${layout.name}`, { kind: "layout-use", layoutId }, `
+    <div>${now?.width ? `This replaces <strong>${escapeHtml(now.room_name || "the current grid")}</strong> for everyone. The heroes come along. Other creatures on it are cleared.` : "This sets up a new battle grid for everyone."}</div>
+    <div class="field"><label for="layoutRoom">What is this place called?</label><input id="layoutRoom" maxlength="80" value="${escapeHtml(layout.name)}" /></div>
+    <button class="primary" onclick="submitUseLayout()">Set it up</button>
+    <button onclick="openTableModels()">Cancel</button>
+  `);
+}
+
+async function submitUseLayout() {
+  const room_name = document.getElementById("layoutRoom").value.trim();
+  const path = campaignPath(`/table-layouts/${encodeURIComponent(tablePopup.layoutId)}/use`);
+  const res = await runTableAction(() => apiFetch(path, "POST", { room_name }));
+  if (!res) return;
+  switchView("grid");
+  currentState?.campaign?.use_table_models ? openBuildGuide() : closeTablePopup();
+}
+
+function openRemoveLayout(layoutId) {
+  const layout = tableShelf.layouts.find(x => x.layout_id === layoutId);
+  if (!layout) return;
+  openTablePopup(`Remove ${layout.name}?`, { kind: "layout-remove", layoutId }, `
+    <div>This removes the saved layout for every campaign. Your models, and any grid already using it, are kept.</div>
+    ${confirmFieldHtml(layout.name, "Remove it", "submitRemoveLayout()")}
+  `);
+}
+
+async function submitRemoveLayout() {
+  const path = `/table-layouts/${encodeURIComponent(tablePopup.layoutId)}?confirm=${encodeURIComponent(typedName())}`;
+  if (await runTableAction(() => apiFetch(path, "DELETE"))) openTableModels();
 }
 
 window.addEventListener("DOMContentLoaded", () => {

@@ -11,7 +11,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/png" href="./icon-512.png" />
   <link rel="apple-touch-icon" href="./icon-512.png" />
-  <link rel="stylesheet" href="./styles.css?v=18.0" />
+  <link rel="stylesheet" href="./styles.css?v=19.0" />
 </head>
 <body data-view="chat">
 
@@ -117,6 +117,7 @@
             <button class="sm grid-mode-btn" data-mode="aoe" onclick="setGridToolMode('aoe')">🔥 Spell AoE</button>
             <button class="sm grid-mode-btn" data-mode="fog" onclick="setGridToolMode('fog')">🌫 Fog Brush</button>
           </div>
+          <button class="sm gold" id="btnBuildGuide" style="display:none;" onclick="openBuildGuide()">🏰 Build guide</button>
           <button class="sm" id="btnFogToggle" onclick="toggleGridFogEnabled()">🌫 Fog: OFF</button>
         </div>
 
@@ -534,6 +535,7 @@
         <button type="button" class="sm gold" onclick="openChronicle()">📖 Chronicle</button>
         <button type="button" class="sm" onclick="openAdventureBook()">📚 Adventure Book</button>
         <button type="button" class="sm" onclick="openTvRemote()">📺 TV Screen</button>
+        <button type="button" class="sm" onclick="openTableModels()">🏰 Real-World Models</button>
         <button type="button" class="sm" id="btnFightDifficulty" onclick="openFightDifficulty()">⚔ Fight Difficulty</button>
         <button type="button" class="sm" id="btnArchiveCamp" onclick="openArchiveCampaign()"></button>
         <button type="button" class="sm danger" id="btnResetCamp" onclick="openResetCampaign()">♻ Reset</button>
@@ -609,6 +611,6 @@
 </div>
 
 <div id="toast"></div>
-<script src="./app.js?v=18.0"></script>
+<script src="./app.js?v=19.0"></script>
 </body>
 </html>

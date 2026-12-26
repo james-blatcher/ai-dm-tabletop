@@ -29,6 +29,13 @@ html, body {
   overflow: hidden;
 }
 
+/* iPhone Home Screen app: iOS sizes the page one status bar too short and leaves a blank
+   strip at the bottom, unless the document is as tall as the screen. Set this on html only:
+   body stays at 100%, so the bottom nav is never pushed off screen if iOS doesn't grow the page. */
+@media (display-mode: standalone) {
+  html { min-height: min(100lvh, calc(100% + env(safe-area-inset-top, 0px))); }
+}
+
 body {
   display: flex;
   flex-direction: column;

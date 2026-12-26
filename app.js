@@ -3143,12 +3143,17 @@ function renderFullSheet(c) {
     `).join("") || `<span class="meta-line">No spell slots</span>`;
 
   const attacksHtml = (c.attacks || []).length
-    ? c.attacks.map(a => `<div class="row-wrap between" style="font-size:0.84rem;"><strong>${escapeHtml(a.name)}</strong><span><span class="badge gold">${escapeHtml(a.attack_bonus || "")}</span> ${escapeHtml(a.damage || "")}</span></div>`).join("")
+    ? c.attacks.map(a => `<button class="attack-row" ${aboutAttrs("weapon", a.name, c.char_id)}><strong>${escapeHtml(a.name)}</strong><span><span class="badge gold">${escapeHtml(a.attack_bonus || "")}</span> ${escapeHtml(a.damage || "")}</span></button>`).join("")
     : `<div class="meta-line">No weapon attacks logged yet.</div>`;
 
-  const badgeList = (arr, cls = "") => (arr && arr.length)
-    ? `<div class="row-wrap">${arr.map(x => `<span class="badge ${cls}">${escapeHtml(x)}</span>`).join("")}</div>`
+  const badgeList = arr => (arr && arr.length)
+    ? `<div class="row-wrap">${arr.map(x => `<span class="badge">${escapeHtml(x)}</span>`).join("")}</div>`
     : `<div class="meta-line">None</div>`;
+
+  // Spells and items open a pop-up that says what they are
+  const tapList = (arr, kind, cls = "") => (arr && arr.length)
+    ? `<div class="row-wrap">${arr.map(x => `<button class="badge tap ${cls}" ${aboutAttrs(kind, x, c.char_id)}>${escapeHtml(x)}</button>`).join("")}</div>`
+    : badgeList(arr);
 
   const defaultFolder = c.drive_folder_subpath || `${config.driveSubpath}/Characters/${c.name}`;
 
@@ -3216,6 +3221,7 @@ function renderFullSheet(c) {
     <div class="sheet-cols">
       <div class="sheet-section">
         <h4>Attacks &amp; Combat</h4>
+        ${(c.attacks || []).length ? `<div class="meta-line">Tap an attack, spell or item to see what it does.</div>` : ""}
         ${attacksHtml}
         <h4 style="margin-top:6px;">Active Conditions</h4>
         <div class="row-wrap">${condBadges(c)}<button class="xs" onclick="openConditionList('${escapeHtml(c.char_id)}')">+ Condition</button></div>
@@ -3228,18 +3234,18 @@ function renderFullSheet(c) {
         <div class="meta-line">Tap a slot level to spend one:</div>
         <div class="row-wrap">${slotBtns}</div>
         <div style="font-size:0.8rem; margin-top:4px;"><strong>Cantrips:</strong></div>
-        ${badgeList(c.cantrips)}
+        ${tapList(c.cantrips, "spell")}
         <div style="font-size:0.8rem; margin-top:4px;"><strong>Prepared / Equipped:</strong></div>
-        ${badgeList(c.spells_prepared, "gold")}
+        ${tapList(c.spells_prepared, "spell", "gold")}
         <div style="font-size:0.8rem; margin-top:4px;"><strong>Spells Known:</strong></div>
-        ${badgeList(c.spells_known)}
+        ${tapList(c.spells_known, "spell")}
       </div>
     </div>
 
     <div class="sheet-cols">
       <div class="sheet-section">
         <h4>Inventory &amp; Gear</h4>
-        ${badgeList(c.inventory)}
+        ${tapList(c.inventory, "item")}
         <h4 style="margin-top:6px;">Features &amp; Traits</h4>
         ${badgeList(c.features_traits)}
         <h4 style="margin-top:6px;">Proficiencies &amp; Languages</h4>
@@ -4102,17 +4108,19 @@ function renderActions() {
   setTablePopupBody(`
     <div class="subtab-bar">${tabButton("general", "🧭 General")}${tabButton("combat", "⚔ Combat")}</div>
     ${data.warnings.map(w => `<div class="popup-warning">${escapeHtml(w)}</div>`).join("")}
-    <div class="popup-note">Tap one to start your message, then finish the sentence and send it.</div>
+    <div class="popup-note">Tap one to start your message, then finish the sentence and send it. Tap ⓘ to see what it does.</div>
     ${data[tab].map(g => `
       <div class="popup-section">
         <h4>${escapeHtml(g.title)}</h4>
         ${g.note ? `<div class="popup-small">${escapeHtml(g.note)}</div>` : ""}
-        <div class="action-grid">${g.options.map(o => `
+        <div class="action-grid">${g.options.map(o => `<div class="action-cell">
           <button class="action-option${o.used_up ? " used-up" : ""}" data-start="${escapeHtml(o.prompt)}" onclick="useAction(this.dataset.start)">
             <strong>${escapeHtml(o.label)}</strong>
             ${o.detail ? `<span>${escapeHtml(o.detail)}</span>` : ""}
             ${o.hint ? `<span class="action-hint">${escapeHtml(o.hint)}</span>` : ""}
-          </button>`).join("")}</div>
+          </button>
+          ${o.about ? `<button class="action-info" ${aboutAttrs(o.about.kind, o.about.name, data.char_id, true)} aria-label="What is ${escapeHtml(o.label)}?">ⓘ</button>` : ""}
+        </div>`).join("")}</div>
       </div>`).join("")}`);
 }
 
@@ -4129,6 +4137,76 @@ function useAction(start) {
   fillPrompt(written ? `${written} ${start}` : start);
   const input = document.getElementById("chatInput");
   input.setSelectionRange(input.value.length, input.value.length);
+}
+
+/* ---- What a spell, weapon or item is. The server looks it up, and never sends a curse or the DM's notes. ---- */
+
+// Seen from above: where the caster stands (the dot) and what the spell or attack covers
+const SHAPES = {
+  single: ["One target", `<circle cx="8" cy="20" r="3"/><path d="M14 20h26" class="aim"/><circle cx="49" cy="20" r="6" class="hit"/>`],
+  multi: ["Several targets", `<circle cx="8" cy="20" r="3"/><path d="M14 18 38 8M14 20h24M14 22l24 10" class="aim"/><circle cx="46" cy="7" r="4.5" class="hit"/><circle cx="49" cy="20" r="4.5" class="hit"/><circle cx="46" cy="33" r="4.5" class="hit"/>`],
+  self: ["You", `<circle cx="30" cy="20" r="11" class="hit"/><circle cx="30" cy="20" r="3"/>`],
+  cone: ["Cone", `<path d="M10 20 52 3v34z" class="hit"/><circle cx="7" cy="20" r="3"/>`],
+  line: ["Straight line", `<path d="M12 16h44v8H12z" class="hit"/><circle cx="7" cy="20" r="3"/>`],
+  sphere: ["Sphere", `<circle cx="32" cy="20" r="17" class="hit"/>`],
+  cube: ["Cube", `<path d="M16 4h32v32H16z" class="hit"/>`],
+  cylinder: ["Cylinder", `<path d="M18 9v22c0 7 28 7 28 0V9" class="hit"/><ellipse cx="32" cy="9" rx="14" ry="5" class="hit"/>`],
+  wall: ["Wall", `<path d="M6 12h52v16H6zM6 20h52M23 12v8M41 12v8M14 20v8M32 20v8M50 20v8" class="hit"/>`],
+  area: ["Area", `<path d="M12 12 30 4l22 9-4 18-20 6-18-9z" class="hit"/>`],
+  object: ["Object or place", `<path d="M20 12 32 6l12 6v15l-12 7-12-7zM20 12l12 6 12-6M32 18v16" class="hit"/>`],
+  summon: ["Helper", `<circle cx="32" cy="12" r="7" class="hit"/><path d="M18 36c0-18 28-18 28 0z" class="hit"/>`]
+};
+
+function aboutAttrs(kind, name, charId, fromActions = false) {
+  return `data-kind="${kind}" data-name="${escapeHtml(name)}" data-char="${escapeHtml(charId)}"${fromActions ? ` data-back="1"` : ""} onclick="openAbout(this.dataset)"`;
+}
+
+async function openAbout({ kind, name, char: charId, back }) {
+  const popup = { kind: "about", back: back ? tablePopup : null };
+  const backButton = back ? `<button onclick="backToActions()">← Back to actions</button>` : "";
+  openTablePopup(name, popup, `<div class="popup-note">Looking it up...</div>${backButton}`);
+  try {
+    const query = `${viewerQuery()}&kind=${encodeURIComponent(kind)}&name=${encodeURIComponent(name)}`;
+    const about = await apiFetch(charPath(charId, `/describe${query}`));
+    if (tablePopup !== popup) return;
+    document.getElementById("tablePopupTitle").textContent = about.title;
+    setTablePopupBody(aboutHtml(about, charId) + backButton);
+  } catch (e) {
+    if (tablePopup === popup) setTablePopupBody(`<div class="popup-note">Couldn't look that up: ${escapeHtml(e.message)}</div>${backButton}`);
+  }
+}
+
+function backToActions() {
+  const actions = tablePopup.back;
+  openTablePopup(`⚔ ${actions.data.name}'s actions`, actions, "");
+  renderActions();
+}
+
+function aboutHtml(a, charId) {
+  const target = a.facts.find(([label]) => label === "Who it hits" || label === "Affects");
+  const [shapeName, drawing] = SHAPES[a.shape] || SHAPES.object;
+  const mine = findChar(charId)?.name === getActiveSpeaker();
+  const isSpell = a.facts.some(([label]) => label === "Concentration"); // an attack or a scroll can be a spell too
+  return `
+    <div class="popup-note">${escapeHtml(a.type)}</div>
+    ${target ? `<div class="about-shape">
+      <svg viewBox="0 0 64 40" aria-hidden="true">${drawing}</svg>
+      <div><strong>${shapeName}</strong><div>${escapeHtml(target[1])}</div></div>
+    </div>` : ""}
+    ${a.told ? `<div class="popup-section"><h4>What you were told</h4><div>${escapeHtml(a.told)}</div></div>` : ""}
+    ${a.summary ? `<div>${escapeHtml(a.summary)}</div>` : ""}
+    ${a.facts.length ? `<dl class="about-facts">${a.facts.filter(f => f !== target).map(([label, value]) =>
+      `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd></div>`).join("")}</dl>` : ""}
+    ${a.text.length ? `<details class="about-rules" ${isSpell || a.text.join("").length > 500 ? "" : "open"}><summary>More rules</summary>
+      ${a.text.map(t => `<p>${escapeHtml(t)}</p>`).join("")}</details>` : ""}
+    ${a.note ? `<div class="popup-note">${escapeHtml(a.note)}</div>` : ""}
+    ${mine && a.note.includes("DM") ? `<button data-start="${escapeHtml(`I take a closer look at my ${a.entry}. What do I know about it?`)}" onclick="askAboutThis(this.dataset.start)">💬 Ask the DM about it</button>` : ""}
+    ${a.source ? `<div class="popup-small">${escapeHtml(a.source)}</div>` : ""}`;
+}
+
+function askAboutThis(start) {
+  closeCharacterSheet();
+  useAction(start);
 }
 
 /* ---- Conditions ---- */

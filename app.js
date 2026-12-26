@@ -4455,22 +4455,133 @@ async function openLevelUp(charId, className = "") {
 
     ${p.ability_score_improvement ? `
       <div class="popup-section"><h4>Ability scores or a feat</h4>
-        <div class="popup-note">Raise two abilities by 1, or pick the same one twice for +2. For a feat, type its name, and only pick an ability if the feat gives +1.</div>
+        <div class="popup-note">Raise two abilities by 1, or pick the same one twice for +2. Or choose a feat instead.</div>
         <div class="row-wrap"><select id="lvlAb1" aria-label="First ability">${abilityOptions("+1 to...")}</select><select id="lvlAb2" aria-label="Second ability">${abilityOptions("+1 to...")}</select></div>
-        <input id="lvlFeat" placeholder="Feat instead (e.g. War Caster)" /></div>` : ""}
+        <div class="field"><label for="lvlFeat">Feat instead</label>
+          ${levelSelectOrType("lvlFeat", "No feat", p.choices.feats.map(f => f.name), "showFeatNote()")}
+          <div id="lvlFeatNote" class="popup-note"></div></div></div>` : ""}
 
     ${p.choose_subclass ? `
-      <div class="popup-section"><h4>Subclass</h4><input id="lvlSubclass" placeholder="e.g. School of Evocation" /></div>` : ""}
+      <div class="popup-section"><h4>Subclass</h4>
+        <div class="field"><label for="lvlSubclass">Choose one</label>
+          ${levelSelectOrType("lvlSubclass", "Choose...", p.choices.subclass_options, "reloadLevelChoices()")}</div></div>` : ""}
 
     <div class="popup-section"><h4>New features and spells</h4>
+      <div id="lvlChoices" class="field-stack">${levelChoicesHtml(p.choices)}</div>
+      <details id="lvlTyped" ${p.choices.listed ? "" : "open"}><summary>Add something that isn't listed</summary>
+        <div class="field-stack">
+          <div class="field"><label for="lvlFeatures">Other features, one per line</label><textarea id="lvlFeatures" rows="2"></textarea></div>
+          <div class="field"><label for="lvlSpells">Other spells, one per line</label><textarea id="lvlSpells" rows="2"></textarea></div>
+          <div class="field"><label for="lvlCantrips">Other cantrips, one per line</label><textarea id="lvlCantrips" rows="1"></textarea></div></div></details>
       <button id="btnLvlRules" class="gold" onclick="lookUpLevelRules()">📖 Look up what this level gives</button>
-      <div id="lvlRules" class="msg-body"></div>
-      <div class="field"><label for="lvlFeatures">Features, one per line</label><textarea id="lvlFeatures" rows="2"></textarea></div>
-      <div class="field"><label for="lvlSpells">New spells, one per line</label><textarea id="lvlSpells" rows="2"></textarea></div>
-      <div class="field"><label for="lvlCantrips">New cantrips, one per line</label><textarea id="lvlCantrips" rows="1"></textarea></div></div>
+      <div id="lvlRules" class="msg-body"></div></div>
 
     <button class="primary" onclick="submitLevelUp()">Level up to ${p.new_level}</button>
   `);
+}
+
+/* The dropdowns. The server decides how many there are and what's in them. */
+
+const TYPE_IT = "__type__";
+
+// A dropdown whose last option opens a box for typing something that isn't in it. Read it with levelPick.
+function levelSelectOrType(id, first, names, onPick) {
+  return `<select id="${id}" onchange="showLevelTypeBox('${id}'); ${onPick}"><option value="">${first}</option>
+      ${names.map(n => `<option>${escapeHtml(n)}</option>`).join("")}<option value="${TYPE_IT}">Something else (type it)</option></select>
+    <input id="${id}Typed" aria-label="Type it here" placeholder="Type its name" onchange="${onPick}" hidden />`;
+}
+
+function showLevelTypeBox(id) {
+  document.getElementById(`${id}Typed`).hidden = document.getElementById(id).value !== TYPE_IT;
+}
+
+function levelPick(id) {
+  const picked = fieldValue(id);
+  return picked === TYPE_IT ? fieldValue(`${id}Typed`) : picked;
+}
+
+function showFeatNote() {
+  const feat = tablePopup.plan.choices.feats.find(f => f.name === levelPick("lvlFeat"));
+  document.getElementById("lvlFeatNote").textContent = !feat ? ""
+    : feat.raises.length ? `This feat also gives +1 to ${feat.raises.length === ABILITIES.length ? "any one ability" : feat.raises.join(" or ")}. Pick it in the first ability box above.`
+    : "This feat doesn't raise an ability, so leave the ability boxes empty.";
+}
+
+const levelOptionValue = o => o.value || o.name;
+
+function levelOptionsHtml(group) {
+  const option = o => `<option value="${escapeHtml(levelOptionValue(o))}">${escapeHtml(o.name)}${o.note ? ` (${escapeHtml(o.note)})` : ""}</option>`;
+  const spellLevels = [...new Set(group.options.map(o => o.level))].filter(l => l !== undefined);
+  if (spellLevels.length < 2) return group.options.map(option).join("");
+  return spellLevels.map(l => `<optgroup label="${l ? `Level ${l}` : "Cantrips"}">${group.options.filter(o => o.level === l).map(option).join("")}</optgroup>`).join("");
+}
+
+function levelChoicesHtml(choices) {
+  const gained = [...choices.automatic, ...choices.automatic_cantrips.map(s => `${s} (cantrip)`), ...choices.automatic_spells.map(s => `${s} (spell)`)];
+  const box = (g, i) => `
+    <select data-group="${escapeHtml(g.key)}" aria-label="${escapeHtml(g.label)}, ${i + 1} of ${g.count}" onchange="levelChoiceChanged()">
+      <option value="">${g.count > 1 ? `Choice ${i + 1} of ${g.count}` : "Choose..."}</option>${levelOptionsHtml(g)}</select>
+    <div class="popup-note" hidden></div>`;
+  return `
+    ${choices.notes.map(n => `<div class="popup-note">${escapeHtml(n)}</div>`).join("")}
+    ${gained.length ? `<div><strong>You gain these, added for you:</strong> ${gained.map(escapeHtml).join(", ")}.</div>` : ""}
+    ${choices.groups.map(g => `
+      <div class="field level-choice" data-choice="${escapeHtml(g.key)}" ${g.when ? "hidden" : ""}>
+        <strong>${escapeHtml(g.label)}</strong>
+        ${g.note ? `<div class="popup-note">${escapeHtml(g.note)}</div>` : ""}
+        ${Array.from({ length: g.count }, (_, i) => box(g, i)).join("")}</div>`).join("")}
+    ${choices.listed && !gained.length && !choices.groups.length ? `<div>This level has no new features or spells to choose.</div>` : ""}`;
+}
+
+const levelChoiceBoxes = () => [...document.querySelectorAll("#lvlChoices select[data-group]")].filter(s => !s.closest(".level-choice").hidden);
+
+// [{ group, option }] for every dropdown with something chosen
+function levelChosen() {
+  const { groups } = tablePopup.plan.choices;
+  return levelChoiceBoxes().filter(s => s.value).map(s => {
+    const group = groups.find(g => g.key === s.dataset.group);
+    return { group, option: group.options.find(o => levelOptionValue(o) === s.value) };
+  });
+}
+
+// Explains each choice, and stops the same thing being picked twice
+function levelChoiceChanged() {
+  const { groups } = tablePopup.plan.choices;
+  const all = [...document.querySelectorAll("#lvlChoices select[data-group]")];
+  groups.filter(g => g.when).forEach(g => {
+    document.querySelector(`#lvlChoices [data-choice="${g.key}"]`).hidden = !all.some(s => s.value === g.when);
+  });
+  const boxes = levelChoiceBoxes();
+  boxes.forEach(s => {
+    const taken = new Set(boxes.filter(x => x !== s && x.value).map(x => x.value));
+    [...s.options].forEach(o => { o.disabled = taken.has(o.value); });
+    const hint = groups.find(g => g.key === s.dataset.group).options.find(o => levelOptionValue(o) === s.value)?.hint || "";
+    s.nextElementSibling.textContent = hint;
+    s.nextElementSibling.hidden = !hint;
+  });
+}
+
+// A subclass changes what the level gives. Anything already chosen that still fits is kept.
+async function reloadLevelChoices() {
+  const popup = tablePopup;
+  const subclass = levelPick("lvlSubclass");
+  popup.wantedSubclass = subclass;
+  let p;
+  try {
+    p = await apiFetch(charPath(popup.charId, `/level-up?class_name=${encodeURIComponent(popup.plan.class_options.length ? popup.plan.class_name : "")}&subclass=${encodeURIComponent(subclass)}`));
+  } catch (e) {
+    return showToast(e.message, 5000);
+  }
+  if (tablePopup !== popup || popup.wantedSubclass !== subclass) return; // closed, or changed again while it was loading
+  const before = {};
+  levelChoiceBoxes().filter(s => s.value).forEach(s => (before[s.dataset.group] ||= []).push(s.value));
+  popup.plan = p;
+  document.getElementById("lvlChoices").innerHTML = levelChoicesHtml(p.choices);
+  document.querySelectorAll("#lvlChoices select[data-group]").forEach(s => {
+    const kept = (before[s.dataset.group] || []).shift();
+    if (kept && [...s.options].some(o => o.value === kept)) s.value = kept;
+  });
+  levelChoiceChanged();
 }
 
 async function allowMilestone() {
@@ -4482,7 +4593,7 @@ async function allowMilestone() {
 async function lookUpLevelRules() {
   const popup = tablePopup;
   const btn = document.getElementById("btnLvlRules");
-  const sub = document.getElementById("lvlSubclass")?.value.trim() || findChar(popup.charId)?.subclass || "";
+  const sub = levelPick("lvlSubclass") || findChar(popup.charId)?.subclass || "";
   btn.disabled = true;
   btn.textContent = "Reading the Player's Handbook...";
   let html;
@@ -4502,17 +4613,38 @@ async function submitLevelUp() {
   const { charId, plan } = tablePopup;
   const val = id => document.getElementById(id)?.value.trim() || "";
   const lines = id => val(id).split("\n").map(s => s.trim()).filter(Boolean);
+  const { choices } = plan;
+  const chosen = levelChosen();
+  const typed = { feature: lines("lvlFeatures"), spell: lines("lvlSpells"), cantrip: lines("lvlCantrips") };
+
+  // Anything typed in counts towards the empty boxes of its kind. Going ahead anyway takes a second tap.
+  const empty = {};
+  levelChoiceBoxes().filter(s => !s.value).forEach(s => {
+    const g = choices.groups.find(x => x.key === s.dataset.group);
+    if (!g.optional) empty[g.kind] = (empty[g.kind] || 0) + 1;
+  });
+  const missing = Object.entries(empty).map(([kind, n]) => [kind, n - typed[kind].length]).filter(([, n]) => n > 0)
+    .map(([kind, n]) => `${n} ${kind}${n === 1 ? "" : "s"}`);
+  if (plan.choose_subclass && !levelPick("lvlSubclass")) missing.unshift("a subclass");
+  if (missing.length && tablePopup.warned !== missing.join()) {
+    tablePopup.warned = missing.join();
+    return showToast(`Still to choose: ${missing.join(", ")}. Tap again to level up without.`, 6000);
+  }
+
+  // Magical Secrets can be a cantrip, and a druid's land brings its own spells
+  const isCantrip = c => c.group.kind === "cantrip" || (c.group.kind === "spell" && c.option.level === 0);
+  const pick = test => chosen.filter(test).map(c => levelOptionValue(c.option));
   const increases = {};
   [val("lvlAb1"), val("lvlAb2")].filter(Boolean).forEach(a => { increases[a] = (increases[a] || 0) + 1; });
   const res = await runTableAction(() => apiFetch(charPath(charId, "/level-up"), "POST", {
     class_name: plan.class_options.length ? plan.class_name : "",
     hp_roll: val("lvlHp") ? parseInt(val("lvlHp"), 10) : null,
-    subclass: val("lvlSubclass"),
+    subclass: levelPick("lvlSubclass"),
     ability_increases: increases,
-    feat: val("lvlFeat"),
-    add_features: lines("lvlFeatures"),
-    add_spells: lines("lvlSpells"),
-    add_cantrips: lines("lvlCantrips")
+    feat: levelPick("lvlFeat"),
+    add_features: [...choices.automatic, ...pick(c => c.group.kind === "feature"), ...typed.feature],
+    add_spells: [...choices.automatic_spells, ...chosen.flatMap(c => c.option.grants || []), ...pick(c => c.group.kind === "spell" && !isCantrip(c)), ...typed.spell],
+    add_cantrips: [...choices.automatic_cantrips, ...pick(isCantrip), ...typed.cantrip]
   }));
   if (!res) return;
   openTablePopup(`🎉 ${res.character.name} is level ${res.character.level}!`, { kind: "level-done" },

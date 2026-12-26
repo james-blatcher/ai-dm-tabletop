@@ -32,11 +32,12 @@ Never open or repeat any file there that holds a password or key.
 - Every pop-up must respect iPhone safe areas. Check phone and desktop widths.
 - New pop-ups should use the shared one: `openTablePopup(title, details, html)`. Its Close button stays in view, and sync never wipes a form in it.
 - Anything that deletes or resets asks for the name to be typed (`confirmFieldHtml`), and says what is kept.
-- The chronicle is built in the browser. Its styles are in `CHRONICLE_CSS`, apart from the app's, because the saved file has to stand alone.
+- The chronicle is built in the browser. Its styles are in `CHRONICLE_CSS`, apart from the app's, because the saved file has to stand alone. The server turns it into a PDF and saves that to Drive. `window.print()` can't be relied on in the Home Screen app on an iPhone, so phones share the PDF instead.
 - Put names and other text from the DM in `data-` attributes, not inside `onclick` code. An apostrophe would break it.
 - Pass the active speaker as `viewer` when loading state or using shops and loot, or whispered ones stay hidden.
 - Add `viewerQuery()` to any request for an NPC, picture or contract, and clear private items in `onSpeakerChange`.
 - Rolls the DM asks for arrive as `roll_requests` and open one pop-up at a time (`askForRolls`). The server does the sum and writes the message, so send results with `sendRollResults`, never as typed chat.
+- The level-up page's dropdowns come from `choices` in the server's level-up plan. Don't list spells or features in this repository.
 - `?tv=1` turns the page into the shared TV screen. It always asks the server as `Party`. Never give it a way to load as a character, and never let it paint or save anything.
 - The names in `SOUND_BLOCKS` must match `SOUNDS` in the backend's `table_engine.py`.
 - Rules text comes from the server. Don't copy rulebook pages into this repository.

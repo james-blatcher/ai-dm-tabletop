@@ -10,6 +10,7 @@ let prefs = loadPrefs();
 let currentState = null;
 let currentSideTab = "grid";
 let currentLoreSubtab = "npcs";
+let currentGalleryFilter = "all";
 
 // Live Co-Op Sync State
 let lastSyncVersion = 0;
@@ -19,12 +20,14 @@ let syncPollInFlight = false;
 let localTurnInFlight = false;
 let remoteDmBusy = false;
 
-// Portrait & Art Caches
+// Portrait, Visual Artifact & Gallery Caches
 let portraitCache = {};
 let portraitFileIdCache = {};
 let npcPortraitCache = {};
 let npcPortraitFileIdCache = {};
 let npcPaintingInFlight = new Set();
+let visualPaintingInFlight = new Set();
+let visualFetchingInFlight = new Set();
 let galleryItems = [];
 let galleryImageCache = {};
 let campaignsCache = [];
@@ -61,6 +64,7 @@ function loadPrefs() {
     actionCoach: localStorage.getItem("aidm_coach") === "true",
     autoReadDm: localStorage.getItem("aidm_autoread") === "true",
     autoPaintNpc: localStorage.getItem("aidm_autopaint_npc") !== "false",
+    autoPaintDiscoveries: localStorage.getItem("aidm_autopaint_vis") !== "false",
     liveCoopSync: localStorage.getItem("aidm_coop_sync") !== "false",
     ttsVoiceName: localStorage.getItem("aidm_voice") || "",
     ttsRate: parseFloat(localStorage.getItem("aidm_rate") || "1.0")
@@ -71,6 +75,7 @@ function savePrefs() {
   localStorage.setItem("aidm_coach", String(prefs.actionCoach));
   localStorage.setItem("aidm_autoread", String(prefs.autoReadDm));
   localStorage.setItem("aidm_autopaint_npc", String(prefs.autoPaintNpc));
+  localStorage.setItem("aidm_autopaint_vis", String(prefs.autoPaintDiscoveries));
   localStorage.setItem("aidm_coop_sync", String(prefs.liveCoopSync));
   localStorage.setItem("aidm_voice", prefs.ttsVoiceName);
   localStorage.setItem("aidm_rate", String(prefs.ttsRate));
@@ -146,7 +151,7 @@ async function apiFetch(path, method = "GET", body = null) {
 }
 
 /* --------------------------------------------------------------------------
-   Stage 11: Real-Time Cross-Country Co-Op Sync Engine
+   Real-Time Cross-Country Co-Op Sync Engine
 -------------------------------------------------------------------------- */
 
 function setSyncDot(status, tooltip) {
@@ -222,13 +227,12 @@ async function pollCoopSync(forceFull = false) {
 
       if (prevSession && nextSession && prevSession !== nextSession) {
         const feed = document.getElementById("chatFeed");
-        feed.innerHTML = `<div class="empty">Session ${nextSession} started! Tap <strong>Start / Recap</strong> for the new opening.</div>`;
+        feed.innerHTML = `<div class="empty">Session ${nextSession} started! Tap <strong>Start / Recap</strong> for the new opening &amp; scene art.</div>`;
         lastMessagesFingerprint = "";
       } else if (Array.isArray(res.recent_messages)) {
         syncChatFeedFromServer(res.recent_messages, res.state.active_grid, hadFeed);
       }
 
-      // If the active map file changed remotely, refresh the canvas
       const activeObj = getActiveMapObj();
       const cached = mapCache[activeMapScale];
       if (currentSideTab === "world" && activeObj?.drive_file_id && activeObj.drive_file_id !== cached.fileId) {
@@ -244,7 +248,10 @@ async function pollCoopSync(forceFull = false) {
 
 function syncChatFeedFromServer(messages, activeGrid, announceNewDm = false) {
   const fp = messages.map(m => m.msg_id || `${m.role}:${m.created_at}`).join("|");
-  if (fp === lastMessagesFingerprint) return;
+  if (fp === lastMessagesFingerprint) {
+    warmPendingVisualCards(currentState?.recent_art || []);
+    return;
+  }
 
   const prevLastId = lastMessagesFingerprint ? lastMessagesFingerprint.split("|").pop() : "";
   const feed = document.getElementById("chatFeed");
@@ -276,7 +283,6 @@ function syncChatFeedFromServer(messages, activeGrid, announceNewDm = false) {
       newestDmCard = card;
       newestDmMsg = m;
     }
-    // Render inline NPC cards for remote players without double-triggering Nano Banana
     if (isLast && Array.isArray(m.npc_updates) && m.npc_updates.length) {
       m.npc_updates.forEach(u => {
         if (u.is_new || u.needs_portrait) {
@@ -284,9 +290,14 @@ function syncChatFeedFromServer(messages, activeGrid, announceNewDm = false) {
         }
       });
     }
+    if (Array.isArray(m.visual_requests) && m.visual_requests.length) {
+      m.visual_requests.forEach(v => appendInlineVisualCard(v, false));
+    }
   });
 
   lastMessagesFingerprint = fp;
+  warmPendingVisualCards(currentState?.recent_art || []);
+
   const newLastId = fp ? fp.split("|").pop() : "";
   if (announceNewDm && newLastId && newLastId !== prevLastId && newestDmMsg && prefs.autoReadDm && newestDmCard) {
     const readBtn = newestDmCard.querySelector("button");
@@ -359,6 +370,7 @@ async function openSettings() {
   document.getElementById("cfgCoach").checked = prefs.actionCoach;
   document.getElementById("cfgAutoRead").checked = prefs.autoReadDm;
   document.getElementById("cfgAutoPaintNpc").checked = prefs.autoPaintNpc;
+  document.getElementById("cfgAutoPaintVis").checked = prefs.autoPaintDiscoveries;
   document.getElementById("cfgRate").value = String(prefs.ttsRate);
   document.getElementById("cfgRateVal").textContent = `${prefs.ttsRate.toFixed(2)}×`;
   populateVoiceSelect();
@@ -444,6 +456,7 @@ async function saveSettings(event) {
   prefs.actionCoach = document.getElementById("cfgCoach").checked;
   prefs.autoReadDm = document.getElementById("cfgAutoRead").checked;
   prefs.autoPaintNpc = document.getElementById("cfgAutoPaintNpc").checked;
+  prefs.autoPaintDiscoveries = document.getElementById("cfgAutoPaintVis").checked;
   prefs.ttsVoiceName = document.getElementById("cfgVoice").value;
   prefs.ttsRate = parseFloat(document.getElementById("cfgRate").value || "1.0");
   savePrefs();
@@ -454,6 +467,8 @@ async function saveSettings(event) {
     npcPortraitCache = {};
     npcPortraitFileIdCache = {};
     npcPaintingInFlight.clear();
+    visualPaintingInFlight.clear();
+    visualFetchingInFlight.clear();
     galleryItems = [];
     galleryImageCache = {};
     mapCache = {
@@ -670,6 +685,7 @@ function applyState(state) {
   renderMapOverlay();
   warmPortraits(state.characters || []);
   warmNpcPortraits(state.npcs || []);
+  warmPendingVisualCards(state.recent_art || []);
 
   const openSheetCharId = document.getElementById("sheetModal").dataset.charId;
   if (openSheetCharId && document.getElementById("sheetModal").classList.contains("open")) {
@@ -787,7 +803,7 @@ async function warmNpcPortraits(npcs) {
         updated = true;
         document.querySelectorAll(`[data-npc-thumb="${id}"]`).forEach(el => {
           el.classList.remove("shimmer-box");
-          el.innerHTML = `<img src="${res.image_data_url}" alt="${escapeHtml(n.name)}" onclick="openLightbox(npcPortraitCache['${escapeHtml(id)}'], '${escapeHtml(n.name)}')" />`;
+          el.innerHTML = `<img src="${res.image_data_url}" alt="${escapeHtml(n.name)}" data-title="${escapeHtml(n.name)}" data-filename="npc_${escapeHtml(id)}.png" onclick="openLightboxFromImg(this)" />`;
         });
       }
     } catch {
@@ -803,6 +819,197 @@ async function warmNpcPortraits(npcs) {
       if (freshNpc) renderNpcDossier(freshNpc);
     }
   }
+}
+
+/* --------------------------------------------------------------------------
+   Stage 12: Visual Artifacts (Special Items, Handouts, Landmarks & Chat Art)
+-------------------------------------------------------------------------- */
+
+function visualCategoryMeta(category) {
+  const cat = String(category || "item").toLowerCase();
+  if (cat === "item") return { icon: "🗡", label: "Special Item", folder: "Art/Items" };
+  if (cat === "handout") return { icon: "📜", label: "In-World Handout", folder: "Art/Handouts" };
+  if (cat === "landmark") return { icon: "🏛", label: "Landmark", folder: "Art/Landmarks" };
+  return { icon: "🎨", label: "Visual Illustration", folder: "Art" };
+}
+
+function _applyVisualImageToDom(artId, dataUrl, title, filename, folderLabel) {
+  document.querySelectorAll(`.inline-visual-card[data-visual-id="${artId}"]`).forEach(card => {
+    card.dataset.visualStatus = "ready";
+    const box = card.querySelector(".visual-media-box");
+    if (box) {
+      box.classList.remove("shimmer-box");
+      box.classList.add("has-img");
+      box.innerHTML = `<img src="${dataUrl}" alt="${escapeHtml(title)}" data-title="${escapeHtml(title)}" data-filename="${escapeHtml(filename || "artwork.png")}" onclick="openLightboxFromImg(this)" />`;
+    }
+    const foot = card.querySelector(".visual-card-footer");
+    if (foot) {
+      foot.innerHTML = `
+        <span class="meta-line">Saved to Drive/${escapeHtml(folderLabel)} • Tap image for fullscreen</span>
+        <button class="xs" onclick="repaintVisualArtifact('${escapeHtml(artId)}')">↻ Repaint</button>
+      `;
+    }
+  });
+}
+
+function appendInlineVisualCard(req, allowAutoPaint = true) {
+  const feed = document.getElementById("chatFeed");
+  const artId = req.art_id;
+  if (!artId) return;
+
+  const cat = String(req.category || req.kind || "item").toLowerCase();
+  const meta = visualCategoryMeta(cat);
+  const title = req.title || meta.label;
+  const cachedImg = galleryImageCache[artId];
+  const recentMeta = (currentState?.recent_art || []).find(a => a.art_id === artId);
+  const alreadyReady = Boolean(recentMeta && recentMeta.status === "ready" && recentMeta.drive_file_id);
+  const shouldAutoPaint = Boolean(
+    allowAutoPaint && !cachedImg && !alreadyReady && (req.is_user_request || prefs.autoPaintDiscoveries)
+  );
+
+  const card = document.createElement("div");
+  card.className = `inline-visual-card visual-cat-${cat}`;
+  card.dataset.visualId = artId;
+  card.dataset.visualCat = cat;
+  card.dataset.visualTitle = title;
+  card.dataset.visualStatus = cachedImg ? "ready" : "pending";
+
+  const reqBadge = req.is_user_request
+    ? `<span class="badge gold">Player Request</span>`
+    : `<span class="badge">${escapeHtml(meta.label)}</span>`;
+
+  let mediaCls = "visual-media-box";
+  let mediaInner = "";
+  let footerHtml = "";
+
+  if (cachedImg) {
+    mediaCls += " has-img";
+    mediaInner = `<img src="${cachedImg}" alt="${escapeHtml(title)}" data-title="${escapeHtml(title)}" data-filename="${escapeHtml(recentMeta?.filename || `${cat}.png`)}" onclick="openLightboxFromImg(this)" />`;
+    footerHtml = `
+      <span class="meta-line">Saved to Drive/${escapeHtml(meta.folder)} • Tap image for fullscreen</span>
+      <button class="xs" onclick="repaintVisualArtifact('${escapeHtml(artId)}')">↻ Repaint</button>
+    `;
+  } else if (alreadyReady) {
+    mediaCls += " shimmer-box";
+    mediaInner = `<span>${meta.icon} Loading ${escapeHtml(meta.label.toLowerCase())} from Google Drive...</span>`;
+    footerHtml = `<span class="meta-line">Archived in Drive/${escapeHtml(meta.folder)}</span>`;
+  } else if (shouldAutoPaint) {
+    mediaCls += " shimmer-box";
+    mediaInner = `<span>${meta.icon} Painting <strong>${escapeHtml(title)}</strong>...</span><span class="meta-line">Archiving to Drive/${escapeHtml(meta.folder)}</span>`;
+    footerHtml = `<span class="meta-line">Nano Banana 2.1 painting in background...</span>`;
+  } else if (!allowAutoPaint) {
+    mediaCls += " shimmer-box";
+    mediaInner = `<span>${meta.icon} Painting <strong>${escapeHtml(title)}</strong>...</span>`;
+    footerHtml = `
+      <span class="meta-line">Waiting for image or tap to paint now</span>
+      <button class="xs gold" onclick="triggerVisualArtifactGeneration('${escapeHtml(artId)}', '', false)">🎨 Paint Now</button>
+    `;
+  } else {
+    mediaInner = `
+      <span class="meta-line">${meta.icon} Auto-paint for discoveries is turned OFF in Settings.</span>
+      <button class="sm gold" onclick="triggerVisualArtifactGeneration('${escapeHtml(artId)}', '', false)">🎨 Paint ${escapeHtml(meta.label)}</button>
+    `;
+    footerHtml = `<span class="meta-line">Saves to Drive/${escapeHtml(meta.folder)}</span>`;
+  }
+
+  card.innerHTML = `
+    <div class="row-wrap between">
+      <div class="msg-label" style="margin:0;">${meta.icon} ${escapeHtml(title)}</div>
+      ${reqBadge}
+    </div>
+    <div class="${mediaCls}">${mediaInner}</div>
+    <div class="row-wrap between visual-card-footer">${footerHtml}</div>
+  `;
+
+  feed.appendChild(card);
+  feed.scrollTop = feed.scrollHeight;
+
+  if (alreadyReady && !cachedImg) {
+    fetchVisualArtifactImage(artId, title, cat);
+  } else if (shouldAutoPaint) {
+    triggerVisualArtifactGeneration(artId, "", true);
+  }
+}
+
+async function triggerVisualArtifactGeneration(artId, customPrompt = "", silentStart = false, forceRepaint = false) {
+  if (visualPaintingInFlight.has(artId)) return;
+  visualPaintingInFlight.add(artId);
+
+  const card = document.querySelector(`.inline-visual-card[data-visual-id="${artId}"]`);
+  const cat = card?.dataset.visualCat || "item";
+  const title = card?.dataset.visualTitle || "Discovery";
+  const meta = visualCategoryMeta(cat);
+
+  if (!silentStart) showToast(`Painting ${title}...`, 8000);
+
+  document.querySelectorAll(`.inline-visual-card[data-visual-id="${artId}"] .visual-media-box`).forEach(box => {
+    box.classList.remove("has-img");
+    box.classList.add("shimmer-box");
+    box.innerHTML = `<span>${meta.icon} Painting <strong>${escapeHtml(title)}</strong>...</span>`;
+  });
+
+  try {
+    const res = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/art/visual/${encodeURIComponent(artId)}`, "POST", {
+      custom_prompt: customPrompt,
+      force_repaint: forceRepaint,
+      drive_subpath: config.driveSubpath
+    });
+    galleryImageCache[artId] = res.image_data_url;
+    _applyVisualImageToDom(artId, res.image_data_url, res.title || title, res.filename, meta.folder);
+    showToast(`${res.title || title} painted & saved!`);
+  } catch (e) {
+    document.querySelectorAll(`.inline-visual-card[data-visual-id="${artId}"] .visual-media-box`).forEach(box => {
+      box.classList.remove("shimmer-box");
+      box.innerHTML = `
+        <span class="meta-line">Could not paint image: ${escapeHtml(e.message)}</span>
+        <button class="sm gold" onclick="triggerVisualArtifactGeneration('${escapeHtml(artId)}', '', false, true)">↻ Retry</button>
+      `;
+    });
+    showToast(`Art failed: ${e.message}`, 4500);
+  } finally {
+    visualPaintingInFlight.delete(artId);
+  }
+}
+
+async function fetchVisualArtifactImage(artId, fallbackTitle = "Artwork", fallbackCat = "item") {
+  if (galleryImageCache[artId] || visualFetchingInFlight.has(artId)) return;
+  visualFetchingInFlight.add(artId);
+  try {
+    const res = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/art/${encodeURIComponent(artId)}/image`);
+    galleryImageCache[artId] = res.image_data_url;
+    const meta = visualCategoryMeta(res.category || res.kind || fallbackCat);
+    _applyVisualImageToDom(artId, res.image_data_url, res.title || fallbackTitle, res.filename, meta.folder);
+  } catch {
+    // Will retry on next sync or manual click
+  } finally {
+    visualFetchingInFlight.delete(artId);
+  }
+}
+
+async function repaintVisualArtifact(artId) {
+  const custom = prompt("Optional extra visual direction for the repaint (or leave blank to reroll with the same description):", "");
+  if (custom === null) return;
+  await triggerVisualArtifactGeneration(artId, custom.trim(), false, true);
+}
+
+function warmPendingVisualCards(recentArt) {
+  if (!recentArt || !recentArt.length) return;
+  const readyById = {};
+  recentArt.forEach(a => {
+    if (a.status === "ready" && a.drive_file_id) readyById[a.art_id] = a;
+  });
+
+  document.querySelectorAll('.inline-visual-card[data-visual-status="pending"]').forEach(card => {
+    const id = card.dataset.visualId;
+    const rec = readyById[id];
+    if (!rec) return;
+    if (galleryImageCache[id]) {
+      const meta = visualCategoryMeta(rec.kind || card.dataset.visualCat);
+      _applyVisualImageToDom(id, galleryImageCache[id], rec.title || card.dataset.visualTitle, rec.filename, meta.folder);
+    } else {
+      fetchVisualArtifactImage(id, rec.title || card.dataset.visualTitle, rec.kind || card.dataset.visualCat);
+    }
+  });
 }
 
 /* --------------------------------------------------------------------------
@@ -832,7 +1039,7 @@ function appendInlineNpcCard(npcUpdate, allowAutoPaint = true) {
   let thumbInner = initials;
   let thumbExtraCls = "";
   if (cachedImg) {
-    thumbInner = `<img src="${cachedImg}" alt="${escapeHtml(npcUpdate.name)}" onclick="openLightbox(npcPortraitCache['${escapeHtml(npcId)}'], '${escapeHtml(npcUpdate.name)}')" />`;
+    thumbInner = `<img src="${cachedImg}" alt="${escapeHtml(npcUpdate.name)}" data-title="${escapeHtml(npcUpdate.name)}" data-filename="npc_${escapeHtml(npcId)}.png" onclick="openLightboxFromImg(this)" />`;
   } else if (willAutoPaint) {
     thumbExtraCls = "shimmer-box";
     thumbInner = "Painting<br>portrait...";
@@ -887,7 +1094,7 @@ async function triggerNpcPortraitGeneration(npcId, customPrompt = "", silentStar
     const npcName = res.npc?.name || npcId;
     document.querySelectorAll(`[data-npc-thumb="${npcId}"]`).forEach(el => {
       el.classList.remove("shimmer-box");
-      el.innerHTML = `<img src="${res.image_data_url}" alt="${escapeHtml(npcName)}" onclick="openLightbox(npcPortraitCache['${escapeHtml(npcId)}'], '${escapeHtml(npcName)}')" />`;
+      el.innerHTML = `<img src="${res.image_data_url}" alt="${escapeHtml(npcName)}" data-title="${escapeHtml(npcName)}" data-filename="npc_${escapeHtml(npcId)}.png" onclick="openLightboxFromImg(this)" />`;
     });
 
     if (currentState && res.npc) {
@@ -1021,8 +1228,10 @@ function renderNpcDossier(n) {
 
   document.getElementById("npcModalContent").innerHTML = `
     <div class="sheet-hero">
-      <div class="sheet-portrait ${painting ? "shimmer-box" : ""}" ${img ? `style="cursor:pointer;" onclick="openLightbox(npcPortraitCache['${escapeHtml(id)}'], '${escapeHtml(n.name)}')"` : ""}>
-        ${img ? `<img src="${img}" alt="${escapeHtml(n.name)}" />` : (painting ? `<span style="font-size:0.75rem; text-align:center;">Painting...</span>` : initials)}
+      <div class="sheet-portrait ${painting ? "shimmer-box" : ""}">
+        ${img
+          ? `<img src="${img}" alt="${escapeHtml(n.name)}" style="cursor:pointer;" data-title="${escapeHtml(n.name)}" data-filename="npc_${escapeHtml(id)}.png" onclick="openLightboxFromImg(this)" />`
+          : (painting ? `<span style="font-size:0.75rem; text-align:center;">Painting...</span>` : initials)}
       </div>
       <div style="flex:1; min-width:200px;">
         <div class="row-wrap between">
@@ -1039,7 +1248,7 @@ function renderNpcDossier(n) {
         </div>
         <div class="row-wrap" style="margin-top:8px;">
           <button class="sm gold" onclick="paintNpcPortrait('${escapeHtml(id)}', ${Boolean(img)})">${img ? "🎨 Repaint Portrait" : "🎨 Paint Portrait"}</button>
-          ${img ? `<button class="sm" onclick="openLightbox(npcPortraitCache['${escapeHtml(id)}'], '${escapeHtml(n.name)}')">🔍 Fullscreen</button>` : ""}
+          ${img ? `<button class="sm" onclick="openLightbox(npcPortraitCache['${escapeHtml(id)}'], document.querySelector('#npcModalContent h2').textContent)">🔍 Fullscreen</button>` : ""}
         </div>
       </div>
     </div>
@@ -1133,10 +1342,10 @@ async function removeNpcQuest(npcId, idx) {
 }
 
 /* --------------------------------------------------------------------------
-   Table (Chat), Read-Aloud, Undo / Reroll & Co-Op Collision Guard
+   Table (Chat), Visual Recap Opener, Read-Aloud & Undo / Reroll
 -------------------------------------------------------------------------- */
 
-function appendMessage(role, text, actions = [], extraClass = "", gridSnapshot = null) {
+function appendMessage(role, text, actions = [], extraClass = "", gridSnapshot = null, recapImage = null) {
   const feed = document.getElementById("chatFeed");
   const empty = feed.querySelector(".empty");
   if (empty) empty.remove();
@@ -1148,6 +1357,21 @@ function appendMessage(role, text, actions = [], extraClass = "", gridSnapshot =
 
   let label = role === "model" ? "Dungeon Master" : "Player";
   if (extraClass === "recap") label = `Previously on Session ${(currentState?.campaign?.current_session) || ""}...`;
+
+  let recapImgHtml = "";
+  if (recapImage && recapImage.image_data_url) {
+    const capTitle = recapImage.title || "Previously on...";
+    const capFile = recapImage.filename || "session_recap.png";
+    recapImgHtml = `
+      <div class="recap-hero-wrap">
+        <img src="${recapImage.image_data_url}" alt="${escapeHtml(capTitle)}" data-title="${escapeHtml(capTitle)}" data-filename="${escapeHtml(capFile)}" onclick="openLightboxFromImg(this)" />
+        <div class="recap-hero-cap">
+          <span>🖼 ${escapeHtml(capTitle)}</span>
+          <span class="meta-line">Tap for fullscreen</span>
+        </div>
+      </div>
+    `;
+  }
 
   let toolsHtml = "";
   if (actions && actions.length) {
@@ -1182,6 +1406,7 @@ function appendMessage(role, text, actions = [], extraClass = "", gridSnapshot =
       <div class="msg-label">${escapeHtml(label)}</div>
       ${readBtnHtml}
     </div>
+    ${recapImgHtml}
     <div class="msg-body">${renderMarkdown(text)}</div>
     ${gridCardHtml}
     ${toolsHtml}
@@ -1236,12 +1461,23 @@ async function startSession() {
       lastSyncVersion = Number(data.state.campaign.sync_version);
     }
     applyState(data.state);
+
+    if (data.recap_image && data.recap_image.art_id && data.recap_image.image_data_url) {
+      galleryImageCache[data.recap_image.art_id] = data.recap_image.image_data_url;
+    }
+
     const feed = document.getElementById("chatFeed");
     feed.innerHTML = "";
-    const recapCard = appendMessage("model", data.recap, [], "recap");
+    const recapCard = appendMessage("model", data.recap, [], "recap", null, data.recap_image || null);
     const msgs = data.recent_messages || [];
-    msgs.forEach(m => appendMessage(m.role, m.text, m.actions_taken || []));
+    msgs.forEach(m => {
+      appendMessage(m.role, m.text, m.actions_taken || []);
+      if (Array.isArray(m.visual_requests) && m.visual_requests.length) {
+        m.visual_requests.forEach(v => appendInlineVisualCard(v, false));
+      }
+    });
     lastMessagesFingerprint = msgs.map(m => m.msg_id || `${m.role}:${m.created_at}`).join("|");
+    warmPendingVisualCards(data.state?.recent_art || []);
     switchView("chat");
     showToast(`Session ${data.session_number} ready!`);
     checkStaleSession(data.session_meta || data.state?.session_meta);
@@ -1309,11 +1545,16 @@ async function sendChat(overrideMsg = null, overrideSpeaker = null) {
     }
     if (data.state) applyState(data.state);
 
-    // Active sender spawns inline NPC cards & triggers auto-paint (remote players receive portrait via sync)
+    // Trigger inline NPC encounter cards & auto-portraits
     (data.npc_updates || []).forEach(u => {
       if (u.is_new || u.needs_portrait) {
         appendInlineNpcCard(u, true);
       }
+    });
+
+    // Stage 12: Trigger inline visual cards (special items, handouts, landmarks, player requests)
+    (data.visual_requests || []).forEach(v => {
+      appendInlineVisualCard(v, true);
     });
 
     if (prefs.autoReadDm && dmCard) {
@@ -1338,7 +1579,7 @@ async function sendChat(overrideMsg = null, overrideSpeaker = null) {
 
 function _stripLastTurnFromFeed() {
   const feed = document.getElementById("chatFeed");
-  const nodes = [...feed.querySelectorAll(".msg:not(.recap), .inline-npc-card")];
+  const nodes = [...feed.querySelectorAll(".msg:not(.recap), .inline-npc-card, .inline-visual-card")];
   for (let i = nodes.length - 1; i >= 0; i--) {
     const role = nodes[i].dataset.role;
     nodes[i].remove();
@@ -1386,20 +1627,41 @@ async function undoLastTurn(reroll = false) {
 }
 
 async function endSession(skipConfirm = false) {
-  if (!skipConfirm && !confirm("End the current session, archive a Markdown recap to Google Drive, and advance to the next session?")) {
+  if (!skipConfirm && !confirm("End the current session, archive a Markdown recap + closing scene painting to Google Drive, and advance to the next session?")) {
     return false;
   }
   stopSpeech();
   const btn = document.getElementById("btnEndSession");
   btn.disabled = true;
-  btn.textContent = "Archiving...";
+  btn.textContent = "Archiving & Painting...";
+  showToast("Archiving session log & painting closing scene...", 10000);
   try {
     const data = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/session/end`, "POST", {
       drive_subpath: config.driveSubpath
     });
-    showToast(`Archived Session ${data.archived_session}: "${data.session_title}"!`, 5500);
     lastMessagesFingerprint = "";
     await refreshState(true);
+
+    if (data.recap_art && data.recap_art.image_data_url) {
+      galleryImageCache[data.recap_art.art_id] = data.recap_art.image_data_url;
+      const feed = document.getElementById("chatFeed");
+      const finale = document.createElement("div");
+      finale.className = "msg model recap";
+      const capTitle = data.recap_art.title || `Session ${data.archived_session} Finale`;
+      finale.innerHTML = `
+        <div class="msg-label">📜 Archived Session ${data.archived_session} — ${escapeHtml(data.session_title)}</div>
+        <div class="recap-hero-wrap">
+          <img src="${data.recap_art.image_data_url}" alt="${escapeHtml(capTitle)}" data-title="${escapeHtml(capTitle)}" data-filename="${escapeHtml(data.recap_art.filename || "session_recap.png")}" onclick="openLightboxFromImg(this)" />
+          <div class="recap-hero-cap">
+            <span>🖼 Saved to Drive/Art/Recaps • Ready for Session ${data.next_session} Start / Recap</span>
+          </div>
+        </div>
+      `;
+      feed.appendChild(finale);
+      feed.scrollTop = feed.scrollHeight;
+    }
+
+    showToast(`Archived Session ${data.archived_session}: "${data.session_title}"!`, 5500);
     return true;
   } catch (e) {
     showToast(`Archive failed: ${e.message}`, 5000);
@@ -1501,8 +1763,43 @@ async function sendDiceRollNow() {
 }
 
 /* --------------------------------------------------------------------------
-   Art & Handouts Gallery + Fullscreen Lightbox
+   Art & Handouts Gallery (With Category Filter Pills) + Fullscreen Lightbox
 -------------------------------------------------------------------------- */
+
+function setGalleryFilter(filter) {
+  currentGalleryFilter = filter || "all";
+  document.querySelectorAll("#galleryFilterBar button").forEach(b => {
+    b.classList.toggle("active", b.dataset.filter === currentGalleryFilter);
+  });
+  renderGallery();
+}
+
+function _galleryKindLabel(kind) {
+  const map = {
+    portrait: "Party Portrait",
+    npc_portrait: "NPC Portrait",
+    item: "Special Item",
+    handout: "Handout",
+    landmark: "Landmark",
+    session_recap: "Session Recap",
+    local_map: "Street Map",
+    world_map: "World Map",
+    scene: "Scene Art"
+  };
+  return map[kind] || "Artwork";
+}
+
+function _matchesGalleryFilter(item) {
+  if (currentGalleryFilter === "all") return true;
+  const k = item.kind || "scene";
+  if (currentGalleryFilter === "item") return k === "item";
+  if (currentGalleryFilter === "handout") return k === "handout";
+  if (currentGalleryFilter === "landmark") return k === "landmark";
+  if (currentGalleryFilter === "scenes") return k === "scene" || k === "session_recap";
+  if (currentGalleryFilter === "characters") return k === "portrait" || k === "npc_portrait";
+  if (currentGalleryFilter === "maps") return k === "world_map" || k === "local_map";
+  return true;
+}
 
 async function loadGallery() {
   const listEl = document.getElementById("galleryList");
@@ -1518,19 +1815,15 @@ async function loadGallery() {
 
 function renderGallery() {
   const listEl = document.getElementById("galleryList");
-  if (!galleryItems.length) {
-    listEl.innerHTML = `<div class="empty">No artwork archived yet. Paint a scene, NPC portrait, or map to build your campaign gallery!</div>`;
+  const filtered = galleryItems.filter(_matchesGalleryFilter);
+  if (!filtered.length) {
+    listEl.innerHTML = `<div class="empty">No archived artwork in this category yet.</div>`;
     return;
   }
 
-  listEl.innerHTML = galleryItems.map(item => {
+  listEl.innerHTML = filtered.map(item => {
     const cached = galleryImageCache[item.art_id];
-    const kindLabel =
-      item.kind === "portrait" ? "Party Portrait"
-      : item.kind === "npc_portrait" ? "NPC Portrait"
-      : item.kind === "local_map" ? "Street Map"
-      : item.kind === "world_map" ? "World Map"
-      : "Scene Art";
+    const kindLabel = _galleryKindLabel(item.kind);
     const dateStr = item.created_at ? fmtDateUK(item.created_at) : "";
     const thumbHtml = cached
       ? `<img src="${cached}" alt="${escapeHtml(item.title)}" />`
@@ -1567,6 +1860,11 @@ async function openGalleryArt(artId) {
     }
   }
   openLightbox(dataUrl, item.title || "Campaign Artwork", item.filename || "artwork.png");
+}
+
+function openLightboxFromImg(imgEl) {
+  if (!imgEl || !imgEl.src) return;
+  openLightbox(imgEl.src, imgEl.dataset.title || imgEl.alt || "Campaign Artwork", imgEl.dataset.filename || "artwork.png");
 }
 
 function openLightbox(dataUrl, title, filename = "artwork.png") {
@@ -2021,8 +2319,10 @@ function renderFullSheet(c) {
 
   document.getElementById("sheetContent").innerHTML = `
     <div class="sheet-hero">
-      <div class="sheet-portrait" ${portrait ? `style="cursor:pointer;" onclick="openLightbox(portraitCache['${escapeHtml(c.char_id)}'], '${escapeHtml(c.name)}')"` : ""}>
-        ${portrait ? `<img src="${portrait}" alt="${escapeHtml(c.name)}" />` : initials}
+      <div class="sheet-portrait">
+        ${portrait
+          ? `<img src="${portrait}" alt="${escapeHtml(c.name)}" style="cursor:pointer;" data-title="${escapeHtml(c.name)}" data-filename="portrait_${escapeHtml(c.char_id)}.png" onclick="openLightboxFromImg(this)" />`
+          : initials}
       </div>
       <div style="flex:1; min-width:200px;">
         <div class="row-wrap between">
@@ -2203,7 +2503,7 @@ async function saveCharacter() {
 }
 
 /* --------------------------------------------------------------------------
-   Stage 11: Dual-Scale Maps (🌍 World / Region + 🏘 Mid-Scale Street / District)
+   Dual-Scale Maps (🌍 World / Region + 🏘 Mid-Scale Street / District)
 -------------------------------------------------------------------------- */
 
 function getActiveMapObj() {
@@ -2601,7 +2901,7 @@ async function generateSceneArt() {
     ].filter(Boolean).join(" • ");
     card.innerHTML = `
       <div class="msg-label">🎨 Scene Art — ${escapeHtml(data.title)}</div>
-      <img src="${data.image_data_url}" alt="${escapeHtml(data.title)}" style="width:100%; border-radius:8px; margin:6px 0; cursor:pointer;" onclick="openLightbox(this.src, '${escapeHtml(data.title)}', '${escapeHtml(data.filename || "scene.png")}')" />
+      <img src="${data.image_data_url}" alt="${escapeHtml(data.title)}" data-title="${escapeHtml(data.title)}" data-filename="${escapeHtml(data.filename || "scene.png")}" style="width:100%; border-radius:8px; margin:6px 0; cursor:pointer;" onclick="openLightboxFromImg(this)" />
       <div class="meta-line">${escapeHtml(metaBadges)} • Tap image for fullscreen</div>
     `;
     feed.appendChild(card);
@@ -2632,7 +2932,7 @@ async function generatePortrait(charId, charName) {
     card.className = "msg model";
     card.innerHTML = `
       <div class="msg-label">🎨 Character Portrait — ${escapeHtml(charName)}</div>
-      <img src="${data.image_data_url}" alt="${escapeHtml(charName)}" style="width:100%; max-width:340px; border-radius:8px; margin:6px 0; cursor:pointer;" onclick="openLightbox(this.src, '${escapeHtml(charName)} — Portrait', '${escapeHtml(data.filename || "portrait.png")}')" />
+      <img src="${data.image_data_url}" alt="${escapeHtml(charName)}" data-title="${escapeHtml(charName)} — Portrait" data-filename="${escapeHtml(data.filename || "portrait.png")}" style="width:100%; max-width:340px; border-radius:8px; margin:6px 0; cursor:pointer;" onclick="openLightboxFromImg(this)" />
       <div class="meta-line">${data.drive_saved ? "Saved to Drive/Art/Portraits" : escapeHtml(data.drive_error)}</div>
     `;
     feed.appendChild(card);

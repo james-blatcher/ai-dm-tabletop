@@ -4563,8 +4563,11 @@ function levelChoicesHtml(choices) {
   return `
     ${choices.notes.map(n => `<div class="popup-note">${escapeHtml(n)}</div>`).join("")}
     ${gained.length ? `<div><strong>You gain these, added for you:</strong> ${gained.map(escapeHtml).join(", ")}.</div>` : ""}
-    ${choices.groups.map(g => `
-      <div class="field level-choice" data-choice="${escapeHtml(g.key)}" ${g.when ? "hidden" : ""}>
+    ${choices.groups.map(g => `${g.forget ? `
+      <div class="field"><label for="lvlForget">Swap a spell you know (optional)</label>
+        <select id="lvlForget" onchange="levelChoiceChanged()"><option value="">Keep them all</option>
+          ${g.forget.map(f => `<option value="${escapeHtml(f.name)}">Forget ${escapeHtml(f.name)}</option>`).join("")}</select></div>` : ""}
+      <div class="field level-choice" data-choice="${escapeHtml(g.key)}" ${g.when || g.forget ? "hidden" : ""}>
         <strong>${escapeHtml(g.label)}</strong>
         ${g.note ? `<div class="popup-note">${escapeHtml(g.note)}</div>` : ""}
         ${Array.from({ length: g.count }, (_, i) => box(g, i)).join("")}</div>`).join("")}
@@ -4589,10 +4592,16 @@ function levelChoiceChanged() {
   groups.filter(g => g.when).forEach(g => {
     document.querySelector(`#lvlChoices [data-choice="${g.key}"]`).hidden = !all.some(s => s.value === g.when);
   });
+  const swap = groups.find(g => g.forget);
+  const forgotten = swap?.forget.find(f => f.name === fieldValue("lvlForget"));
+  if (swap) document.querySelector('#lvlChoices [data-choice="swap"]').hidden = !forgotten;
   const boxes = levelChoiceBoxes();
   boxes.forEach(s => {
     const taken = new Set(boxes.filter(x => x !== s && x.value).map(x => x.value));
-    [...s.options].forEach(o => { o.disabled = taken.has(o.value); });
+    // Some fighters and rogues can only take a spell from outside their schools in place of another one from outside
+    const barred = new Set(s.dataset.group === "swap" && !forgotten.outside ? swap.options.filter(o => o.outside).map(levelOptionValue) : []);
+    if (barred.has(s.value)) s.value = "";
+    [...s.options].forEach(o => { o.disabled = taken.has(o.value) || barred.has(o.value); });
     const hint = groups.find(g => g.key === s.dataset.group).options.find(o => levelOptionValue(o) === s.value)?.hint || "";
     s.nextElementSibling.textContent = hint;
     s.nextElementSibling.hidden = !hint;
@@ -4611,6 +4620,7 @@ async function reloadLevelChoices() {
     return showToast(e.message, 5000);
   }
   if (tablePopup !== popup || popup.wantedSubclass !== subclass) return; // closed, or changed again while it was loading
+  const forget = fieldValue("lvlForget");
   const before = {};
   levelChoiceBoxes().filter(s => s.value).forEach(s => (before[s.dataset.group] ||= []).push(s.value));
   popup.plan = p;
@@ -4619,6 +4629,8 @@ async function reloadLevelChoices() {
     const kept = (before[s.dataset.group] || []).shift();
     if (kept && [...s.options].some(o => o.value === kept)) s.value = kept;
   });
+  const forgetBox = document.getElementById("lvlForget");
+  if (forgetBox && [...forgetBox.options].some(o => o.value === forget)) forgetBox.value = forget;
   levelChoiceChanged();
 }
 
@@ -4655,6 +4667,9 @@ async function submitLevelUp() {
   const chosen = levelChosen();
   const typed = { feature: lines("lvlFeatures"), spell: lines("lvlSpells"), cantrip: lines("lvlCantrips") };
 
+  const forget = val("lvlForget");
+  if (forget && !chosen.some(c => c.group.forget)) return showToast(`Choose the spell to learn in place of ${forget}, or keep them all.`, 5000);
+
   // Anything typed in counts towards the empty boxes of its kind. Going ahead anyway takes a second tap.
   const empty = {};
   levelChoiceBoxes().filter(s => !s.value).forEach(s => {
@@ -4678,6 +4693,7 @@ async function submitLevelUp() {
     class_name: plan.class_options.length ? plan.class_name : "",
     hp_roll: val("lvlHp") ? parseInt(val("lvlHp"), 10) : null,
     subclass: levelPick("lvlSubclass"),
+    forget_spell: forget,
     ability_increases: increases,
     feat: levelPick("lvlFeat"),
     add_features: [...choices.automatic, ...pick(c => c.group.kind === "feature"), ...typed.feature],

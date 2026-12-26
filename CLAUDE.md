@@ -35,6 +35,7 @@ Never open or repeat any file there that holds a password or key.
 
 ## Working with James
 
-- Stages are split into Part A (backend) and Part B (frontend). Say when one pull request must be merged before the other.
-- Put changes on a branch and open a pull request. James decides when to merge.
+- Stages are split into Part A (backend) and Part B (frontend). If both change, publish the backend first unless the change needs the other order.
+- Don't leave pull requests for James to merge. He has asked for changes to go straight to `main` once they've been checked.
+- `main` is live, so test first, then tell James what changed and what you couldn't test.
 - Give complete files if James asks to paste code by hand.

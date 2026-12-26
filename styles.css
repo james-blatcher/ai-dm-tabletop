@@ -1666,3 +1666,6 @@ body.tv #tvScreen { display: grid; grid-template-columns: minmax(0, 1fr) clamp(2
 .table-popup-body .field > select { width: 100%; }
 .skill-choice { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 0.86rem; }
 .skill-choice select { width: 128px; flex-shrink: 0; }
+
+/* Making the chronicle PDF */
+.chronicle-pdf { display: grid; gap: 10px; }

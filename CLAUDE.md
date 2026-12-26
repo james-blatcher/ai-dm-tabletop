@@ -38,6 +38,7 @@ Never open or repeat any file there that holds a password or key.
 - Add `viewerQuery()` to any request for an NPC, picture or contract, and clear private items in `onSpeakerChange`.
 - Rolls the DM asks for arrive as `roll_requests` and open one pop-up at a time (`askForRolls`). The server does the sum and writes the message, so send results with `sendRollResults`, never as typed chat.
 - The level-up page's dropdowns come from `choices` in the server's level-up plan. Don't list spells or features in this repository.
+- ⚔ My actions (`openActions`) shows what the server's `/actions` route returns for the hero picked on this device. Tapping one only starts the message, and never sends it.
 - `?tv=1` turns the page into the shared TV screen. It always asks the server as `Party`. Never give it a way to load as a character, and never let it paint or save anything.
 - The names in `SOUND_BLOCKS` must match `SOUNDS` in the backend's `table_engine.py`.
 - Rules text comes from the server. Don't copy rulebook pages into this repository.

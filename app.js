@@ -243,7 +243,7 @@ function onSpeakerChange() {
   const speaker = document.getElementById("speakerSelect").value || "Party";
   localStorage.setItem(_speakerStorageKey(), speaker);
   // An unsent whisper mustn't be left behind as an ordinary message
-  if (whisperMode) document.getElementById("chatInput").value = "";
+  if (whisperMode) setChatText("");
   whisperMode = false;
   updateWhisperUi();
   // Clear the previous character's private messages straight away, then reload as the new viewer
@@ -360,7 +360,7 @@ function toggleVoiceInput() {
     voiceFinalTranscript = finals.trim();
     const combinedSpoken = [voiceFinalTranscript, interim.trim()].filter(Boolean).join(" ");
     const merged = [voiceBaseText, combinedSpoken].filter(Boolean).join(" ");
-    input.value = merged;
+    setChatText(merged);
     _setVoiceUi(true, combinedSpoken);
   };
 
@@ -380,7 +380,7 @@ function toggleVoiceInput() {
 
   rec.onend = () => {
     if (voiceFinalTranscript) {
-      input.value = [voiceBaseText, voiceFinalTranscript].filter(Boolean).join(" ");
+      setChatText([voiceBaseText, voiceFinalTranscript].filter(Boolean).join(" "));
     }
     voiceRecognizer = null;
     _setVoiceUi(false);
@@ -1902,10 +1902,48 @@ async function startSession() {
   }
 }
 
-function fillPrompt(text) {
+// Use this whenever the app changes the message box, so the box resizes and shows the newest words
+function setChatText(text) {
   const input = document.getElementById("chatInput");
   input.value = text;
-  input.focus();
+  fitChatInput();
+  input.scrollTop = input.scrollHeight;
+}
+
+// Grows the message box with its text. CSS holds it between 2 and 10 lines; it also stays under half
+// of what's visible, because an iPhone's keyboard covers much of the screen. After that it scrolls.
+function fitChatInput() {
+  const input = document.getElementById("chatInput");
+  if (!input.offsetWidth) return; // hidden behind another tab: it's fitted when it comes back
+  const feed = document.getElementById("chatFeed");
+  const feedAtEnd = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 40;
+  const scrolled = input.scrollTop;
+  const view = window.visualViewport;
+  const room = (view ? view.height * view.scale : window.innerHeight) / 2;
+
+  input.style.height = "auto";
+  const borders = input.offsetHeight - input.clientHeight;
+  input.style.height = `${Math.min(input.scrollHeight + borders, room)}px`;
+  input.scrollTop = scrolled;
+  if (feedAtEnd) feed.scrollTop = feed.scrollHeight;
+}
+
+function setupChatInput() {
+  const input = document.getElementById("chatInput");
+  input.addEventListener("input", fitChatInput);
+  (window.visualViewport || window).addEventListener("resize", fitChatInput); // keyboard opens or closes
+  // Rotating the phone or coming back to this tab changes the width, and so the number of lines
+  let width = 0;
+  new ResizeObserver(() => {
+    if (input.offsetWidth === width) return;
+    width = input.offsetWidth;
+    fitChatInput();
+  }).observe(input);
+}
+
+function fillPrompt(text) {
+  setChatText(text);
+  document.getElementById("chatInput").focus();
 }
 
 function handleChatKey(e) {
@@ -1930,7 +1968,7 @@ async function sendChat(overrideMsg = null, overrideSpeaker = null, overrideWhis
   const turnMeta = isWhisper ? { visibility: "whisper", visible_to: [speaker] } : null;
   const btn = document.getElementById("btnSend");
 
-  if (overrideMsg === null) input.value = "";
+  if (overrideMsg === null) setChatText("");
   const userCard = appendMessage("user", `[${speaker}]: ${msg}`, [], "", null, null, turnMeta);
   localTurnInFlight = true;
   btn.disabled = true;
@@ -1994,7 +2032,7 @@ async function sendChat(overrideMsg = null, overrideSpeaker = null, overrideWhis
     thinking.remove();
     if (e.status === 409 || e.status === 423) {
       userCard.remove();
-      if (overrideMsg === null) input.value = msg;
+      if (overrideMsg === null) setChatText(msg);
     }
     if (sendRolls) {
       userCard.remove();
@@ -2055,7 +2093,7 @@ async function undoLastTurn(reroll = false) {
       await sendChat(parsed.text, parsed.speaker, wasWhisper);
     } else {
       if (parsed && parsed.text) {
-        document.getElementById("chatInput").value = parsed.text;
+        setChatText(parsed.text);
         if (wasWhisper && parsed.speaker === getActiveSpeaker()) toggleWhisperMode(true);
         document.getElementById("chatInput").focus();
       }
@@ -2188,7 +2226,7 @@ function rollDigitalDice() {
 function insertDiceRoll() {
   if (!diceState.lastFormatted) rollDigitalDice();
   const input = document.getElementById("chatInput");
-  input.value = (input.value.trim() ? `${input.value.trim()} ` : "") + diceState.lastFormatted;
+  setChatText((input.value.trim() ? `${input.value.trim()} ` : "") + diceState.lastFormatted);
   closeDiceTray();
   switchView("chat");
   input.focus();
@@ -7334,6 +7372,7 @@ async function submitRemoveLayout() {
 
 window.addEventListener("DOMContentLoaded", () => {
   if (tvMode) startTv();
+  setupChatInput();
   updateCoachUi();
   updateWhisperUi();
   updateGridToolsUi();

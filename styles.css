@@ -673,7 +673,8 @@ details.tool-log ul { margin: 6px 0 2px 16px; }
   resize: none;
   line-height: 1.35;
   min-height: 66px; /* two full lines, so the hint isn't cut off */
-  max-height: 120px;
+  max-height: 236px; /* ten lines, then it scrolls. fitChatInput() sets the height */
+  overscroll-behavior: contain;
 }
 .composer-row.whisper-mode textarea {
   border-color: var(--whisper);

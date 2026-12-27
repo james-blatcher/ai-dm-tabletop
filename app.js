@@ -442,6 +442,7 @@ function updateCoopBusyBanner(isBusy, busyBy) {
   if (sendBtn && !localTurnInFlight) {
     sendBtn.disabled = remoteDmBusy;
   }
+  renderRollBar();
 }
 
 function restartSyncLoop() {
@@ -2038,6 +2039,8 @@ async function sendChat(overrideMsg = null, overrideSpeaker = null, overrideWhis
   if (overrideMsg === null) setChatText("");
   const userCard = appendMessage("user", `[${speaker}]: ${msg}`, [], "", null, null, turnMeta);
   localTurnInFlight = true;
+  rollsOnTheirWay = isWhisper ? "whisper" : "public";
+  renderRollBar();
   btn.disabled = true;
   btn.textContent = "...";
   setSyncDot("busy", "DM thinking...");
@@ -2073,6 +2076,7 @@ async function sendChat(overrideMsg = null, overrideSpeaker = null, overrideWhis
     if (data.state?.campaign?.sync_version) {
       lastSyncVersion = Number(data.state.campaign.sync_version);
     }
+    rollsOnTheirWay = "";
     helperMessageSent(speaker, msg); // before the new state, while it's still the turn they acted on
     if (data.state) applyState(data.state);
 
@@ -2113,6 +2117,8 @@ async function sendChat(overrideMsg = null, overrideSpeaker = null, overrideWhis
     setSyncDot("live", "Live Co-Op Sync active");
   } finally {
     localTurnInFlight = false;
+    rollsOnTheirWay = "";
+    renderRollBar(); // if it failed, the results are still here to send
     btn.disabled = remoteDmBusy;
     updateWhisperUi();
     _runPendingSync();
@@ -4594,6 +4600,7 @@ function submitConcentrationSave() {
 
 let laterRolls = new Set(); // ones this player has closed or already answered. Anything else still waiting keeps asking.
 let rollsToSend = null; // { speaker, whisper } when this device has results to send as soon as the DM is free
+let rollsOnTheirWay = ""; // "public" or "whisper" while a message is with the DM, because it takes the results that are in with it
 
 function askForRolls() {
   maybeAskConcentrationSave();
@@ -4694,12 +4701,14 @@ async function settleRoll(tail, body) {
 function sendRollResults(whisper) {
   rollsToSend = { speaker: getActiveSpeaker(), whisper };
   sendRollsWhenFree();
+  renderRollBar();
 }
 
 function sendRollsWhenFree() {
   if (!rollsToSend || remoteDmBusy || localTurnInFlight) return;
   const { speaker, whisper } = rollsToSend;
   rollsToSend = null;
+  renderRollBar();
   const ready = (currentState?.roll_requests || []).some(r => r.status === "ready" && (r.visible_to.length > 0) === whisper);
   if (ready && speaker === getActiveSpeaker()) sendChat("🎲 Sending the dice results...", speaker, whisper, true);
 }
@@ -4712,7 +4721,9 @@ function renderRollBar() {
   // A hero you're allowed to play, but aren't speaking as. Their player may be here, so it's offered without a pop-up.
   const spare = theirs.filter(r => canPlay(r.char_id) && heroControl(findChar(r.char_id)) !== "other");
   const others = [...new Set(theirs.map(r => r.char_name))];
-  const ready = secret => (currentState?.roll_requests || []).filter(r => r.status === "ready" && (r.visible_to.length > 0) === secret).length;
+  // Gone from the bar as soon as they're sent, or waiting their turn to be. If sending fails, they come back.
+  const going = secret => remoteDmBusy || rollsOnTheirWay === (secret ? "whisper" : "public") || rollsToSend?.whisper === secret;
+  const ready = secret => going(secret) ? 0 : (currentState?.roll_requests || []).filter(r => r.status === "ready" && (r.visible_to.length > 0) === secret).length;
   const send = (n, secret) => n ? `<button class="${secret ? "whisper-active" : "primary"}" onclick="sendRollResults(${secret})">${secret ? "🤫 " : ""}Send ${n} dice result${n === 1 ? "" : "s"} to the DM</button>` : "";
   bar.innerHTML = mine.map(r => `
     <button class="${r.visible_to.length ? "whisper-active" : "gold"}" data-roll="${escapeHtml(r.roll_id)}" onclick="openRoll(this.dataset.roll)">🎲 ${escapeHtml(r.char_name)}: ${escapeHtml(r.label)}, ${rollDiceText(r)}</button>`).join("")

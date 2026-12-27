@@ -11,6 +11,7 @@ const EXTRACT = {
   sectionPages: 25,         // the size of the parts the first book was indexed in
   sectionBytes: 27_000_000, // the server takes up to 28 MB
   findPages: 8,             // looked through together, with one more to see across the fold
+  secondPages: 3,           // the same, for pages being redone or looked at a second time
   thumbSide: 1100,
   pictureSide: 2400,
   canvasPixels: 16_000_000, // iPhones draw nothing on a canvas bigger than this
@@ -260,7 +261,7 @@ function startExtraction() {
   const again = !many && document.getElementById("exAgain").checked;
   runQueue(books.map(b => ({
     bookId: b.bookId, title: b.title, files: b.files, want: { ...want }, pages, again, state: "waiting", stage: "Opening the book", done: 0, total: 0,
-    counts: { text: 0, maps: 0, people: 0 }, problems: [], savedNow: new Set(), looked: new Set(), noCopy: new Set(), stop: false
+    counts: { text: 0, maps: 0, people: 0 }, problems: [], savedNow: new Set(), looked: new Set(), noCopy: new Set(), gaps: new Map(), stop: false
   })));
 }
 
@@ -278,6 +279,7 @@ function gotFrom({ counts }) {
 function bookResult(job, many) {
   const { problems } = job;
   const got = gotFrom(job);
+  const gaps = [...job.gaps.values()].flat();
   const heading = job.state === "waiting" ? "Not started" : job.state === "stopped" ? "Stopped" : job.failed ? "It stopped early" : problems.length ? "Finished, with some missing" : "Finished";
   return `
     <div role="status"><strong>${many ? `${escapeHtml(job.title)}: ${heading.toLowerCase()}` : heading}</strong></div>
@@ -285,6 +287,7 @@ function bookResult(job, many) {
     <div>${got ? `Saved this time: ${got}.` : "Nothing new was saved."}${job.skipped ? ` ${plural(job.skipped, "picture")} had been saved before.` : ""}</div>
     ${!many && !got && job.skipped ? `<div class="popup-warning">No pages were chosen to redo, so the saved pictures were left as they were. To replace some, press Do another and fill in "Redo only these pages".</div>` : ""}
     ${problems.length ? `<div class="popup-warning">${plural(problems.length, "part")} couldn't be saved.<br />${problems.slice(0, 5).map(escapeHtml).join("<br />")}</div>` : ""}
+    ${gaps.length ? `<div class="popup-warning">Going by the numbers printed in the book, ${gaps.length === 1 ? "this map wasn't" : "these maps weren't"} found: ${gaps.map(escapeHtml).join(", ")}. If you can see one in the PDF, put its page in "Redo only these pages".</div>` : ""}
     ${job.noCopy.size ? `<div class="popup-note">${plural(job.noCopy.size, "map")} couldn't be cleaned of the DM's secrets, so ${job.noCopy.size === 1 ? "it stays" : "they stay"} hidden from players.</div>` : ""}
     <div class="popup-note">Put the PDF in this Google Drive folder if it isn't there already, and make the folder if you can't see it: <strong>${escapeHtml(bookFolder(job.bookId))}</strong></div>`;
 }
@@ -621,6 +624,22 @@ async function cutPicture(pdf, n, found, right) {
   return canvasToJpeg(out, 0.86);
 }
 
+// Printed map numbers that were passed over, such as 3.2 when 3.1 and 3.3 were found, with the pages each should be between
+function mapGaps(found, pages, first) {
+  const chapters = {};
+  for (const n of pages) {
+    for (const f of found[n] || []) {
+      const m = isBookMap(f.kind) && /^map\s+(\w+)\.(\d+)/i.exec(f.name);
+      if (m) (chapters[m[1].toUpperCase()] ||= {})[Number(m[2])] ??= first + n - 1;
+    }
+  }
+  return Object.entries(chapters).flatMap(([chapter, at]) => {
+    const numbers = Object.keys(at).map(Number); // in order, because they're whole numbers
+    return numbers.slice(1).flatMap((next, i) => Array.from({ length: Math.min(20, next - numbers[i] - 1) }, (_, j) =>
+      `${chapter}.${numbers[i] + j + 1} (between pages ${at[numbers[i]]} and ${at[next]})`));
+  });
+}
+
 async function extractPictures(job, file, pdf, first, saved) {
   // What was found is kept on this device, so carrying on doesn't pay the AI to look again
   const store = `aidm_extract_${job.bookId}_${file.name}_${file.size}`;
@@ -630,25 +649,34 @@ async function extractPictures(job, file, pdf, first, saved) {
   }
   const all = Array.from({ length: pdf.numPages }, (_, i) => i + 1);
   const wanted = job.pages.length ? all.filter(n => job.pages.includes(first + n - 1)) : all;
-  const look = wanted.filter(n => job.pages.length ? !job.looked.has(store + n) : !found[n]);
-  const batches = [];
-  for (let i = 0; i < look.length;) {
-    const batch = [look[i++]];
-    while (i < look.length && batch.length < EXTRACT.findPages && look[i] === batch.at(-1) + 1) batch.push(look[i++]);
-    batches.push(batch);
-  }
-  extractStep(job, "Looking for pictures", 0, batches.length);
-  await extractEach(job, batches, b => `Looking through pages ${first + b[0] - 1} to ${first + b.at(-1) - 1}`, async batch => {
-    const peek = batch.at(-1) < pdf.numPages;
-    const pages = [];
-    for (const n of peek ? [...batch, batch.at(-1) + 1] : batch) {
-      pages.push({ page: n, image: canvasToJpeg(await drawPage(pdf, n, EXTRACT.thumbSide), 0.72) });
+  const lookAt = async (stage, list, size, seen) => {
+    const batches = [];
+    for (let i = 0; i < list.length;) {
+      const batch = [list[i++]];
+      while (i < list.length && batch.length < size && list[i] === batch.at(-1) + 1) batch.push(list[i++]);
+      batches.push(batch);
     }
-    const res = await extractTry(job, () => apiFetch("/books/find-pictures", "POST", { pages, last_is_peek: peek }));
-    batch.forEach(n => { found[n] = []; job.looked.add(store + n); });
-    res.pictures.forEach(p => found[p.page].push(p));
-    try { localStorage.setItem(store, JSON.stringify(found)); } catch { /* it only saves time later */ }
-  });
+    extractStep(job, stage, 0, batches.length);
+    await extractEach(job, batches, b => `Looking through pages ${first + b[0] - 1} to ${first + b.at(-1) - 1}`, async batch => {
+      const peek = batch.at(-1) < pdf.numPages;
+      const pages = [];
+      for (const n of peek ? [...batch, batch.at(-1) + 1] : batch) {
+        pages.push({ page: n, image: canvasToJpeg(await drawPage(pdf, n, EXTRACT.thumbSide), 0.72) });
+      }
+      const res = await extractTry(job, () => apiFetch("/books/find-pictures", "POST", { pages, last_is_peek: peek }));
+      batch.forEach(n => { found[n] = []; seen(n); });
+      res.pictures.forEach(p => found[p.page].push(p));
+      try { localStorage.setItem(store, JSON.stringify(found)); } catch { /* it only saves time later */ }
+    });
+  };
+  await lookAt("Looking for pictures", wanted.filter(n => job.pages.length ? !job.looked.has(store + n) : !found[n]),
+    job.pages.length ? EXTRACT.secondPages : EXTRACT.findPages, n => job.looked.add(store + n));
+  // The AI sometimes finds nothing in a whole batch that has maps in it, so empty pages get one more look in smaller groups
+  if (!job.pages.length) {
+    const twice = found.twice ||= {};
+    await lookAt("Looking again at pages where nothing was found", wanted.filter(n => found[n] && !found[n].length && !twice[n]), EXTRACT.secondPages, n => { twice[n] = 1; });
+    if (job.want.maps) job.gaps.set(file, mapGaps(found, wanted, first));
+  }
 
   const todo = [];
   for (const n of wanted) {

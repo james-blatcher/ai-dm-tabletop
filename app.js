@@ -246,6 +246,7 @@ function toggleWhisperMode(forceState = null) {
 function onSpeakerChange() {
   const speaker = document.getElementById("speakerSelect").value || "Party";
   localStorage.setItem(_speakerStorageKey(), speaker);
+  rememberOwnSpeaker(speaker);
   // An unsent whisper mustn't be left behind as an ordinary message
   if (whisperMode) setChatText("");
   whisperMode = false;
@@ -271,6 +272,7 @@ function onSpeakerChange() {
     currentState.roll_requests = (currentState.roll_requests || []).filter(r => !r.visible_to.length);
     renderRollBar();
     renderHelperBar();
+    renderControlBar();
     renderLetters(currentState.letters);
     renderOpenOffers(currentState.offers);
     renderLore(currentState);
@@ -1047,7 +1049,7 @@ function applyState(state) {
   const sel = document.getElementById("speakerSelect");
   const savedSpeaker = getActiveSpeaker();
   sel.innerHTML = `<option value="Party">Party</option>` +
-    (state.characters || []).filter(c => canPlay(c.char_id)).map(c => `<option value="${escapeHtml(c.name)}">${escapeHtml(c.name)}</option>`).join("");
+    (state.characters || []).filter(c => canPlay(c.char_id)).map(c => `<option value="${escapeHtml(c.name)}">${escapeHtml(c.name)}${escapeHtml(controlMark(c))}</option>`).join("");
   if ([...sel.options].some(o => o.value === savedSpeaker)) {
     sel.value = savedSpeaker;
   } else {
@@ -1083,6 +1085,7 @@ function applyState(state) {
   refreshStage18(state);
   refreshStage19(state);
   refreshHelper();
+  renderControlBar();
 }
 
 // The health of anyone in a fight, by their token or turn order id. Heroes, bosses and vehicles keep their own record.
@@ -1127,8 +1130,9 @@ function renderCombatBar(combat) {
     const kindCls = c.kind === "enemy" ? "kind-enemy" : "kind-player";
     const health = inFog.has(c.id) ? null : healthOf(c.id);
     const hpStr = health ? ` (${health.hp}/${health.max})` : "";
+    const mark = controlMark(findChar(c.id) || findHeroByName(c.name) || {});
     return `<div class="init-chip ${kindCls} ${activeCls}${health?.hp === 0 ? " down" : ""}">
-      <span>${idx === activeIdx ? "▶ " : ""}<strong>${c.initiative}</strong> ${escapeHtml(c.name)}${hpStr}</span>${health ? healthBarHtml(health) : ""}</div>`;
+      <span>${idx === activeIdx ? "▶ " : ""}<strong>${c.initiative}</strong> ${escapeHtml(c.name + mark)}${hpStr}</span>${health ? healthBarHtml(health) : ""}</div>`;
   }).join("");
 
   bar.innerHTML = `
@@ -1997,6 +2001,10 @@ async function sendChat(overrideMsg = null, overrideSpeaker = null, overrideWhis
   const msg = (overrideMsg !== null ? overrideMsg : input.value).trim();
   if (!msg) return;
   const speaker = overrideSpeaker || getActiveSpeaker();
+  const spokenAs = findHeroByName(speaker);
+  if (!sendRolls && heroControl(spokenAs) === "other") {
+    return askToTake(spokenAs, () => sendChat(overrideMsg, overrideSpeaker, overrideWhisper));
+  }
   const isWhisper = overrideWhisper !== null ? overrideWhisper : whisperMode;
   const turnMeta = isWhisper ? { visibility: "whisper", visible_to: [speaker] } : null;
   const btn = document.getElementById("btnSend");
@@ -3124,6 +3132,7 @@ function renderParty(chars) {
         <div class="hp-bar-wrap"><div class="hp-bar-fill ${hpClass}" style="width:${pct}%"></div></div>
         ${slots ? `<div class="row-wrap">${slots}</div>` : ""}
         ${conds ? `<div class="row-wrap">${conds}</div>` : ""}
+        ${c.ai_played ? `<div class="row-wrap">${controlBadge(c)}</div>` : ""}
         <div class="row-wrap" onclick="event.stopPropagation()">
           ${canPlay(c.char_id) ? `
           <button class="sm" onclick="nudgeChar('${escapeHtml(c.char_id)}', {hp_delta:-5})">-5 HP</button>
@@ -3133,6 +3142,7 @@ function renderParty(chars) {
           <button class="sm" onclick="openShortRest('${escapeHtml(c.char_id)}')">Short Rest</button>
           <button class="sm gold" onclick="takeLongRest('${escapeHtml(c.char_id)}')">Long Rest</button>
           ${c.level_up_available ? `<button class="sm emerald" onclick="openLevelUp('${escapeHtml(c.char_id)}')">⬆ Level Up</button>` : ""}` : ""}
+          ${controlButtons(c)}
           <button class="sm" onclick="openCharacterSheet('${escapeHtml(c.char_id)}')">Full Sheet →</button>
         </div>
       </div>
@@ -3232,7 +3242,9 @@ function renderFullSheet(c) {
           <button class="sm" onclick="openShortRest('${escapeHtml(c.char_id)}')">🔥 Short Rest</button>
           <button class="sm" onclick="takeLongRest('${escapeHtml(c.char_id)}')">⛺ Long Rest</button>
           ${(c.level || 1) < 20 ? `<button class="sm ${c.level_up_available ? "emerald" : ""}" onclick="openLevelUp('${escapeHtml(c.char_id)}')">⬆ Level Up</button>` : ""}
+          ${controlButtons(c)}
         </div>
+        ${c.ai_played ? `<div class="row-wrap" style="margin-top:8px;">${controlBadge(c)}</div>` : ""}
       </div>
     </div>
 
@@ -3315,6 +3327,8 @@ function renderFullSheet(c) {
         ${c.flaws ? `<div style="font-size:0.82rem;"><strong>Flaws:</strong> ${escapeHtml(c.flaws)}</div>` : ""}
       </div>
     </div>
+
+    ${styleHtml(c)}
 
     <div class="row-wrap sheet-housekeeping admin-only">
       <button class="sm" data-char="${escapeHtml(c.char_id)}" onclick="openResetCharacter(this.dataset.char)">♻ Reset Character</button>
@@ -4492,9 +4506,8 @@ async function sendConcentration(charId, body) {
 // Pops up on the device playing that character, or on a shared device set to "Party"
 function maybeAskConcentrationSave() {
   if (tvMode || tablePopup) return;
-  const speaker = getActiveSpeaker();
   for (const c of currentState?.characters || []) {
-    if (!canPlay(c.char_id) || (speaker !== "Party" && speaker !== c.name)) continue;
+    if (!rollsAreMine(c.char_id, c.name)) continue;
     const check = (c.concentration_checks || []).find(k => !seenConcentrationChecks.has(k.check_id));
     if (check) return openConcentrationSave(c.char_id, check.check_id);
   }
@@ -4562,8 +4575,7 @@ function waitingRolls() {
 
 // A shared device set to "Party" rolls for everyone
 function myRolls() {
-  const speaker = getActiveSpeaker();
-  return waitingRolls().filter(r => canPlay(r.char_id) && (speaker === "Party" || sameName(r.char_name, speaker)));
+  return waitingRolls().filter(r => rollsAreMine(r.char_id, r.char_name));
 }
 
 function rollDiceText(r) {

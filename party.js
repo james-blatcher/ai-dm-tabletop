@@ -51,19 +51,17 @@ function renderControlBar() {
   if (how === "other") line(`🎭 ${escapeHtml(speaker.controlled_by.name)} is playing <strong>${escapeHtml(speaker.name)}</strong>.`, button("Take over", "takeOver", speaker));
   (currentState.characters || []).filter(c => heroControl(c) === "me").forEach(c =>
     line(`🎭 You're playing <strong>${escapeHtml(c.name)}</strong>${c === speaker ? "" : " too"}.`, button("Hand back to the AI", "handBack", c, "gold")));
-
-  const waiting = dmPlaysNow();
-  if (waiting) line(`🤖 It's <strong>${escapeHtml(waiting.name)}</strong>'s turn.`, `<button class="xs gold" onclick="letDmPlay()">▶ Play it</button>`);
   bar.innerHTML = lines.join("");
 }
 
-// The creature or hero in the turn order that's waiting for the DM to play it. Only when the party has heroes the AI plays.
+// The monster, or hero the AI plays, whose turn it is. Null when it's a person's turn.
 function dmPlaysNow() {
   const combat = currentState?.combat;
   const list = combat?.active ? combat.combatants || [] : [];
   const now = list[Number(combat?.turn_index) || 0];
-  if (!now || currentState.campaign?.archived || !currentState.characters.some(c => c.ai_played)) return null;
+  if (!now || currentState.campaign?.archived) return null;
   const hero = findChar(now.id) || findHeroByName(now.name);
+  if (!hero && ["player", "pc", "hero", "character"].includes(String(now.kind).toLowerCase())) return null;
   return !hero || heroControl(hero) === "ai" ? now : null;
 }
 

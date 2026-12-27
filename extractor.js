@@ -20,6 +20,9 @@ const EXTRACT = {
 let extraction = null; // the job that's running, or the last one: { bookId, title, stage, done, total, log, running, stop }
 
 const bookPath = (bookId, tail = "") => `/books/${encodeURIComponent(bookId)}${tail}`;
+const newBookId = title => title.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 60).replace(/^_|_$/g, "");
+// The server's maps_engine.py saves each book's pictures here. The PDF is too big for the app to save, so someone puts it there.
+const bookFolder = bookId => `AI_DM_Vault/Adventure_Books/${bookId}`;
 const isBookMap = kind => kind !== "character" && kind !== "item";
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
@@ -38,13 +41,14 @@ function openExtractor() {
     </div>
     <div class="field" id="exNewRow" style="display:none;">
       <label for="exTitle">The new book's name</label>
-      <input id="exTitle" autocomplete="off" placeholder="e.g. Curse of Strahd" />
+      <input id="exTitle" autocomplete="off" placeholder="e.g. Curse of Strahd" oninput="showBookFolder()" />
     </div>
     <div id="exStatus" class="popup-note" role="status"></div>
     <div class="field">
       <label for="exFiles">The book's PDF, from this device</label>
       <input id="exFiles" type="file" accept="application/pdf,image/jpeg,image/png" multiple />
       <div class="popup-small">If it's in Google Drive, open it there and download it first. You can also choose map pictures (JPG or PNG).</div>
+      <div class="popup-small" id="exFolder"></div>
     </div>
     <div class="popup-section">
       <h4>What to take out of it</h4>
@@ -67,6 +71,12 @@ function openExtractor() {
   fillBookSelect(document.getElementById("exBook"), mine, "+ A new book").then(() => {
     if (tablePopup === popup) checkExtractBook();
   });
+}
+
+function showBookFolder() {
+  const bookId = document.getElementById("exBook").value || newBookId(fieldValue("exTitle"));
+  document.getElementById("exFolder").innerHTML = bookId
+    ? `The PDF itself isn't saved for you, because it's too big to send. To keep it with the book, put it in this Google Drive folder: <strong>${escapeHtml(bookFolder(bookId))}</strong>` : "";
 }
 
 // The button says what it's about to do, so a missed box shows before it's pressed
@@ -96,6 +106,7 @@ async function checkExtractBook() {
   document.getElementById("exPages").value = "";
   document.getElementById("exAgain").checked = false;
   labelExtractStart();
+  showBookFolder();
   if (!bookId) return;
   note.textContent = "Checking what's already done...";
   try {
@@ -133,7 +144,7 @@ function startExtraction() {
   if (sel.disabled) return;
   const files = [...document.getElementById("exFiles").files];
   const title = sel.value ? sel.selectedOptions[0].textContent : fieldValue("exTitle").trim();
-  const bookId = sel.value || title.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 60);
+  const bookId = sel.value || newBookId(title);
   const pages = parsePages(fieldValue("exPages"));
   const want = { text: document.getElementById("exText").checked, maps: document.getElementById("exMaps").checked, people: document.getElementById("exPeople").checked };
   if (!bookId) return showToast("Give the new book a name first.");
@@ -170,6 +181,7 @@ function renderExtraction() {
     ${!got && job.skipped ? `<div class="popup-warning">No pages were chosen to redo, so the saved pictures were left as they were. To replace some, press Do another and fill in "Redo only these pages".</div>` : ""}
     ${problems.length ? `<div class="popup-warning">${plural(problems.length, "part")} couldn't be saved. Start it again to retry just those.<br />${problems.slice(0, 5).map(escapeHtml).join("<br />")}</div>` : ""}
     <div class="popup-note">The DM uses all of this from now on. Maps stay hidden until your party reaches them. For a new campaign, choose <strong>${escapeHtml(job.title)}</strong> as its adventure book.</div>
+    <div class="popup-note">The PDF itself wasn't saved. If it isn't there already, put it in this Google Drive folder, and make the folder if you can't see it: <strong>${escapeHtml(bookFolder(job.bookId))}</strong></div>
     <button class="gold" onclick="openExtractor()">${job.failed || job.stop || problems.length ? "Start again" : "Do another"}</button>
     <button onclick="closeTablePopup()">Close</button>
   `);

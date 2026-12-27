@@ -123,6 +123,11 @@ function helperBarHtml(fight) {
       <span aria-hidden="true">${used[step] ? "✓" : icon}</span>${label}</button>`;
   };
   if (Number(me.hp) <= 0) {
+    const { successes = 0, failures = 0 } = me.death_saves || {};
+    if (Math.max(successes, failures) >= 3) {
+      return line(`${myTurn ? "" : `${turnNow} `}<strong>${escapeHtml(me.name)} is ${failures >= 3 ? "dead" : "stable"}.</strong> ${failures >= 3 ? "Only magic can bring them back." : "No more death saves. Any healing wakes you up."}`)
+        + (myTurn ? `<div class="helper-line"><button class="xs" onclick="nextCombatTurn()">End my turn →</button></div>` : "");
+    }
     return line(myTurn
       ? `<strong>${escapeHtml(me.name)} is down.</strong> If you aren't stable, roll a death save: 1x D20, and 10 or more is a success. Any healing wakes you up.`
       : `${turnNow} ${escapeHtml(me.name)} is down. Any healing wakes you up.`)

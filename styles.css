@@ -1405,6 +1405,12 @@ details.tool-log ul { margin: 6px 0 2px 16px; }
   font-size: 0.76rem;
 }
 
+.death-row { display: flex; align-items: center; gap: 8px; font-size: 0.86rem; }
+.death-row span { width: 82px; }
+.death-pip { width: 34px; height: 34px; min-width: 34px; min-height: 34px; padding: 0; border-radius: 50%; border: 2px solid var(--muted); background: transparent; }
+.death-pip.good.on { background: #2f9e6e; border-color: #2f9e6e; }
+.death-pip.bad.on { background: #c0392b; border-color: #c0392b; }
+
 .field { display: flex; flex-direction: column; gap: 4px; }
 .field-stack:not([hidden]) { display: flex; flex-direction: column; gap: 12px; }
 .field label { font-size: 0.78rem; color: var(--muted); font-weight: 600; }

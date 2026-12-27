@@ -1199,6 +1199,21 @@ async function endCombatNow() {
   }
 }
 
+// A portrait that doesn't load is tried again after 5 seconds, then less and less often
+const portraitTries = {};
+
+function retryPortrait(name, fileIds, id, key, again) {
+  const campaignId = config.campaignId;
+  const tries = portraitTries[name] || 0;
+  portraitTries[name] = tries + 1;
+  setTimeout(() => {
+    // Someone may have painted a new one meanwhile, or opened another campaign
+    if (config.campaignId !== campaignId || fileIds()[id] !== key) return;
+    delete fileIds()[id];
+    if (currentState) again();
+  }, Math.min(5000 * 3 ** tries, 300000));
+}
+
 async function warmPortraits(chars) {
   let updated = false;
   await Promise.all(chars.map(async c => {
@@ -1212,10 +1227,14 @@ async function warmPortraits(chars) {
     portraitFileIdCache[c.char_id] = key;
     try {
       const res = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/characters/${encodeURIComponent(c.char_id)}/portrait`);
-      portraitCache[c.char_id] = res.has_portrait ? res.image_data_url : null;
-      if (res.has_portrait) updated = true;
+      if (!res.has_portrait) throw new Error("Google Drive didn't send it");
+      portraitCache[c.char_id] = res.image_data_url;
+      delete portraitTries[`hero:${c.char_id}`];
+      updated = true;
     } catch {
+      if (portraitFileIdCache[c.char_id] !== key) return;
       portraitCache[c.char_id] = null;
+      retryPortrait(`hero:${c.char_id}`, () => portraitFileIdCache, c.char_id, key, () => warmPortraits(currentState.characters || []));
     }
   }));
   if (updated && currentState) {
@@ -1246,16 +1265,18 @@ async function warmNpcPortraits(npcs) {
     try {
       const res = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/npcs/${encodeURIComponent(id)}/portrait${viewerQuery()}`);
       if (viewer !== getActiveSpeaker()) return;
-      npcPortraitCache[id] = res.has_portrait ? res.image_data_url : null;
-      if (res.has_portrait) {
-        updated = true;
-        document.querySelectorAll(`[data-npc-thumb="${id}"]`).forEach(el => {
-          el.classList.remove("shimmer-box");
-          el.innerHTML = `<img src="${res.image_data_url}" alt="${escapeHtml(n.name)}" data-title="${escapeHtml(n.name)}" data-filename="npc_${escapeHtml(id)}.png" onclick="openLightboxFromImg(this)" />`;
-        });
-      }
+      if (!res.has_portrait) throw new Error("Google Drive didn't send it");
+      npcPortraitCache[id] = res.image_data_url;
+      delete portraitTries[`npc:${id}`];
+      updated = true;
+      document.querySelectorAll(`[data-npc-thumb="${id}"]`).forEach(el => {
+        el.classList.remove("shimmer-box");
+        el.innerHTML = `<img src="${res.image_data_url}" alt="${escapeHtml(n.name)}" data-title="${escapeHtml(n.name)}" data-filename="npc_${escapeHtml(id)}.png" onclick="openLightboxFromImg(this)" />`;
+      });
     } catch {
+      if (viewer !== getActiveSpeaker() || npcPortraitFileIdCache[id] !== key) return;
       npcPortraitCache[id] = null;
+      retryPortrait(`npc:${id}`, () => npcPortraitFileIdCache, id, key, () => warmNpcPortraits(currentState.npcs || []));
     }
   }));
   if (updated && currentState) {
@@ -2245,8 +2266,8 @@ function _parseSpeakerMessage(raw) {
 async function undoLastTurn(reroll = false) {
   stopSpeech();
   const promptText = reroll
-    ? "Undo the last DM reply and regenerate a fresh response for your last action?"
-    : "Undo the last player message and DM reply from the session log?";
+    ? "Take back the DM's last reply and ask for a new one? Everything it changed goes back first, such as HP, gold and spell slots."
+    : "Take back the last message and the DM's reply? Everything the DM changed goes back too, such as HP, gold and spell slots.";
   if (!confirm(promptText)) return;
 
   try {
@@ -2274,7 +2295,9 @@ async function undoLastTurn(reroll = false) {
         if (wasWhisper && parsed.speaker === getActiveSpeaker()) toggleWhisperMode(true);
         document.getElementById("chatInput").focus();
       }
-      showToast("Last turn undone — your text is back in the input box.", 4500);
+      showToast(res.put_back
+        ? "Undone, and everything the DM changed is back as it was. Your words are in the box."
+        : "Undone, and your words are in the box. That turn was too old or too big to put HP, gold and spell slots back, so check them on the Party tab.", res.put_back ? 4500 : 9000);
     }
   } catch (e) {
     showToast(`Undo failed: ${e.message}`, 4500);
@@ -3266,6 +3289,7 @@ function renderParty(chars) {
         <div class="hp-bar-wrap"><div class="hp-bar-fill ${hpClass}" style="width:${pct}%"></div></div>
         ${slots ? `<div class="row-wrap">${slots}</div>` : ""}
         ${conds ? `<div class="row-wrap">${conds}</div>` : ""}
+        ${c.hp <= 0 ? `<div class="row-wrap"><span class="badge cond">${escapeHtml(deathText(c))}</span></div>` : ""}
         ${c.ai_played ? `<div class="row-wrap">${controlBadge(c)}</div>` : ""}
         <div class="row-wrap" onclick="event.stopPropagation()">
           ${canPlay(c.char_id) ? `
@@ -3282,6 +3306,32 @@ function renderParty(chars) {
       </div>
     `;
   }).join("");
+}
+
+/* Death saves. The server counts them, and only keeps them at 0 HP. */
+
+function deathText(c) {
+  const { successes = 0, failures = 0 } = c.death_saves || {};
+  if (failures >= 3) return "Dead";
+  if (successes >= 3) return "Stable at 0 HP";
+  return `Dying: ${successes} of 3 saves made, ${failures} failed`;
+}
+
+function deathSavesHtml(c) {
+  if (c.hp > 0) return "";
+  const row = (key, label, cls) => {
+    const n = c.death_saves?.[key] || 0;
+    return `<div class="death-row"><span>${label}</span>${[1, 2, 3].map(i => `
+      <button class="death-pip ${cls}${i <= n ? " on" : ""}" ${canPlay(c.char_id) ? "" : "disabled"} data-char="${escapeHtml(c.char_id)}"
+        onclick="nudgeChar(this.dataset.char, { death_${key}: ${i === n ? i - 1 : i} })" aria-label="${label}: ${i} of 3" aria-pressed="${i <= n}"></button>`).join("")}</div>`;
+  };
+  return `
+    <div class="sheet-section death-saves">
+      <h4>Death saves: ${escapeHtml(deathText(c))}</h4>
+      ${row("successes", "Successes", "good")}
+      ${row("failures", "Failures", "bad")}
+      <div class="meta-line" style="white-space:normal;">The app counts these from your rolls, and from any damage at 0 HP. Tap a circle to put it right. Any healing clears them.</div>
+    </div>`;
 }
 
 function openCharacterSheet(charId) {
@@ -3399,6 +3449,8 @@ function renderFullSheet(c) {
         <button class="sm" onclick="promptAddItem('${escapeHtml(c.char_id)}')">+ Item</button>
       </div>
     </div>
+
+    ${deathSavesHtml(c)}
 
     <div class="stat-strip">
       <div class="stat-box"><div class="lbl">HP</div><div class="val">${c.hp}/${c.max_hp}</div>${c.temp_hp ? `<div class="sub">+${c.temp_hp} temp</div>` : ""}</div>

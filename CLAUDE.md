@@ -48,6 +48,9 @@ Never open or repeat any file there that holds a password or key.
 - `heroControl(c)` says who is playing a hero: "" (a player), "ai", "me" or "other". Use `rollsAreMine` before opening a roll or save, so nobody gets the pop-ups of a hero someone else has taken over. Messages sent for the table, not for a hero, must go as `Party`, or they'd take a hero over.
 - While a message waits for its answer, Send is Stop (`pressSend`, `stopDm`). A 410 means it was stopped, and `giveWordsBack` puts the words in the box. Pass `keepWords` to `sendChat` for anything a person typed. A whisper only goes back to the hero who wrote it.
 - The words on the DM's waiting line come from the server (`dm_step`), which decides what may be shown. Don't make steps up here. `shimmerHtml` is for waits on the AI with no known length; use a real progress bar when the number of steps is known.
+- Undo's reply has `put_back`: false means only the messages went, so the toast must say to check HP, gold and slots.
+- Death saves only show at 0 HP. The server counts them, and tapping a circle sends `death_successes` or `death_failures`.
+- A portrait that doesn't load is tried again by `retryPortrait`, less and less often.
 - The level-up page's dropdowns come from `choices` in the server's level-up plan. Don't list spells or features in this repository.
 - A character sheet PDF is sent whole to the server's `read-pdf` route, which saves nothing. `openImportedCharacter` puts the answer in the manual form for the player to check and save.
 - Players' own portraits are made smaller by `shrinkPicture`, then sent with `sendPortrait`. The session's opening is a saved message (`OPENING_ID`), drawn by `appendOpening`.

@@ -445,6 +445,7 @@ function updateCoopBusyBanner(isBusy, busyBy, canStop = "") {
   if (sendBtn && !localTurnInFlight) {
     sendBtn.disabled = remoteDmBusy;
   }
+  renderRollBar();
 }
 
 function restartSyncLoop() {
@@ -2108,6 +2109,8 @@ async function sendChat(overrideMsg = null, overrideSpeaker = null, overrideWhis
   if (overrideMsg === null) setChatText("");
   const userCard = appendMessage("user", `[${speaker}]: ${msg}`, [], "", null, null, turnMeta);
   localTurnInFlight = true;
+  rollsOnTheirWay = isWhisper ? "whisper" : "public";
+  renderRollBar();
   sessionStorage.setItem(sentKey(), JSON.stringify(sent));
   showSendButton();
   const stopSoon = setTimeout(() => { myTurnId = turnId; showSendButton(); }, STOP_AFTER_MS);
@@ -2146,6 +2149,7 @@ async function sendChat(overrideMsg = null, overrideSpeaker = null, overrideWhis
     if (data.state?.campaign?.sync_version) {
       lastSyncVersion = Number(data.state.campaign.sync_version);
     }
+    rollsOnTheirWay = "";
     helperMessageSent(speaker, msg); // before the new state, while it's still the turn they acted on
     if (data.state) applyState(data.state);
 
@@ -2192,6 +2196,8 @@ async function sendChat(overrideMsg = null, overrideSpeaker = null, overrideWhis
     setSyncDot("live", "Live Co-Op Sync active");
   } finally {
     localTurnInFlight = false;
+    rollsOnTheirWay = "";
+    renderRollBar(); // if it failed or was stopped, the results are still here to send
     clearTimeout(stopSoon);
     myTurnId = stoppingTurn = "";
     showSendButton();
@@ -4271,6 +4277,13 @@ function openTablePopup(title, popup, bodyHtml) {
   document.getElementById("tablePopup").classList.add("open");
 }
 
+// The player pressed Close. A roll or save they've put off waits in the bar above the message box, and doesn't open again by itself.
+function dismissTablePopup() {
+  if (tablePopup?.kind === "roll") laterRolls.add(tablePopup.rollId);
+  if (tablePopup?.kind === "save") seenConcentrationChecks.add(tablePopup.checkId);
+  closeTablePopup();
+}
+
 function setTablePopupBody(html) {
   document.getElementById("tablePopupBody").innerHTML = html;
 }
@@ -4605,6 +4618,7 @@ function startConcentration(charId) {
 async function sendConcentration(charId, body) {
   const res = await runTableAction(() => apiFetch(charPath(charId, "/concentration"), "POST", body));
   if (!res) return;
+  if (body.check_id) seenConcentrationChecks.add(body.check_id);
   closeTablePopup();
   showToast((res.changes || []).join(" • ") || "Updated.", 4500);
 }
@@ -4624,8 +4638,7 @@ function openConcentrationSave(charId, checkId = "") {
   const checks = c?.concentration_checks || [];
   const check = checks.find(k => k.check_id === checkId) || checks[0];
   if (!check) return;
-  seenConcentrationChecks.add(check.check_id);
-  openTablePopup(`⚠ ${c.name}: keep concentrating?`, { kind: "save", charId, checkId: check.check_id }, `
+  openTablePopup(`⚠ ${c.name}: keep concentrating?`, { kind: "save", charId, checkId: check.check_id, keepOpen: true }, `
     <div class="save-dc"><span>CON save</span><strong>DC ${Number(check.dc)}</strong></div>
     <div>${escapeHtml(c.name)} took <strong>${Number(check.damage)}</strong> damage while concentrating on <strong>${escapeHtml(check.spell)}</strong>.</div>
     ${checks.length > 1 ? `<div class="popup-note">${checks.length} saves are waiting, one for each hit. If several were really the same hit, skip the extras.</div>` : ""}
@@ -4665,13 +4678,14 @@ function submitConcentrationSave() {
 
 /* ---- Rolls the DM asks for ---- */
 
-let seenRolls = new Set();
+let laterRolls = new Set(); // ones this player has closed or already answered. Anything else still waiting keeps asking.
 let rollsToSend = null; // { speaker, whisper } when this device has results to send as soon as the DM is free
+let rollsOnTheirWay = ""; // "public" or "whisper" while a message is with the DM, because it takes the results that are in with it
 
 function askForRolls() {
   maybeAskConcentrationSave();
   if (tvMode || tablePopup || currentState?.campaign?.archived) return;
-  const next = myRolls().find(r => !seenRolls.has(r.roll_id));
+  const next = myRolls().find(r => !laterRolls.has(r.roll_id));
   if (next) openRoll(next.roll_id);
 }
 
@@ -4695,9 +4709,8 @@ function rollSides(r) {
 function openRoll(rollId) {
   const r = waitingRolls().find(x => x.roll_id === rollId);
   if (!r) return showToast("That roll isn't needed any more.");
-  seenRolls.add(rollId);
   const keep = r.mode ? ` and keep the ${r.mode === "adv" ? "higher" : "lower"}` : "";
-  openTablePopup(`🎲 ${r.char_name}: ${r.label}`, { kind: "roll", rollId, roll: r }, `
+  openTablePopup(`🎲 ${r.char_name}: ${r.label}`, { kind: "roll", rollId, roll: r, keepOpen: true }, `
     ${r.visible_to.length ? `<div><span class="badge whisper">🤫 Private: only you and the DM</span></div>` : ""}
     <div class="roll-ask">Roll <strong>${rollDiceText(r)}</strong>${keep}</div>
     <div class="popup-note">Type what ${rollSides(r).length > 1 ? "each die" : "your die"} landed on, or let the app roll.${r.bonus ? ` The app will ${bonusText(r.bonus)} for you.` : ""}</div>
@@ -4758,6 +4771,7 @@ async function settleRoll(tail, body) {
   const speaker = getActiveSpeaker();
   const res = await runTableAction(() => apiFetch(
     `/campaigns/${encodeURIComponent(config.campaignId)}/rolls/${encodeURIComponent(rollId)}${tail}?viewer=${encodeURIComponent(speaker)}`, "POST", body));
+  if (res) laterRolls.add(rollId);
   if (!res || speaker !== getActiveSpeaker()) return;
   if (tablePopup?.rollId === rollId) closeTablePopup();
   if (res.waiting_for.length) return showToast(`${tail ? "Skipped." : "Saved."} Waiting for ${res.waiting_for.join(", ")} to roll.`, 4500);
@@ -4767,12 +4781,14 @@ async function settleRoll(tail, body) {
 function sendRollResults(whisper) {
   rollsToSend = { speaker: getActiveSpeaker(), whisper };
   sendRollsWhenFree();
+  renderRollBar();
 }
 
 function sendRollsWhenFree() {
   if (!rollsToSend || remoteDmBusy || localTurnInFlight) return;
   const { speaker, whisper } = rollsToSend;
   rollsToSend = null;
+  renderRollBar();
   const ready = (currentState?.roll_requests || []).some(r => r.status === "ready" && (r.visible_to.length > 0) === whisper);
   if (ready && speaker === getActiveSpeaker()) sendChat("🎲 Sending the dice results...", speaker, whisper, true);
 }
@@ -4781,12 +4797,18 @@ function renderRollBar() {
   const bar = document.getElementById("rollBar");
   if (tvMode || !bar) return;
   const mine = myRolls();
-  const others = [...new Set(waitingRolls().filter(r => !mine.includes(r)).map(r => r.char_name))];
-  const ready = secret => (currentState?.roll_requests || []).filter(r => r.status === "ready" && (r.visible_to.length > 0) === secret).length;
+  const theirs = waitingRolls().filter(r => !mine.includes(r));
+  // A hero you're allowed to play, but aren't speaking as. Their player may be here, so it's offered without a pop-up.
+  const spare = theirs.filter(r => canPlay(r.char_id) && heroControl(findChar(r.char_id)) !== "other");
+  const others = [...new Set(theirs.map(r => r.char_name))];
+  // Gone from the bar as soon as they're sent, or waiting their turn to be. If sending fails, they come back.
+  const going = secret => remoteDmBusy || rollsOnTheirWay === (secret ? "whisper" : "public") || rollsToSend?.whisper === secret;
+  const ready = secret => going(secret) ? 0 : (currentState?.roll_requests || []).filter(r => r.status === "ready" && (r.visible_to.length > 0) === secret).length;
   const send = (n, secret) => n ? `<button class="${secret ? "whisper-active" : "primary"}" onclick="sendRollResults(${secret})">${secret ? "🤫 " : ""}Send ${n} dice result${n === 1 ? "" : "s"} to the DM</button>` : "";
   bar.innerHTML = mine.map(r => `
     <button class="${r.visible_to.length ? "whisper-active" : "gold"}" data-roll="${escapeHtml(r.roll_id)}" onclick="openRoll(this.dataset.roll)">🎲 ${escapeHtml(r.char_name)}: ${escapeHtml(r.label)}, ${rollDiceText(r)}</button>`).join("")
     + (others.length ? `<span class="meta-line" style="white-space:normal;">Waiting for ${escapeHtml(others.join(", "))} to roll</span>` : "")
+    + spare.map(r => `<button class="sm" data-roll="${escapeHtml(r.roll_id)}" onclick="openRoll(this.dataset.roll)">🎲 Roll for ${escapeHtml(r.char_name)}: ${escapeHtml(r.label)}</button>`).join("")
     + send(ready(false), false) + send(ready(true), true);
 }
 

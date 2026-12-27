@@ -344,11 +344,11 @@
 </div>
 
 <!-- STAGE 14 SHARED POP-UP: RULES, CONCENTRATION, RESTS, LEVEL-UPS, SHOPS, LOOT & AMBIENCE -->
-<div id="tablePopup" class="modal-backdrop" onclick="if(event.target===this && !tablePopup?.keepOpen) closeTablePopup()">
+<div id="tablePopup" class="modal-backdrop" onclick="if(event.target===this && !tablePopup?.keepOpen) dismissTablePopup()">
   <div class="modal table-popup" role="dialog" aria-modal="true" aria-labelledby="tablePopupTitle">
     <div class="table-popup-head">
       <h2 id="tablePopupTitle"></h2>
-      <button onclick="closeTablePopup()">✕ Close</button>
+      <button onclick="dismissTablePopup()">✕ Close</button>
     </div>
     <div id="tablePopupBody" class="table-popup-body"></div>
   </div>

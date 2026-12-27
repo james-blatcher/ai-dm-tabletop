@@ -2159,7 +2159,7 @@ async function endSession(skipConfirm = false) {
   showToast("Archiving session log & painting closing scene...", 10000);
   try {
     const data = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/session/end`, "POST", {
-      drive_subpath: config.driveSubpath
+      drive_subpath: config.driveSubpath, made_at: backupStamp()
     });
     lastMessagesFingerprint = "";
     await refreshState(true);
@@ -2183,7 +2183,8 @@ async function endSession(skipConfirm = false) {
       feed.scrollTop = feed.scrollHeight;
     }
 
-    showToast(`Archived Session ${data.archived_session}: "${data.session_title}"!${data.letter_sent ? " Someone has a message waiting." : ""}${data.world_turn_error ? ` ${data.world_turn_error}` : ""}`, 5500);
+    showToast(`Archived Session ${data.archived_session}: "${data.session_title}"!${data.letter_sent ? " Someone has a message waiting." : ""}${data.world_turn_error ? ` ${data.world_turn_error}` : ""}${
+      !data.backup ? "" : data.backup.ok ? " Backed up to Drive." : " The backup didn't finish, so press Back up in Settings."}`, 5500);
     return true;
   } catch (e) {
     showToast(`Archive failed: ${e.message}`, 5000);
@@ -3239,6 +3240,8 @@ function renderFullSheet(c) {
           <button class="sm" data-char="${escapeHtml(c.char_id)}" data-name="${escapeHtml(c.name)}" onclick="generatePortrait(this.dataset.char, this.dataset.name)">🎨 Paint Portrait</button>
           <button class="sm" onclick="document.getElementById('sheetPicture').click()">🖼 Use My Own Portrait</button>
           <input id="sheetPicture" type="file" accept="image/*" hidden data-char="${escapeHtml(c.char_id)}" data-name="${escapeHtml(c.name)}" onchange="uploadPortrait(this)" />
+          <button class="sm" onclick="document.getElementById('sheetPdf').click()">📄 ${c.sheet_pdf_file_id ? "Replace" : "Keep"} Original PDF</button>
+          <input id="sheetPdf" type="file" accept="application/pdf,.pdf" hidden data-char="${escapeHtml(c.char_id)}" data-name="${escapeHtml(c.name)}" onchange="uploadSheetPdf(this)" />
           <button class="sm" onclick="openShortRest('${escapeHtml(c.char_id)}')">🔥 Short Rest</button>
           <button class="sm" onclick="takeLongRest('${escapeHtml(c.char_id)}')">⛺ Long Rest</button>
           ${(c.level || 1) < 20 ? `<button class="sm ${c.level_up_available ? "emerald" : ""}" onclick="openLevelUp('${escapeHtml(c.char_id)}')">⬆ Level Up</button>` : ""}
@@ -3457,17 +3460,17 @@ async function importCharacterPdf(input) {
     return data;
   });
   button.textContent = "📄 Import a character sheet PDF";
-  if (found && tablePopup === popup && config.campaignId === campaignId) openImportedCharacter(found, portrait);
+  if (found && tablePopup === popup && config.campaignId === campaignId) openImportedCharacter(found, portrait, file);
 }
 
-function openImportedCharacter({ name, sheet, notes }, portrait) {
+function openImportedCharacter({ name, sheet, notes }, portrait, pdf) {
   const start = {
     ...sheet,
     saving_throws: Object.fromEntries((sheet.saving_throws || []).map(ab => [ab, { proficient: true }])),
     skills: Object.fromEntries(Object.entries(sheet.skills || {}).map(([k, how]) => [k, { proficient: true, expertise: how === "expertise" }])),
     spell_slots: Object.fromEntries(Object.entries(sheet.spell_slots || {}).map(([k, max]) => [k, { max }]))
   };
-  openTablePopup("Check your imported hero", { kind: "manual-char", keepOpen: true, extras: sheet.bonus_extras }, `
+  openTablePopup("Check your imported hero", { kind: "manual-char", keepOpen: true, extras: sheet.bonus_extras, pdf }, `
     <div class="popup-note">This is what the PDF says. Nothing is saved yet, so change anything that's wrong, then press Save at the bottom.</div>
     ${notes.length ? `<div class="popup-section"><h4>Worth checking</h4><ul class="import-notes">${notes.map(n => `<li>${escapeHtml(n)}</li>`).join("")}</ul></div>` : ""}
     <div class="field"><label for="heroName">Name</label><input id="heroName" maxlength="80" autocomplete="off" value="${escapeHtml(name)}" /></div>
@@ -3502,6 +3505,7 @@ async function addCharacter(route, body) {
   showToast(`${res.character.name} has joined the party!${paint ? " Painting their portrait..." : picture ? " Saving their portrait..." : ""}`, 6000);
   if (paint) paintNewHero(res.character);
   else if (picture) sendPortrait(res.character.char_id, res.character.name, picture);
+  if (popup.pdf) keepSheetPdf(res.character.char_id, res.character.name, popup.pdf);
   heroPicture = null;
   if (tablePopup !== popup) return;
   closeTablePopup();

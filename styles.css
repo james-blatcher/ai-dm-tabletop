@@ -1541,6 +1541,10 @@ details.tool-log ul { margin: 6px 0 2px 16px; }
 .offer-row { display: flex; align-items: center; gap: 10px; border-top: 1px solid var(--border); padding-top: 10px; }
 .offer-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .offer-row button { min-width: 68px; }
+.model-group { border-top: 1px solid var(--border); }
+.model-group summary { display: list-item; cursor: pointer; color: var(--gold); font-weight: 600; padding: 11px 0; }
+.model-group summary span { margin-left: 8px; font-size: 0.78rem; font-weight: 400; color: var(--muted); }
+.model-group .offer-row { margin-left: 14px; padding-bottom: 10px; }
 .inline-offer-card {
   align-self: flex-start;
   width: 100%;

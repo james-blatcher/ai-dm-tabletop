@@ -7660,6 +7660,7 @@ const MODEL_KINDS = {
   building: "🏠 Building", wall: "🧱 Wall", door: "🚪 Door", furniture: "🪑 Furniture", terrain: "🌳 Scenery", other: "📦 Other", mini: "♟ Miniature"
 };
 let tableShelf = null; // { models, settings, layouts }, loaded when a models pop-up opens
+let closedModelKinds = new Set(); // categories folded shut in the models list, until the page reloads
 let builtPieces = new Set(); // ticked off in the build guide, on this device
 
 function refreshStage19(state) {
@@ -7691,6 +7692,35 @@ async function openTableModels() {
   if (tablePopup === popup) renderTableModels();
 }
 
+function countText(n, word) {
+  return `${n} ${word}${n === 1 ? "" : "s"}`;
+}
+
+function pieceCount(models) {
+  return models.reduce((sum, m) => sum + m.count, 0);
+}
+
+function modelGroupsHtml(models) {
+  return Object.entries(MODEL_KINDS).map(([kind, title]) => {
+    const group = models.filter(m => (MODEL_KINDS[m.kind] ? m.kind : "other") === kind);
+    return group.length ? `
+      <details class="model-group" data-kind="${kind}" ${closedModelKinds.has(kind) ? "" : "open"} ontoggle="noteModelGroup(this)">
+        <summary>${title}<span>${countText(group.length, "model")}, ${countText(pieceCount(group), "piece")}</span></summary>
+        ${group.map(m => `
+        <div class="offer-row">
+          <div class="offer-text"><strong>${escapeHtml(m.name)}</strong>
+            <div class="popup-note">${sizeText(m)} squares • have ${m.count}</div>
+            ${m.description ? `<div class="popup-note">${escapeHtml(m.description)}</div>` : ""}</div>
+          <button data-model="${escapeHtml(m.model_id)}" onclick="openModelForm(this.dataset.model)">Edit</button>
+        </div>`).join("")}
+      </details>` : "";
+  }).join("");
+}
+
+function noteModelGroup(el) {
+  el.open ? closedModelKinds.delete(el.dataset.kind) : closedModelKinds.add(el.dataset.kind);
+}
+
 function renderTableModels() {
   const camp = openCampaign();
   const { models, layouts, settings } = tableShelf;
@@ -7700,18 +7730,13 @@ function renderTableModels() {
       <input type="checkbox" ${camp.use_table_models ? "checked" : ""} onchange="setUseTableModels(this)" /></label>
     <div class="popup-note">When it's on, the DM designs places from the models below, and 🏰 Build guide on the Grid tab shows where each one goes. This switch is for ${escapeHtml(camp.name || "this campaign")} only.</div>` : ""}
     <div class="popup-section">
-      <h4>Your models${models.length ? ` (${models.length})` : ""}</h4>
-      ${models.length ? models.map(m => `
-        <div class="offer-row">
-          <div class="offer-text"><strong>${escapeHtml(m.name)}</strong>
-            <div class="popup-note">${(MODEL_KINDS[m.kind] || MODEL_KINDS.other)} • ${sizeText(m)} • have ${m.count}</div>
-            ${m.description ? `<div class="popup-note">${escapeHtml(m.description)}</div>` : ""}</div>
-          <button data-model="${escapeHtml(m.model_id)}" onclick="openModelForm(this.dataset.model)">Edit</button>
-        </div>`).join("") : `<div class="popup-note">Nothing here yet. The list is shared by all your campaigns, so you only enter it once.</div>`}
+      <h4>Your models</h4>
       <div class="row-wrap">
         <button class="gold" onclick="openModelBulk()">+ Add several</button>
         <button onclick="openModelForm()">+ Add one</button>
       </div>
+      ${models.length ? `<div class="popup-note">${countText(models.length, "model")}, ${countText(pieceCount(models), "piece")} in all. Tap a category to close or open it.</div>${modelGroupsHtml(models)}`
+        : `<div class="popup-note">Nothing here yet. The list is shared by all your campaigns, so you only enter it once.</div>`}
     </div>
     <div class="popup-section">
       <h4>Your real grid</h4>

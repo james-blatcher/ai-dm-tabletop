@@ -7868,14 +7868,17 @@ function renderTableModels() {
         : `<div class="popup-note">Nothing here yet. The list is shared by all your campaigns, so you only enter it once.</div>`}
     </div>
     <div class="popup-section">
-      <h4>Your real grid</h4>
-      <div class="popup-note">Leave these empty if you don't know. The DM fits places to it when it can, but some need to be bigger.</div>
+      <h4>Your real grids</h4>
+      <div class="popup-note">Add each grid you can put on the table. The build guide picks the best one for a scene, or shows how to join several. The DM fits places to them when it can, but some need to be bigger.</div>
+      ${(settings.grids || []).map(g => `
+        <div class="offer-row"><div class="offer-text"><strong>${escapeHtml(g.name)}</strong>
+          <div class="popup-note">${sizeText(g)} squares • have ${g.count} • ${g.numbered ? panelNumbersText(g) : "no numbers on it"}</div></div>
+          <button data-grid="${escapeHtml(g.grid_id)}" onclick="openRealGridForm(this.dataset.grid)">Edit</button></div>`).join("")}
+      <button class="gold" onclick="openRealGridForm()">+ Add a grid</button>
       <div class="number-grid">
-        <div class="field"><label for="boardWidth">Squares across</label><input id="boardWidth" type="number" min="2" max="61" inputmode="numeric" value="${settings.board_width || ""}" /></div>
-        <div class="field"><label for="boardDepth">Squares down</label><input id="boardDepth" type="number" min="2" max="61" inputmode="numeric" value="${settings.board_depth || ""}" /></div>
         <div class="field"><label for="squareCm">One square (cm)</label><input id="squareCm" type="number" min="0" max="50" step="0.01" inputmode="decimal" value="${settings.square_cm || ""}" /></div>
       </div>
-      <button onclick="saveTableSettings()">Save grid size</button>
+      <button onclick="saveTableSettings()">Save square size</button>
     </div>
     ${layouts.length ? `<div class="popup-section"><h4>Saved layouts</h4>${layouts.map(x => `
       <div class="offer-row"><div class="offer-text"><strong>${escapeHtml(x.name)}</strong>
@@ -7895,13 +7898,74 @@ async function setUseTableModels(box) {
 }
 
 async function saveTableSettings() {
-  const num = id => Number(document.getElementById(id).value) || 0;
   const res = await runTableAction(() => apiFetch("/table-models/settings", "PUT", {
-    square_cm: num("squareCm"), board_width: Math.round(num("boardWidth")), board_depth: Math.round(num("boardDepth"))
+    square_cm: Number(document.getElementById("squareCm").value) || 0
   }));
   if (!res) return;
-  showToast("Grid size saved.");
+  showToast("Square size saved.");
   openTableModels();
+}
+
+/* ---- Real grids ---- */
+
+// A numbered grid counts from its own centre, the same way the app does
+function panelBounds(g) {
+  return { minX: -Math.floor((g.width - 1) / 2), maxY: g.depth - 1 - Math.floor((g.depth - 1) / 2) };
+}
+
+function panelNumbersText(g) {
+  const { minX, maxY } = panelBounds(g);
+  return `numbered X${minX} to X${minX + g.width - 1}, Y${maxY - g.depth + 1} to Y${maxY}`;
+}
+
+function openRealGridForm(gridId = "") {
+  const g = (tableShelf?.settings.grids || []).find(x => x.grid_id === gridId);
+  openTablePopup(g ? `Edit ${g.name}` : "Add a grid", { kind: "real-grid", gridId }, `
+    <div class="field"><label for="realName">Name</label><input id="realName" maxlength="40" value="${escapeHtml(g?.name || "")}" placeholder="e.g. Big grid" /></div>
+    <div class="number-grid">
+      <div class="field"><label for="realWidth">Squares across</label><input id="realWidth" type="number" min="2" max="100" inputmode="numeric" value="${g?.width || ""}" oninput="showRealNumbers()" /></div>
+      <div class="field"><label for="realDepth">Squares down</label><input id="realDepth" type="number" min="2" max="100" inputmode="numeric" value="${g?.depth || ""}" oninput="showRealNumbers()" /></div>
+      <div class="field"><label for="realCount">How many</label><input id="realCount" type="number" min="1" max="50" inputmode="numeric" value="${g?.count || 1}" /></div>
+    </div>
+    <label class="split-name"><input id="realNumbered" type="checkbox" ${!g || g.numbered ? "checked" : ""} onchange="showRealNumbers()" /> It has X and Y numbers on it</label>
+    <div id="realNumbers" class="popup-note"></div>
+    <button class="primary" onclick="submitRealGrid()">Save</button>
+    <div class="row-wrap">
+      <button onclick="openTableModels()">Back to the list</button>
+      ${g ? `<button class="danger" onclick="openRemoveRealGrid()">Remove...</button>` : ""}
+    </div>
+  `);
+  showRealNumbers();
+}
+
+function realGridInput() {
+  const num = id => parseInt(document.getElementById(id).value, 10) || 0;
+  return { name: document.getElementById("realName").value.trim(), width: num("realWidth"), depth: num("realDepth"), count: num("realCount") || 1, numbered: document.getElementById("realNumbered").checked };
+}
+
+function showRealNumbers() {
+  const g = realGridInput();
+  document.getElementById("realNumbers").textContent = !g.numbered ? "The build guide will count squares from its bottom-left corner instead."
+    : g.width > 1 && g.depth > 1 ? `It should be ${panelNumbersText(g)}. If yours is different, untick the box.` : "";
+}
+
+async function submitRealGrid() {
+  const body = { ...realGridInput(), grid_id: tablePopup.gridId };
+  if (await runTableAction(() => apiFetch("/table-grids", "POST", body))) openTableModels();
+}
+
+function openRemoveRealGrid() {
+  const g = tableShelf.settings.grids.find(x => x.grid_id === tablePopup.gridId);
+  if (!g) return;
+  openTablePopup(`Remove ${g.name}?`, { kind: "real-grid-remove", gridId: g.grid_id }, `
+    <div>This takes the grid off the list for every campaign. Your models and battle grids are kept.</div>
+    ${confirmFieldHtml(g.name, "Remove it", "submitRemoveRealGrid()")}
+  `);
+}
+
+async function submitRemoveRealGrid() {
+  const path = `/table-grids/${encodeURIComponent(tablePopup.gridId)}?confirm=${encodeURIComponent(typedName())}`;
+  if (await runTableAction(() => apiFetch(path, "DELETE"))) openTableModels();
 }
 
 function openModelForm(modelId = "") {
@@ -7999,6 +8063,127 @@ function buildPlan(grid) {
   return { pieces, draw, tokens: fog.tokens };
 }
 
+// Joins real grids edge to edge from one corner, without overlapping, to cover as much of the scene as they can
+function joinPanels(width, height, stock, firstType, byColumn) {
+  const left = stock.map(s => s.count);
+  const covered = new Uint8Array(width * height);
+  const placed = [];
+  for (let i = 0; i < width * height && placed.length < 24; i++) {
+    const [c, r] = byColumn ? [Math.floor(i / height), i % height] : [i % width, Math.floor(i / width)];
+    if (covered[r * width + c]) continue;
+    let best = null;
+    stock.forEach((s, type) => {
+      if (!left[type] || (!placed.length && type !== firstType)) return;
+      // Turning a numbered grid would put its numbers sideways
+      (s.numbered || s.width === s.depth ? [[s.width, s.depth]] : [[s.width, s.depth], [s.depth, s.width]]).forEach(([w, d]) => {
+        if (placed.some(p => c < p.c + p.w && p.c < c + w && r < p.r + p.d && p.r < r + d)) return;
+        const gain = Math.min(w, width - c) * Math.min(d, height - r);
+        if (!best || gain > best.gain || (gain === best.gain && w * d < best.w * best.d)) best = { own: s, type, c, r, w, d, gain };
+      });
+    });
+    if (!best) continue;
+    left[best.type]--;
+    placed.push(best);
+    for (let y = r; y < Math.min(height, r + best.d); y++) covered.fill(1, y * width + c, y * width + Math.min(width, c + best.w));
+  }
+  return { placed, bare: covered.reduce((n, v) => n - v, width * height) };
+}
+
+// Which real grids to use for this scene and where each goes. Everyone's device works out the same answer.
+let panelPlanMemo = { key: "", plan: null };
+function panelPlan(grid, own) {
+  const chosen = Object.fromEntries(Object.entries(grid.real_grids || {}).filter(([id]) => own.some(g => g.grid_id === id)));
+  const key = JSON.stringify([grid.width, grid.height, grid.min_x, grid.max_y, own, chosen]);
+  if (panelPlanMemo.key === key) return panelPlanMemo.plan;
+  const picked = Object.keys(chosen).length > 0;
+  const stock = own.map(g => ({ ...g, count: picked ? Math.min(g.count, chosen[g.grid_id] || 0) : g.count })).filter(g => g.count > 0);
+  const { width, height } = grid;
+  const one = stock.filter(g => g.width >= width && g.depth >= height).sort((a, b) => a.width * a.depth - b.width * b.depth)[0];
+  let plan = { placed: [], bare: width * height };
+  if (one) {
+    // On a grid with the same numbers, the scene goes where the numbers match, if it fits there
+    const { minX, maxY } = panelBounds(one);
+    const [c, r] = [minX - grid.min_x, grid.max_y - maxY];
+    const matches = one.numbered && c <= 0 && r <= 0 && c + one.width >= width && r + one.depth >= height;
+    plan = { placed: [{ own: one, w: one.width, d: one.depth, c: matches ? c : 0, r: matches ? r : height - one.depth }], bare: 0, matches };
+  } else {
+    stock.forEach((_, type) => [false, true].forEach(byColumn => {
+      const next = joinPanels(width, height, stock, type, byColumn);
+      if (next.bare < plan.bare || (next.bare === plan.bare && next.placed.length < plan.placed.length)) plan = next;
+    }));
+  }
+  // When it can't all fit, build the middle of the scene
+  if (plan.bare && plan.placed.length) {
+    const spare = [width - Math.max(...plan.placed.map(p => p.c + p.w)), height - Math.max(...plan.placed.map(p => p.r + p.d))].map(n => Math.max(0, n));
+    const [first] = plan.placed;
+    const { minX, maxY } = panelBounds(first.own);
+    const [c, r] = [minX - grid.min_x, grid.max_y - maxY];
+    const line = plan.placed.length === 1 && first.own.numbered; // so its numbers match the app's
+    const across = line && c >= 0 && c <= spare[0] ? c : Math.floor(spare[0] / 2);
+    const down = line && r >= 0 && r <= spare[1] ? r : Math.floor(spare[1] / 2);
+    plan.placed.forEach(p => { p.c += across; p.r += down; });
+    plan.matches = line && first.c === c && first.r === r;
+  }
+  plan.placed.forEach((p, i) => { p.letter = String.fromCharCode(65 + i); });
+  plan.picked = picked;
+  panelPlanMemo = { key, plan };
+  return plan;
+}
+
+// The square on the real grid itself, such as "B X-9 Y2". A grid without numbers is counted from its bottom-left corner.
+function panelSquare(sq, grid, plan) {
+  const { c, r } = parseCoord(sq, grid);
+  const p = plan.placed.find(x => c >= x.c && r >= x.r && c < x.c + x.w && r < x.r + x.d);
+  if (!p) return "";
+  const { minX, maxY } = panelBounds(p.own);
+  return p.own.numbered ? `${p.letter} X${minX + c - p.c} Y${maxY - (r - p.r)}` : `${p.letter} ${c - p.c + 1} across, ${p.r + p.d - r} up`;
+}
+
+// Where something is on the real grids. Nothing to add when their numbers are the same as the app's.
+function panelText(squares, grid, plan) {
+  if (!plan.placed.length || !squares.length) return "";
+  const ends = [...new Set([squares[0], squares[squares.length - 1]])].map(sq => panelSquare(sq, grid, plan));
+  if (!ends.some(Boolean)) return "<br />Not on your grids, so only in the app";
+  if (plan.matches && ends.every(Boolean)) return "";
+  return `<br />On your grids: ${escapeHtml(ends.map(end => end || "past the edge").join(" to "))}`;
+}
+
+function panelsHtml(grid, own, plan, canAct) {
+  if (!own.length) return "";
+  const rows = plan.placed.map(p => {
+    const from = squareName(grid, Math.max(0, p.c), Math.max(0, p.r));
+    const to = squareName(grid, Math.min(grid.width, p.c + p.w) - 1, Math.min(grid.height, p.r + p.d) - 1);
+    const { minX, maxY } = panelBounds(p.own);
+    const numbers = plan.matches ? "Its numbers are the same as the app's here." : p.own.numbered
+      ? `Its own X0 Y0 is ${squareName(grid, p.c - minX, p.r + maxY)} in the app.` : p.w !== p.own.width ? "Turn it sideways." : "";
+    return `<div class="popup-small"><strong>${p.letter}. ${escapeHtml(p.own.name)}</strong> (${sizeText(p.own)}): covers ${from} to ${to}. ${numbers}</div>`;
+  });
+  return `<div class="popup-section"><h4>Your real grids</h4>
+    ${rows.join("")}
+    ${plan.placed.length > 1 ? `<div class="popup-note">Put them edge to edge, as the blue lines show.</div>` : ""}
+    ${plan.placed.some(p => !p.own.numbered) ? `<div class="popup-note">On one with no numbers, count from its bottom-left square, which is 1 across, 1 up.</div>` : ""}
+    ${plan.bare ? `<div class="popup-warning">${countText(plan.bare, "square")} of this place won't fit on ${plan.picked ? "the grids you chose" : "your grids"}. Play that part in the app.</div>` : ""}
+    ${canAct ? `<button onclick="openChoosePanels()">Choose grids</button>` : ""}</div>`;
+}
+
+function openChoosePanels() {
+  const own = currentState.table_models.settings.grids;
+  const now = currentState.active_grid.real_grids || {};
+  openTablePopup("Choose grids", { kind: "real-grids-choose" }, `
+    <div>How many of each are you using for this place? The guide works out how to join them.</div>
+    ${own.map(g => `<div class="offer-row"><div class="offer-text"><strong>${escapeHtml(g.name)}</strong><div class="popup-note">${sizeText(g)} squares • have ${g.count}</div></div>
+      <input class="panel-count" type="number" min="0" max="${g.count}" inputmode="numeric" style="width:72px" aria-label="How many of ${escapeHtml(g.name)}" data-grid="${escapeHtml(g.grid_id)}" value="${now[g.grid_id] || 0}" /></div>`).join("")}
+    <button class="primary" onclick="submitPanels()">Use these</button>
+    <div class="row-wrap"><button onclick="submitPanels(true)">Let the app choose</button><button onclick="openBuildGuide()">Back to the guide</button></div>
+  `);
+}
+
+async function submitPanels(auto = false) {
+  const chosen = auto ? {} : Object.fromEntries([...document.querySelectorAll(".panel-count")].map(el => [el.dataset.grid, parseInt(el.value, 10) || 0]).filter(([, n]) => n > 0));
+  if (!auto && !Object.keys(chosen).length) return showToast("Pick at least one grid, or let the app choose.");
+  if (await runTableAction(() => apiFetch(campaignPath("/grid/real-grids"), "PUT", { chosen }))) openBuildGuide();
+}
+
 function overhangText(p, grid) {
   const { c, r } = parseCoord(p.coord, grid);
   const past = [["left", -c], ["right", c + p.width - grid.width], ["top", -r], ["bottom", r + p.depth - grid.height]].filter(([, n]) => n > 0);
@@ -8027,7 +8212,7 @@ function matchMinis(tokens, models) {
   });
 }
 
-function planSvg(grid, pieces) {
+function planSvg(grid, pieces, panels) {
   const cell = 60;
   const edge = 40;
   const outlines = pieces.map((p, i) => {
@@ -8041,7 +8226,13 @@ function planSvg(grid, pieces) {
     return `<rect class="piece${done ? " done" : ""}" x="${x + 3}" y="${y + 3}" width="${across * cell - 6}" height="${down * cell - 6}" rx="7"/>
       <circle class="piece-dot${done ? " done" : ""}" cx="${x + 15}" cy="${y + 15}" r="12"/><text class="piece-no" x="${x + 15}" y="${y + 20}">${done ? "✓" : i + 1}</text>`;
   }).join("");
-  return bigGridSvg(grid, false).replace("</svg>", `${outlines}</svg>`);
+  const joins = panels.placed.length < 2 ? "" : panels.placed.map(p => {
+    const [left, top] = [Math.max(0, p.c), Math.max(0, p.r)];
+    const [right, bottom] = [Math.min(grid.width, p.c + p.w), Math.min(grid.height, p.r + p.d)];
+    return `<rect x="${edge + left * cell}" y="${edge + top * cell}" width="${(right - left) * cell}" height="${(bottom - top) * cell}" fill="none" stroke="#7cc4ff" stroke-width="5"/>
+      <text x="${edge + right * cell - 10}" y="${edge + bottom * cell - 10}" text-anchor="end" font-size="${Math.max(30, grid.width * 2)}" font-weight="700" fill="#7cc4ff">${p.letter}</text>`;
+  }).join("");
+  return bigGridSvg(grid, false).replace("</svg>", `${outlines}${joins}</svg>`);
 }
 
 function gridMiddleText(grid) {
@@ -8065,19 +8256,20 @@ function renderBuildGuide() {
   const { pieces, draw, tokens } = buildPlan(grid);
   const canAct = !currentState.campaign?.archived && !isPlayer();
   const cm = settings.square_cm;
-  const tooBig = (settings.board_width && grid.width > settings.board_width) || (settings.board_depth && grid.height > settings.board_depth);
+  const ownGrids = settings.grids || [];
+  const panels = panelPlan(grid, ownGrids);
   const minis = matchMinis(tokens, models);
   const hasMinis = models.some(m => m.kind === "mini");
   const drawn = Object.entries(draw);
   setTablePopupBody(`
     <div><strong>${escapeHtml(grid.room_name || "The grid")}</strong>: ${grid.width} squares across by ${grid.height} down${cm ? `, about ${Math.round(grid.width * cm)} × ${Math.round(grid.height * cm)} cm` : ""}. ${gridMiddleText(grid)} X goes from ${grid.min_x} to ${grid.max_x} (left to right) and Y from ${grid.min_y} to ${grid.max_y} (bottom to top). North is up.</div>
-    ${tooBig ? `<div class="popup-warning">This is bigger than your real grid (${settings.board_width || "?"} × ${settings.board_depth || "?"}). Build the part you need, or play this one in the app.</div>` : ""}
-    <div class="plan-wrap">${planSvg(grid, pieces)}</div>
+    <div class="plan-wrap">${planSvg(grid, pieces, panels)}</div>
+    ${panelsHtml(grid, ownGrids, panels, canAct)}
     <div class="popup-section"><h4>Place these</h4>
       ${pieces.length ? pieces.map((p, i) => `
         <div class="offer-row">
           <label class="build-step"><input type="checkbox" ${builtPieces.has(p.placement_id) ? "checked" : ""} data-piece="${escapeHtml(p.placement_id)}" onchange="tickPiece(this)" />
-            <span><strong>${i + 1}. ${escapeHtml(p.name)}</strong>${p.stands_for ? ` as ${escapeHtml(p.stands_for)}` : ""}<br /><span class="popup-note">${pieceText(p, grid)}</span></span></label>
+            <span><strong>${i + 1}. ${escapeHtml(p.name)}</strong>${p.stands_for ? ` as ${escapeHtml(p.stands_for)}` : ""}<br /><span class="popup-note">${pieceText(p, grid)}${panelText(p.squares, grid, panels)}</span></span></label>
           ${canAct ? `<button data-piece="${escapeHtml(p.placement_id)}" data-name="${escapeHtml(p.name)}" onclick="liftPiece(this.dataset.piece, this.dataset.name)">Take off</button>` : ""}
         </div>`).join("") : `<div class="popup-note">${models.length ? "None of your models are on this grid, so play it in the app, or draw it on your real grid." : "Add your models in Settings, under Real-World Models."}</div>`}
       ${grid.fog_enabled ? `<div class="popup-note">🌫 More may appear here as you explore.</div>` : ""}
@@ -8085,7 +8277,7 @@ function renderBuildGuide() {
     ${drawn.length ? `<div class="popup-section"><h4>Only in the app, unless you draw them</h4>${drawn.map(([name, squares]) =>
       `<div class="popup-small"><strong>${escapeHtml(name)}</strong>: ${escapeHtml(squares.join(", "))}</div>`).join("")}</div>` : ""}
     ${tokens.length ? `<div class="popup-section"><h4>Miniatures</h4>${minis.map(({ token, mini }) =>
-      `<div class="popup-small"><strong>${escapeHtml(token.coord)}</strong>: ${escapeHtml(token.name)}${mini ? `, use <strong>${escapeHtml(mini.name)}</strong>` : hasMinis ? ", use any spare miniature" : ""}</div>`).join("")}</div>` : ""}
+      `<div class="popup-small"><strong>${escapeHtml(token.coord)}</strong>: ${escapeHtml(token.name)}${mini ? `, use <strong>${escapeHtml(mini.name)}</strong>` : hasMinis ? ", use any spare miniature" : ""}${panelText([token.coord], grid, panels)}</div>`).join("")}</div>` : ""}
     ${canAct ? `<div class="row-wrap">
       ${models.length ? `<button class="gold" onclick="fitModels()">✨ Fit my models</button><button onclick="openPlaceModel()">+ Place one</button>` : ""}
       <button onclick="openSaveLayout()">💾 Save this layout</button>

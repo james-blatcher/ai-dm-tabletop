@@ -729,7 +729,7 @@ details.tool-log ul { margin: 6px 0 2px 16px; }
   flex-shrink: 0;
   overflow: hidden;
 }
-.avatar-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.avatar-thumb img { width: 100%; height: 100%; object-fit: cover; object-position: center 20%; }
 
 .badge {
   display: inline-block;
@@ -1310,7 +1310,7 @@ details.tool-log ul { margin: 6px 0 2px 16px; }
   color: var(--gold);
   overflow: hidden;
 }
-.sheet-portrait img { width: 100%; height: 100%; object-fit: cover; }
+.sheet-portrait img { width: 100%; height: 100%; object-fit: cover; object-position: center 20%; } /* tall portraits keep their face */
 
 .stat-strip {
   display: grid;

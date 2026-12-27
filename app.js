@@ -531,6 +531,17 @@ function _runPendingSync() {
   pollCoopSync(true);
 }
 
+// A session's opening scene is a message like any other, so everyone sees the same one, but it's drawn as the recap card.
+// Its painting only comes with Start / Recap, so it's kept here for when the chat is redrawn.
+const OPENING_ID = "opening";
+let openingPainting = null; // { campaignId, session, image }
+
+function appendOpening(message) {
+  const p = openingPainting;
+  const isThis = p && p.campaignId === config.campaignId && p.session === currentState?.campaign?.current_session;
+  return appendMessage("model", message.text, [], "recap", null, isThis ? p.image : null, message);
+}
+
 function _messagesFingerprint(messages) {
   return messages.map(m => m.msg_id || `${m.role}:${m.created_at}`).join("|");
 }
@@ -544,7 +555,7 @@ function syncChatFeedFromServer(messages, activeGrid, announceNewDm = false) {
 
   const prevLastId = lastMessagesFingerprint ? lastMessagesFingerprint.split("|").pop() : "";
   const feed = document.getElementById("chatFeed");
-  const recapNode = feed.querySelector(".msg.recap");
+  const recapNode = feed.querySelector(".msg.recap:not([data-opening])");
   const preservedRecap = recapNode ? recapNode.cloneNode(true) : null;
 
   feed.innerHTML = "";
@@ -561,7 +572,7 @@ function syncChatFeedFromServer(messages, activeGrid, announceNewDm = false) {
 
   messages.forEach((m, idx) => {
     const isLast = idx === messages.length - 1;
-    const card = appendMessage(
+    const card = m.msg_id === OPENING_ID ? appendOpening(m) : appendMessage(
       m.role,
       m.text,
       m.actions_taken || [],
@@ -1762,12 +1773,13 @@ function appendMessage(role, text, actions = [], extraClass = "", gridSnapshot =
   div.className = `msg ${role} ${extraClass} ${isWhisper ? "whisper" : ""}`.trim();
   div.dataset.role = role;
   div.dataset.rawText = text;
+  if (meta?.msg_id === OPENING_ID) div.dataset.opening = "1";
 
   let label = role === "model" ? "Dungeon Master" : "Player";
   if (extraClass === "recap") {
     const camp = currentState?.campaign || {};
     const isNew = camp.current_session === 1 && !camp.master_summary && !currentState?.session_meta?.message_count;
-    label = isNew ? "The adventure begins..." : `Previously on Session ${camp.current_session || ""}...`;
+    label = isNew || (meta?.msg_id === OPENING_ID && camp.current_session === 1) ? "The adventure begins..." : `Previously on Session ${camp.current_session || ""}...`;
   }
 
   const whisperBadge = isWhisper
@@ -1888,9 +1900,17 @@ async function startSession() {
 
     const feed = document.getElementById("chatFeed");
     feed.innerHTML = "";
-    const recapCard = appendMessage("model", data.recap, [], "recap", null, data.recap_image || null);
     const msgs = data.recent_messages || [];
+    openingPainting = { campaignId: config.campaignId, session: data.session_number, image: data.recap_image || null };
+    // Before anyone has played, the opening is already the first message
+    const unplayed = msgs.some(m => m.msg_id === OPENING_ID && m.text === data.recap);
+    let recapCard = unplayed ? null : appendMessage("model", data.recap, [], "recap", null, data.recap_image || null);
     msgs.forEach(m => {
+      if (m.msg_id === OPENING_ID) {
+        const card = appendOpening(m);
+        if (unplayed) recapCard = card;
+        return;
+      }
       appendMessage(m.role, m.text, m.actions_taken || [], "", null, null, m);
       if (Array.isArray(m.visual_requests) && m.visual_requests.length) {
         m.visual_requests.forEach(v => appendInlineVisualCard(v, false, m.visibility === "whisper"));
@@ -2043,9 +2063,11 @@ async function sendChat(overrideMsg = null, overrideSpeaker = null, overrideWhis
     setSyncDot("live", `Live Co-Op Sync v${lastSyncVersion}`);
   } catch (e) {
     thinking.remove();
-    if (e.status === 409 || e.status === 423) {
+    // The server keeps nothing from a turn that failed, so give the words back. With no status the connection dropped,
+    // and the DM may still be answering: the next sync shows it.
+    if (e.status) {
       userCard.remove();
-      if (overrideMsg === null) setChatText(msg);
+      if (overrideMsg === null && !input.value.trim()) setChatText(msg);
     }
     if (sendRolls) {
       userCard.remove();
@@ -2900,11 +2922,11 @@ function renderTileInspector(coord) {
           </div>
           ${health ? healthBarHtml(health) : ""}
           <div class="row-wrap">
-            <button class="sm gold" onclick="quickMoveToken('${escapeHtml(tk.token_id)}','${escapeHtml(tk.name)}','${coord}')">Move</button>
+            <button class="sm gold" data-token="${escapeHtml(tk.token_id)}" data-name="${escapeHtml(tk.name)}" onclick="quickMoveToken(this.dataset.token, this.dataset.name, '${coord}')">Move</button>
             <button class="sm" data-token="${escapeHtml(tk.token_id)}" onclick="nudgeToken(this.dataset.token, -5)">-5 HP</button>
             <button class="sm" data-token="${escapeHtml(tk.token_id)}" onclick="nudgeToken(this.dataset.token, -1)">-1</button>
             <button class="sm" data-token="${escapeHtml(tk.token_id)}" onclick="nudgeToken(this.dataset.token, 5)">+5 HP</button>
-            <button class="sm primary" onclick="removeGridToken('${escapeHtml(tk.token_id)}','${escapeHtml(tk.name)}')">Remove</button>
+            <button class="sm primary" data-token="${escapeHtml(tk.token_id)}" data-name="${escapeHtml(tk.name)}" onclick="removeGridToken(this.dataset.token, this.dataset.name)">Remove</button>
           </div>
         </div>
       `;
@@ -3202,9 +3224,11 @@ function renderFullSheet(c) {
           ${c.background ? `• ${escapeHtml(c.background)}` : ""} ${c.alignment ? `• ${escapeHtml(c.alignment)}` : ""}
         </div>
         <div class="row-wrap sheet-actions" style="margin-top:8px;">
-          <button class="sm gold admin-only" onclick="syncCharacterDrive('${escapeHtml(c.char_id)}','${escapeHtml(defaultFolder)}')">☁ Sync Sheet &amp; Art from Drive</button>
+          <button class="sm gold admin-only" data-char="${escapeHtml(c.char_id)}" data-folder="${escapeHtml(defaultFolder)}" onclick="syncCharacterDrive(this.dataset.char, this.dataset.folder)">☁ Sync Sheet &amp; Art from Drive</button>
           <button class="sm" data-char="${escapeHtml(c.char_id)}" onclick="openEditSheet(this.dataset.char)">✏ Edit Sheet</button>
-          <button class="sm" onclick="generatePortrait('${escapeHtml(c.char_id)}','${escapeHtml(c.name)}')">🎨 Paint Portrait</button>
+          <button class="sm" data-char="${escapeHtml(c.char_id)}" data-name="${escapeHtml(c.name)}" onclick="generatePortrait(this.dataset.char, this.dataset.name)">🎨 Paint Portrait</button>
+          <button class="sm" onclick="document.getElementById('sheetPicture').click()">🖼 Use My Own Portrait</button>
+          <input id="sheetPicture" type="file" accept="image/*" hidden data-char="${escapeHtml(c.char_id)}" data-name="${escapeHtml(c.name)}" onchange="uploadPortrait(this)" />
           <button class="sm" onclick="openShortRest('${escapeHtml(c.char_id)}')">🔥 Short Rest</button>
           <button class="sm" onclick="takeLongRest('${escapeHtml(c.char_id)}')">⛺ Long Rest</button>
           ${(c.level || 1) < 20 ? `<button class="sm ${c.level_up_available ? "emerald" : ""}" onclick="openLevelUp('${escapeHtml(c.char_id)}')">⬆ Level Up</button>` : ""}
@@ -3362,13 +3386,27 @@ const SHEET_STORY = [
   ["personality_traits", "Personality"], ["ideals", "Ideals"], ["bonds", "Bonds"], ["flaws", "Flaws"]
 ];
 
-const portraitTickHtml = on => `<label class="split-name"><input id="heroPortrait" type="checkbox" ${on === false ? "" : "checked"} /> Paint a portrait too</label>`;
+const portraitTickHtml = on => `
+  <label class="split-name"><input id="heroPortrait" type="checkbox" ${on === false || heroPicture ? "" : "checked"} /> Paint a portrait too</label>
+  <button type="button" onclick="document.getElementById('heroPicture').click()">🖼 Use my own portrait</button>
+  <input id="heroPicture" type="file" accept="image/*" hidden onchange="chooseHeroPicture(this)" />
+  <div class="popup-small" id="heroPictureName">${heroPicture ? `Using ${escapeHtml(heroPicture.name)}` : ""}</div>`;
+let heroPicture = null; // a picture chosen for the hero being added, sent once they're saved
+
+function chooseHeroPicture(input) {
+  if (!input.files[0]) return;
+  heroPicture = input.files[0];
+  document.getElementById("heroPictureName").textContent = `Using ${heroPicture.name}`;
+  document.getElementById("heroPortrait").checked = false;
+}
+
 const portraitTicked = () => document.getElementById("heroPortrait")?.checked;
 
 const fieldValue = id => document.getElementById(id)?.value.trim() || "";
 
 function openAddCharacter(start = {}) {
   if (isPlayer() && account.mine.length) return showToast("You already have a hero here. Ask an admin if you'd like to change.", 4500);
+  if (!Object.keys(start).length) heroPicture = null; // a new hero, not a step back from another form
   openTablePopup("Add a character", { kind: "add-char", keepOpen: true }, `
     <div class="popup-note">Fill in as much or as little as you like. The AI fills in whatever you leave out, including the stats and backstory.</div>
     <div class="field"><label for="heroName">Name</label><input id="heroName" maxlength="80" autocomplete="off" placeholder="e.g. Lyra" value="${escapeHtml(start.name || "")}" /></div>
@@ -3443,14 +3481,45 @@ async function addCharacter(route, body) {
   const popup = tablePopup;
   const campaignId = config.campaignId;
   const paint = portraitTicked();
+  const picture = paint ? null : heroPicture; // ticking the box again after choosing a picture means paint one
   const res = await runTableAction(() => apiFetch(campaignPath(`/characters/${route}`), "POST", body));
   if (!res || config.campaignId !== campaignId) return;
   if (isPlayer()) await loadMyHeroes();
-  showToast(`${res.character.name} has joined the party!${paint ? " Painting their portrait..." : ""}`, 6000);
+  showToast(`${res.character.name} has joined the party!${paint ? " Painting their portrait..." : picture ? " Saving their portrait..." : ""}`, 6000);
   if (paint) paintNewHero(res.character);
+  else if (picture) sendPortrait(res.character.char_id, res.character.name, picture);
+  heroPicture = null;
   if (tablePopup !== popup) return;
   closeTablePopup();
   openCharacterSheet(res.character.char_id);
+}
+
+// A picture made outside the app. It's made smaller here first, so it sends and loads quickly.
+async function sendPortrait(charId, name, file) {
+  const campaignId = config.campaignId;
+  const url = URL.createObjectURL(file);
+  try {
+    const image = await shrinkPicture(url, 1024).catch(() => { throw new Error("that picture couldn't be opened. Use a JPG or PNG."); });
+    const data = await apiFetch(charPath(charId, "/portrait"), "POST", { image });
+    if (config.campaignId !== campaignId) return;
+    portraitCache[charId] = data.image_data_url;
+    portraitFileIdCache[charId] = data.art_id;
+    galleryImageCache[data.art_id] = data.image_data_url;
+    await refreshState(true);
+    showToast(`${name}'s portrait is ready!`);
+  } catch (e) {
+    if (config.campaignId === campaignId) showToast(`${name}'s portrait wasn't saved: ${e.message}`, 7000);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+function uploadPortrait(input) {
+  const file = input.files[0];
+  input.value = ""; // so the same file can be chosen again
+  if (!file) return;
+  showToast("Saving the portrait...", 8000);
+  sendPortrait(input.dataset.char, input.dataset.name, file);
 }
 
 // Paints in the background, so the new sheet can be read meanwhile. A failure never affects the saved hero.
@@ -3767,7 +3836,7 @@ function renderMapOverlay() {
           <div class="card" style="padding:10px;">
             <div class="row-wrap between">
               <strong style="color:var(--gold);">✦ ${escapeHtml(p.label)}</strong>
-              <button class="sm" onclick="moveFlagToCoord(${p.x}, ${p.y}, '${escapeHtml(p.label)}', '${escapeHtml(p.notes || "")}')">Move Flag Here</button>
+              <button class="sm" data-label="${escapeHtml(p.label)}" data-notes="${escapeHtml(p.notes || "")}" onclick="moveFlagToCoord(${p.x}, ${p.y}, this.dataset.label, this.dataset.notes)">Move Flag Here</button>
             </div>
             ${p.notes ? `<div class="meta-line" style="white-space:normal;">${escapeHtml(p.notes)}</div>` : ""}
           </div>
@@ -3792,7 +3861,7 @@ function renderMapOverlay() {
 
   if (wm.party_x != null && wm.party_y != null) {
     html += `
-      <div class="party-flag" style="left:${wm.party_x}%; top:${wm.party_y}%;" onclick="event.stopPropagation(); showToast('Party is at: ${escapeHtml(wm.location_label || "Current position")}')">
+      <div class="party-flag" style="left:${wm.party_x}%; top:${wm.party_y}%;" data-place="${escapeHtml(wm.location_label || "Current position")}" onclick="event.stopPropagation(); showToast('Party is at: ' + this.dataset.place)">
         <div class="party-flag-badge">🚩 ${escapeHtml(wm.location_label || "Party")}</div>
         <div class="party-flag-stem"></div>
       </div>

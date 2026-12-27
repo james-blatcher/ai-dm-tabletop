@@ -488,6 +488,7 @@
           <option value="">-- Loading saved campaigns... --</option>
         </select>
         <button type="button" class="sm gold admin-only" onclick="toggleNewCampaignForm()">+ New</button>
+        <button type="button" class="sm admin-only" onclick="openRestoreBackup()">↩ From a backup</button>
       </div>
 
       <div id="newCampForm" class="card" style="display:none; padding:10px;">
@@ -517,6 +518,7 @@
       <div><strong id="manageCampName"></strong> <span id="manageCampArchived" class="badge">Archived</span></div>
       <div class="row-wrap">
         <button type="button" class="sm gold" onclick="openChronicle()">📖 Chronicle</button>
+        <button type="button" class="sm gold admin-only" onclick="openBackup()">💾 Back up</button>
         <button type="button" class="sm admin-only" onclick="openAdventureBook()">📚 Adventure Book</button>
         <button type="button" class="sm admin-only" onclick="openExtractor()">📥 Book Extractor</button>
         <button type="button" class="sm" onclick="openTvRemote()">📺 TV Screen</button>
@@ -605,10 +607,11 @@
 <div id="gate" role="dialog" aria-modal="true" aria-label="Sign in"><div id="gateBody"></div></div>
 
 <div id="toast"></div>
-<script src="./app.js?v=25.3"></script>
+<script src="./app.js?v=26.0"></script>
 <script src="./extractor.js?v=22.1"></script>
 <script src="./helper.js?v=25.0"></script>
 <script src="./party.js?v=25.2"></script>
+<script src="./backup.js?v=26.0"></script>
 <script src="./account.js?v=25.0"></script>
 </body>
 </html>

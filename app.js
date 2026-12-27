@@ -7728,7 +7728,7 @@ function renderTableModels() {
   setTablePopupBody(`
     ${canSwitch ? `<label class="toggle-row"><span><strong>Use real-world models</strong><br />Off when you're on the move. On when you're at the table with the models.</span>
       <input type="checkbox" ${camp.use_table_models ? "checked" : ""} onchange="setUseTableModels(this)" /></label>
-    <div class="popup-note">When it's on, the DM designs places from the models below, and 🏰 Build guide on the Grid tab shows where each one goes. This switch is for ${escapeHtml(camp.name || "this campaign")} only.</div>` : ""}
+    <div class="popup-note">When it's on, the DM designs places from the models below, and 🏰 Build guide on the Grid tab shows where each one goes. When you don't have the exact thing, the most similar model stands in for it. This switch is for ${escapeHtml(camp.name || "this campaign")} only.</div>` : ""}
     <div class="popup-section">
       <h4>Your models</h4>
       <div class="row-wrap">
@@ -7787,7 +7787,7 @@ function openModelForm(modelId = "") {
       <div class="field"><label for="modelDepth">Squares deep</label><input id="modelDepth" type="number" min="1" max="30" inputmode="numeric" value="${m?.depth || 1}" /></div>
       <div class="field"><label for="modelCount">How many</label><input id="modelCount" type="number" min="1" max="200" inputmode="numeric" value="${m?.count || 1}" /></div>
     </div>
-    <div class="field"><label for="modelAbout">Description (optional)</label><textarea id="modelAbout" rows="2" maxlength="300" placeholder="What it looks like, so the DM can describe it">${escapeHtml(m?.description || "")}</textarea></div>
+    <div class="field"><label for="modelAbout">Description (optional)</label><textarea id="modelAbout" rows="2" maxlength="300" placeholder="What it looks like, so the DM knows what it could stand in for">${escapeHtml(m?.description || "")}</textarea></div>
     <button class="primary" onclick="submitModel()">Save</button>
     <div class="row-wrap">
       <button onclick="openTableModels()">Back to the list</button>
@@ -7873,11 +7873,14 @@ function pieceText(p) {
   return `${where}${way}`;
 }
 
-// A miniature with a matching name, while there are any left
+// The miniature the server chose for each creature, which may be a similar one standing in. Without one, it goes by name.
 function matchMinis(tokens, models) {
   const words = text => String(text).toLowerCase().match(/[a-z]{3,}/g) || [];
-  const left = models.filter(m => m.kind === "mini").map(m => ({ ...m }));
+  const chosen = tk => models.find(m => tk.model_id && m.model_id === tk.model_id);
+  const left = models.filter(m => m.kind === "mini")
+    .map(m => ({ ...m, count: m.count - tokens.filter(tk => tk.model_id === m.model_id).length }));
   return tokens.map(tk => {
+    if (chosen(tk)) return { token: tk, mini: chosen(tk) };
     const names = words(`${tk.name} ${tk.token_id}`).map(w => w.replace(/s$/, ""));
     const mini = left.find(m => m.count > 0 && words(m.name).some(w => names.includes(w.replace(/s$/, ""))));
     if (mini) mini.count--;
@@ -7932,7 +7935,7 @@ function renderBuildGuide() {
       ${pieces.length ? pieces.map((p, i) => `
         <div class="offer-row">
           <label class="build-step"><input type="checkbox" ${builtPieces.has(p.placement_id) ? "checked" : ""} data-piece="${escapeHtml(p.placement_id)}" onchange="tickPiece(this)" />
-            <span><strong>${i + 1}. ${escapeHtml(p.name)}</strong><br /><span class="popup-note">${pieceText(p)}</span></span></label>
+            <span><strong>${i + 1}. ${escapeHtml(p.name)}</strong>${p.stands_for ? ` as ${escapeHtml(p.stands_for)}` : ""}<br /><span class="popup-note">${pieceText(p)}</span></span></label>
           ${canAct ? `<button data-piece="${escapeHtml(p.placement_id)}" data-name="${escapeHtml(p.name)}" onclick="liftPiece(this.dataset.piece, this.dataset.name)">Take off</button>` : ""}
         </div>`).join("") : `<div class="popup-note">${models.length ? "None of your models are on this grid." : "Add your models in Settings, under Real-World Models."}</div>`}
       ${grid.fog_enabled ? `<div class="popup-note">🌫 More may appear here as you explore.</div>` : ""}
@@ -7956,7 +7959,9 @@ function tickPiece(box) {
 
 async function fitModels() {
   const res = await runTableAction(() => apiFetch(campaignPath("/grid/models/auto"), "POST"));
-  if (res) showToast(res.placed ? `Placed ${res.placed} more model${res.placed === 1 ? "" : "s"}.` : "No more of your models match what's on this grid.", 4000);
+  if (!res) return;
+  const done = [res.placed && `Placed ${countText(res.placed, "more model")}.`, res.minis && `Chose ${countText(res.minis, "miniature")}.`].filter(Boolean);
+  showToast(done.join(" ") || "No more of your models match what's on this grid.", 4000);
 }
 
 async function liftPiece(placementId, name) {
@@ -7969,7 +7974,8 @@ async function liftPiece(placementId, name) {
 function openPlaceModel() {
   const { models } = currentState.table_models;
   const used = {};
-  (currentState.active_grid.models || []).forEach(p => { used[p.model_id] = (used[p.model_id] || 0) + 1; });
+  const { models: pieces, tokens } = currentState.active_grid;
+  [...(pieces || []), ...(tokens || []).filter(tk => tk.model_id)].forEach(p => { used[p.model_id] = (used[p.model_id] || 0) + 1; });
   const free = models.filter(m => m.kind !== "mini" && m.count > (used[m.model_id] || 0));
   openTablePopup("Place a model", { kind: "model-place" }, free.length ? `
     <div class="field"><label for="placeModel">Model</label><select id="placeModel">${free.map(m =>

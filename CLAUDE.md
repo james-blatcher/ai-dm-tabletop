@@ -43,7 +43,7 @@ Never open or repeat any file there that holds a password or key.
 - Put names and other text from the DM in `data-` attributes, not inside `onclick` code. An apostrophe would break it.
 - Pass the active speaker as `viewer` when loading state or using shops and loot, or whispered ones stay hidden.
 - Add `viewerQuery()` to any request for an NPC, picture or contract, and clear private items in `onSpeakerChange`.
-- Rolls the DM asks for arrive as `roll_requests` and open one pop-up at a time (`askForRolls`). The server does the sum and writes the message, so send results with `sendRollResults`, never as typed chat.
+- Rolls the DM asks for arrive as `roll_requests` and open one pop-up at a time (`askForRolls`). The server does the sum and writes the message, so send results with `sendRollResults`, never as typed chat. A roll's pop-up comes back until it's answered or the player presses Close (`dismissTablePopup`), so close pop-ups in code with `closeTablePopup`.
 - `heroControl(c)` says who is playing a hero: "" (a player), "ai", "me" or "other". Use `rollsAreMine` before opening a roll or save, so nobody gets the pop-ups of a hero someone else has taken over. Messages sent for the table, not for a hero, must go as `Party`, or they'd take a hero over.
 - The level-up page's dropdowns come from `choices` in the server's level-up plan. Don't list spells or features in this repository.
 - A character sheet PDF is sent whole to the server's `read-pdf` route, which saves nothing. `openImportedCharacter` puts the answer in the manual form for the player to check and save.

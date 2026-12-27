@@ -5621,8 +5621,9 @@ function showMissingCampaign() {
 }
 
 // Same rule as the server: capitals, extra spaces and curly apostrophes don't matter
+// Few keyboards have an Ä, so accents are left out of it, as the server does
 function sameName(a, b) {
-  const plain = s => String(s || "").replace(/[‘’]/g, "'").trim().replace(/\s+/g, " ").toLowerCase();
+  const plain = s => String(s || "").normalize("NFKD").replace(/\p{M}/gu, "").replace(/[‘’]/g, "'").trim().replace(/\s+/g, " ").toLowerCase();
   return plain(a) !== "" && plain(a) === plain(b);
 }
 

@@ -1128,32 +1128,58 @@ function renderCombatBar(combat) {
   const chips = list.map((c, idx) => {
     const activeCls = idx === activeIdx ? "active-turn" : "";
     const kindCls = c.kind === "enemy" ? "kind-enemy" : "kind-player";
-    const health = inFog.has(c.id) ? null : healthOf(c.id);
+    // Someone taken off the grid is dead or gone. The last health they had only means something if it was none.
+    const gone = c.off_grid && c.hp !== 0;
+    const health = gone || inFog.has(c.id) ? null : healthOf(c.id);
     const hpStr = health ? ` (${health.hp}/${health.max})` : "";
     const mark = controlMark(findChar(c.id) || findHeroByName(c.name) || {});
-    return `<div class="init-chip ${kindCls} ${activeCls}${health?.hp === 0 ? " down" : ""}">
+    return `<div class="init-chip ${kindCls} ${activeCls}${gone || health?.hp === 0 ? " down" : ""}">
       <span>${idx === activeIdx ? "▶ " : ""}<strong>${c.initiative}</strong> ${escapeHtml(c.name + mark)}${hpStr}</span>${health ? healthBarHtml(health) : ""}</div>`;
   }).join("");
 
+  const waiting = dmPlaysNow();
+  const turnButtons = waiting
+    ? `<button class="xs gold" onclick="letDmPlay()">▶ Play ${escapeHtml(waiting.name)}'s turn</button>
+       <button class="xs" onclick="nextCombatTurn()">Skip</button>`
+    : `<button class="xs gold" onclick="nextCombatTurn()">Next Turn →</button>`;
   bar.innerHTML = `
     <div class="row-wrap between">
       <strong style="color:var(--gold); font-size:0.8rem;">⚔ ROUND ${combat.round || 1} — ${escapeHtml(current.name)}'s Turn${FIGHT_DIFFICULTIES[combat.difficulty] ? ` <span class="badge">${FIGHT_DIFFICULTIES[combat.difficulty][0]} fight</span>` : ""}</strong>
       <div class="row-wrap">
-        <button class="xs gold" onclick="nextCombatTurn()">Next Turn →</button>
+        ${turnButtons}
         <button class="xs" onclick="endCombatNow()">End Combat</button>
       </div>
     </div>
     <div class="init-track">${chips}</div>
   `;
   bar.classList.add("active");
+  // On a phone the order is wider than the screen, so bring whoever's turn it is into view
+  const track = bar.querySelector(".init-track");
+  const chip = track.querySelector(".active-turn");
+  track.scrollLeft = chip.offsetLeft - track.offsetLeft - (track.clientWidth - chip.offsetWidth) / 2;
 }
 
+let turnMoving = false;
+
+// Ends the turn that's showing. If the DM plays whoever is next, it carries straight on until a person's turn.
 async function nextCombatTurn() {
+  const combat = currentState?.combat;
+  if (turnMoving || !combat?.active) return;
+  if (remoteDmBusy || localTurnInFlight) return showToast("Wait for the DM to finish replying first.", 3500);
+  turnMoving = true;
   try {
-    await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/combat/next-turn`, "POST");
+    // The server only moves on from the turn we can see, so two people pressing this don't skip somebody
+    await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/combat/next-turn`, "POST", {
+      round_number: Number(combat.round) || 1, turn_index: Number(combat.turn_index) || 0
+    });
     await refreshState(true);
+    if (dmPlaysNow()) letDmPlay();
+    else showToast(`It's ${currentState.combat.combatants[currentState.combat.turn_index]?.name}'s turn.`);
   } catch (e) {
-    showToast(`Turn advance failed: ${e.message}`, 4000);
+    showToast(e.message, 4000);
+    if (e.status === 409) refreshState(true);
+  } finally {
+    turnMoving = false;
   }
 }
 

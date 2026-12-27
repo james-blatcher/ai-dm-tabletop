@@ -55,6 +55,7 @@ Never open or repeat any file there that holds a password or key.
 - The names in `SOUND_BLOCKS` must match `SOUNDS` in the backend's `table_engine.py`.
 - A campaign book is opened on the player's own device and sent to the server in parts, because it's too big for the Drive bridge. Nothing from a book ever goes in this repository. The players are the ones using it, so names and pictures from the book only show behind a spoilers button.
 - Rules text comes from the server. Don't copy rulebook pages into this repository.
+- `nextCombatTurn` ends the turn that's showing, then `letDmPlay` asks the DM to play on if the next turn is a monster's or an AI hero's (`dmPlaysNow`). Send the round and turn that were showing, so two people pressing it only move it on once.
 - Grid squares are named like `X3 Y-2`, to match the real grids: `X0 Y0` is the centre, X rises to the right and Y rises upwards. Use `squareName` and `parseCoord`, and never count from the top left in anything a player sees.
 - Physical dice are the default. The Helper is off by default and saved on each device. Its ticks are only a memory aid, and the options in each step come from `turn` in the server's `/actions` route.
 - Show dates as DD/MM/YYYY.

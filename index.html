@@ -11,7 +11,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/png" href="./icon-512.png" />
   <link rel="apple-touch-icon" href="./icon-512.png" />
-  <link rel="stylesheet" href="./styles.css?v=26.3" />
+  <link rel="stylesheet" href="./styles.css?v=27.0" />
 </head>
 <body data-view="chat">
 
@@ -543,6 +543,10 @@
         <button type="button" class="sm" onclick="openGuide('combat')">⚔ Combat</button>
         <button type="button" class="sm" onclick="openGuide('resting')">⛺ Resting</button>
       </div>
+      <div class="popup-note">New to the app?</div>
+      <div class="row-wrap">
+        <button type="button" class="sm gold" onclick="startTour()">👋 Show me around</button>
+      </div>
     </div>
 
     <!-- TABLETOP OPTIONS, CO-OP SYNC, ART & DM READ-ALOUD -->
@@ -603,15 +607,23 @@
   </form>
 </div>
 
+<!-- STAGE 21: THE GUIDED TOUR. FILLED IN BY tour.js -->
+<div id="tour">
+  <svg aria-hidden="true"><path id="tourShade" /><path id="tourRings" /></svg>
+  <div id="tourSafe"></div>
+  <div id="tourCard" role="dialog" aria-modal="true" aria-labelledby="tourTitle"></div>
+</div>
+
 <!-- STAGE 22: SIGNING IN AND JOINING. FILLED IN BY account.js -->
 <div id="gate" role="dialog" aria-modal="true" aria-label="Sign in"><div id="gateBody"></div></div>
 
 <div id="toast"></div>
-<script src="./app.js?v=26.3"></script>
+<script src="./app.js?v=27.0"></script>
 <script src="./extractor.js?v=26.1"></script>
 <script src="./helper.js?v=25.0"></script>
+<script src="./tour.js?v=27.0"></script>
 <script src="./party.js?v=25.2"></script>
 <script src="./backup.js?v=26.0"></script>
-<script src="./account.js?v=26.2"></script>
+<script src="./account.js?v=27.0"></script>
 </body>
 </html>

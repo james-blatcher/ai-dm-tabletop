@@ -1499,6 +1499,18 @@ details.tool-log ul { margin: 6px 0 2px 16px; }
 .roll-bar:empty { display: none; }
 .roll-bar button { min-height: 40px; white-space: normal; text-align: left; }
 .archived .roll-bar { display: none; }
+/* Stage 20: the Helper's "Your turn" strip */
+.helper-bar { display: flex; flex-direction: column; gap: 6px; padding: 8px 12px; border-top: 1px solid var(--border); background: var(--surface); font-size: 0.82rem; flex-shrink: 0; }
+.helper-bar:empty { display: none; }
+.helper-bar.my-turn { border-top-color: var(--gold); background: linear-gradient(90deg, #2a2114, #1b1622); }
+.helper-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.helper-line > :first-child { min-width: 0; overflow-wrap: anywhere; }
+.helper-line button { min-height: 36px; flex-shrink: 0; }
+.helper-steps { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
+.helper-step { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; min-height: 48px; padding: 5px 2px; font-size: 0.74rem; }
+.helper-line .helper-step { flex-direction: row; gap: 5px; min-height: 36px; padding: 5px 10px; }
+.helper-step.used { opacity: 0.6; border-style: dashed; color: var(--emerald); }
+.popup-warning.helper-used { border-color: var(--emerald); color: #a5ecc9; }
 .split-name { display: inline-flex; align-items: center; gap: 7px; min-height: 36px; }
 .split-name input { width: 20px; height: 20px; accent-color: var(--gold); }
 

@@ -22,6 +22,7 @@ Never open or repeat any file there that holds a password or key.
 
 - `index.html` is the layout, `styles.css` the look, `app.js` all the behaviour. `manifest.json` and `icon-512.png` make it installable.
 - `extractor.js` is the Book Extractor and the Book Maps pop-up. It loads after `app.js` and uses its helpers.
+- `helper.js` is the Helper for new players: the "Your turn" strip in fights, the "What now?" button and the Player guide. It loads after `app.js`.
 - `account.js` is signing in with Google, joining by invite, picking a hero, and the admin's People and invites page. It loads last.
 - `vendor/` holds two free libraries, copied in unchanged: pdf.js 4.10.38 (legacy build) draws PDF pages, and pdf-lib 1.17.1 splits them. They only load when the extractor runs.
 - Plain HTML, CSS and JavaScript. There is no build step, package manager or test suite.
@@ -32,8 +33,8 @@ Never open or repeat any file there that holds a password or key.
 - **This repository is public.** Never add PINs, keys, passwords, email addresses, Drive links or ids, or personal details.
 - The server decides what each person may do. Here, give anything only admins can use the class `admin-only`, and check `canPlay(charId)` before offering a button that changes a hero. Use `connected()` and `authHeaders()`, never the PIN directly.
 - Signing in must work when an iPhone's Home Screen app and Safari don't share storage. That's why the page Google returns to can show a code to type into the app. Don't use a Google pop-up.
-- When `styles.css`, `app.js`, `extractor.js` or `account.js` changes, raise its `?v=` number in `index.html`. Never rename the files.
-- Before committing, run `node --check` on `app.js`, `extractor.js` and `account.js`, and check the file wasn't cut short. A truncated upload has broken the live site before.
+- When `styles.css`, `app.js`, `extractor.js`, `helper.js` or `account.js` changes, raise its `?v=` number in `index.html`. Never rename the files.
+- Before committing, run `node --check` on `app.js`, `extractor.js`, `helper.js` and `account.js`, and check the file wasn't cut short. A truncated upload has broken the live site before.
 - Every pop-up must respect iPhone safe areas. Check phone and desktop widths.
 - New pop-ups should use the shared one: `openTablePopup(title, details, html)`. Its Close button stays in view, and sync never wipes a form in it.
 - Anything that deletes or resets asks for the name to be typed (`confirmFieldHtml`), and says what is kept.
@@ -51,7 +52,7 @@ Never open or repeat any file there that holds a password or key.
 - A campaign book is opened on the player's own device and sent to the server in parts, because it's too big for the Drive bridge. Nothing from a book ever goes in this repository. The players are the ones using it, so names and pictures from the book only show behind a spoilers button.
 - Rules text comes from the server. Don't copy rulebook pages into this repository.
 - Grid squares are named like `X3 Y-2`, to match the real grids: `X0 Y0` is the centre, X rises to the right and Y rises upwards. Use `squareName` and `parseCoord`, and never count from the top left in anything a player sees.
-- Physical dice are the default, and Action Coach is off by default.
+- Physical dice are the default. The Helper is off by default and saved on each device. Its ticks are only a memory aid, and the options in each step come from `turn` in the server's `/actions` route.
 - Show dates as DD/MM/YYYY.
 
 ## Working with James

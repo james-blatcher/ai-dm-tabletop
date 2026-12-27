@@ -11,7 +11,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/png" href="./icon-512.png" />
   <link rel="apple-touch-icon" href="./icon-512.png" />
-  <link rel="stylesheet" href="./styles.css?v=22.0" />
+  <link rel="stylesheet" href="./styles.css?v=22.2" />
 </head>
 <body data-view="chat">
 
@@ -47,6 +47,7 @@
 
     <div id="coopBusyBar" class="coop-busy-bar"></div>
     <div id="rollBar" class="roll-bar"></div>
+    <div id="helperBar" class="helper-bar"></div>
 
     <div class="composer">
       <div class="archived-banner">
@@ -57,13 +58,13 @@
       <div id="voiceStatusBanner" class="voice-banner"></div>
 
       <div class="quick-chips">
+        <button class="sm gold" id="btnWhatNow" style="display:none;" onclick="openWhatNow()" title="Ideas for what to ask, decide or do">💡 What now?</button>
         <button class="sm gold" onclick="openActions()" title="What your character can do right now">⚔ My actions</button>
         <button class="sm" onclick="fillPrompt('We inspect the room carefully. What stands out?')">Inspect room</button>
         <button class="sm" onclick="fillPrompt('What does ... look like?')">👁 Show me...</button>
         <button class="sm" onclick="fillPrompt('Set up a 5ft tactical grid for this area so we can place our minis.')">Request grid</button>
         <button class="sm" onclick="fillPrompt('We take a short rest and tend our wounds.')">Short rest</button>
         <button class="sm gold" id="btnSceneArt" onclick="generateSceneArt()">🎨 Illustrate</button>
-        <button class="sm" id="btnCoachToggle" onclick="toggleActionCoach()">🧭 Coach: OFF</button>
         <button class="sm" id="btnAmbience" onclick="openAmbience()" title="Background sound, on this device only">🎵 Ambience</button>
         <button class="sm" onclick="openKnow()" title="Search everything you've learned">🔎 What do we know?</button>
         <button class="sm" onclick="openTvRemote()" title="Show the map and art on a big screen">📺 TV</button>
@@ -526,6 +527,21 @@
       </div>
     </div>
 
+    <!-- STAGE 20: THE HELPER AND THE PLAYER GUIDE. SEE helper.js -->
+    <div class="settings-section">
+      <h3>New to D&amp;D?</h3>
+      <label class="toggle-row">
+        <span><strong>Helper</strong> (walks you through your turn in a fight, and adds a "What now?" button the rest of the time, on this device only)</span>
+        <input id="cfgHelper" type="checkbox" />
+      </label>
+      <div class="popup-note">Player guide:</div>
+      <div class="row-wrap">
+        <button type="button" class="sm" onclick="openGuide('before')">📘 Before you play</button>
+        <button type="button" class="sm" onclick="openGuide('combat')">⚔ Combat</button>
+        <button type="button" class="sm" onclick="openGuide('resting')">⛺ Resting</button>
+      </div>
+    </div>
+
     <!-- TABLETOP OPTIONS, CO-OP SYNC, ART & DM READ-ALOUD -->
     <div class="settings-section">
       <h3>Co-Op Sync, Visual Art &amp; DM Read-Aloud</h3>
@@ -540,10 +556,6 @@
       <label class="toggle-row">
         <span><strong>Auto-Paint Items, Handouts &amp; Landmarks</strong> (special discoveries; chat requests always paint)</span>
         <input id="cfgAutoPaintVis" type="checkbox" checked />
-      </label>
-      <label class="toggle-row">
-        <span><strong>Show Available Actions</strong> (Action Coach — off by default)</span>
-        <input id="cfgCoach" type="checkbox" />
       </label>
       <label class="toggle-row">
         <span><strong>Auto-Read DM Replies Aloud</strong></span>
@@ -592,8 +604,9 @@
 <div id="gate" role="dialog" aria-modal="true" aria-label="Sign in"><div id="gateBody"></div></div>
 
 <div id="toast"></div>
-<script src="./app.js?v=22.0"></script>
+<script src="./app.js?v=22.2"></script>
 <script src="./extractor.js?v=22.1"></script>
+<script src="./helper.js?v=22.2"></script>
 <script src="./account.js?v=22.0"></script>
 </body>
 </html>

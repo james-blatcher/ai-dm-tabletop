@@ -79,7 +79,7 @@ function loadConfig() {
 
 function loadPrefs() {
   return {
-    actionCoach: localStorage.getItem("aidm_coach") === "true",
+    helper: localStorage.getItem("aidm_helper") === "true", // helper.js
     autoReadDm: localStorage.getItem("aidm_autoread") === "true",
     autoPaintNpc: localStorage.getItem("aidm_autopaint_npc") !== "false",
     autoPaintDiscoveries: localStorage.getItem("aidm_autopaint_vis") !== "false",
@@ -93,7 +93,7 @@ function loadPrefs() {
 
 function savePrefs() {
   if (tvMode) return restartSyncLoop(); // the TV's own choices aren't this device's usual ones
-  localStorage.setItem("aidm_coach", String(prefs.actionCoach));
+  localStorage.setItem("aidm_helper", String(prefs.helper));
   localStorage.setItem("aidm_autoread", String(prefs.autoReadDm));
   localStorage.setItem("aidm_autopaint_npc", String(prefs.autoPaintNpc));
   localStorage.setItem("aidm_autopaint_vis", String(prefs.autoPaintDiscoveries));
@@ -101,7 +101,7 @@ function savePrefs() {
   localStorage.setItem("aidm_npc_voices", String(prefs.npcVoices));
   localStorage.setItem("aidm_voice", prefs.ttsVoiceName);
   localStorage.setItem("aidm_rate", String(prefs.ttsRate));
-  updateCoachUi();
+  refreshHelper();
   restartSyncLoop();
 }
 
@@ -270,6 +270,7 @@ function onSpeakerChange() {
     currentState.letters = (currentState.letters || []).filter(l => !l.is_private);
     currentState.roll_requests = (currentState.roll_requests || []).filter(r => !r.visible_to.length);
     renderRollBar();
+    renderHelperBar();
     renderLetters(currentState.letters);
     renderOpenOffers(currentState.offers);
     renderLore(currentState);
@@ -645,32 +646,12 @@ function setLoreSubtab(tab) {
   if (tab === "npcs" && currentState) warmNpcPortraits(currentState.npcs || []);
 }
 
-function updateCoachUi() {
-  const btn = document.getElementById("btnCoachToggle");
-  if (btn) {
-    btn.textContent = prefs.actionCoach ? "🧭 Coach: ON" : "🧭 Coach: OFF";
-    btn.classList.toggle("emerald", prefs.actionCoach);
-  }
-  const chk = document.getElementById("cfgCoach");
-  if (chk) chk.checked = prefs.actionCoach;
-}
-
-function toggleActionCoach() {
-  prefs.actionCoach = !prefs.actionCoach;
-  savePrefs();
-  showToast(
-    prefs.actionCoach
-      ? "Action Coach ON — DM will list remaining available actions."
-      : "Action Coach OFF — classic tabletop mode (no action hints)."
-  );
-}
-
 async function openSettings() {
   document.getElementById("cfgUrl").value = config.apiUrl;
   document.getElementById("cfgCamp").value = config.campaignId;
   document.getElementById("cfgDrive").value = config.driveSubpath;
   document.getElementById("cfgCoopSync").checked = prefs.liveCoopSync;
-  document.getElementById("cfgCoach").checked = prefs.actionCoach;
+  document.getElementById("cfgHelper").checked = prefs.helper;
   document.getElementById("cfgAutoRead").checked = prefs.autoReadDm;
   document.getElementById("cfgNpcVoices").checked = prefs.npcVoices;
   document.getElementById("cfgAutoPaintNpc").checked = prefs.autoPaintNpc;
@@ -808,6 +789,7 @@ function leaveOldCampaign() {
   document.getElementById("speakerSelect").value = "Party";
   rollsToSend = null;
   renderRollBar();
+  refreshHelper();
   closeTablePopup();
   document.getElementById("chatFeed").innerHTML =
     `<div class="empty">Switched campaign. Tap <strong>Start / Recap</strong> to load your opening.</div>`;
@@ -837,7 +819,7 @@ async function saveSettings(event) {
   localStorage.setItem("aidm_drive", config.driveSubpath);
 
   prefs.liveCoopSync = document.getElementById("cfgCoopSync").checked;
-  prefs.actionCoach = document.getElementById("cfgCoach").checked;
+  prefs.helper = document.getElementById("cfgHelper").checked;
   prefs.autoReadDm = document.getElementById("cfgAutoRead").checked;
   prefs.npcVoices = document.getElementById("cfgNpcVoices").checked;
   prefs.autoPaintNpc = document.getElementById("cfgAutoPaintNpc").checked;
@@ -1089,6 +1071,7 @@ function applyState(state) {
   refreshStage17(state);
   refreshStage18(state);
   refreshStage19(state);
+  refreshHelper();
 }
 
 // The health of anyone in a fight, by their token or turn order id. Heroes, bosses and vehicles keep their own record.
@@ -2016,7 +1999,6 @@ async function sendChat(overrideMsg = null, overrideSpeaker = null, overrideWhis
     const data = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/chat`, "POST", {
       speaker,
       message: msg,
-      show_available_actions: prefs.actionCoach,
       is_whisper: isWhisper,
       send_rolls: sendRolls
     });
@@ -2037,6 +2019,7 @@ async function sendChat(overrideMsg = null, overrideSpeaker = null, overrideWhis
     if (data.state?.campaign?.sync_version) {
       lastSyncVersion = Number(data.state.campaign.sync_version);
     }
+    helperMessageSent(speaker, msg); // before the new state, while it's still the turn they acted on
     if (data.state) applyState(data.state);
 
     // Trigger inline NPC encounter cards & auto-portraits
@@ -2108,6 +2091,7 @@ async function undoLastTurn(reroll = false) {
     const userCards = document.querySelectorAll("#chatFeed .msg.user");
     const lastCardWasWhisper = Boolean(userCards[userCards.length - 1]?.classList.contains("whisper"));
     _stripLastTurnFromFeed();
+    if (!reroll) helperTurnUndone();
     if (res.state?.campaign?.sync_version) {
       lastSyncVersion = Number(res.state.campaign.sync_version);
     }
@@ -4199,19 +4183,24 @@ function renderActions() {
     <div class="subtab-bar">${tabButton("general", "🧭 General")}${tabButton("combat", "⚔ Combat")}</div>
     ${data.warnings.map(w => `<div class="popup-warning">${escapeHtml(w)}</div>`).join("")}
     <div class="popup-note">Tap one to start your message, then finish the sentence and send it. Tap ⓘ to see what it does.</div>
-    ${data[tab].map(g => `
-      <div class="popup-section">
-        <h4>${escapeHtml(g.title)}</h4>
-        ${g.note ? `<div class="popup-small">${escapeHtml(g.note)}</div>` : ""}
-        <div class="action-grid">${g.options.map(o => `<div class="action-cell">
-          <button class="action-option${o.used_up ? " used-up" : ""}" data-start="${escapeHtml(o.prompt)}" onclick="useAction(this.dataset.start)">
-            <strong>${escapeHtml(o.label)}</strong>
-            ${o.detail ? `<span>${escapeHtml(o.detail)}</span>` : ""}
-            ${o.hint ? `<span class="action-hint">${escapeHtml(o.hint)}</span>` : ""}
-          </button>
-          ${o.about ? `<button class="action-info" ${aboutAttrs(o.about.kind, o.about.name, data.char_id, true)} aria-label="What is ${escapeHtml(o.label)}?">ⓘ</button>` : ""}
-        </div>`).join("")}</div>
-      </div>`).join("")}`);
+    ${actionGroupsHtml(data[tab], data.char_id, "useAction")}`);
+}
+
+// Groups of things to tap. `use` is the function that gets the start of the sentence.
+function actionGroupsHtml(groups, charId, use) {
+  return groups.map(g => `
+    <div class="popup-section">
+      <h4>${escapeHtml(g.title)}</h4>
+      ${g.note ? `<div class="popup-small">${escapeHtml(g.note)}</div>` : ""}
+      <div class="action-grid">${g.options.map(o => `<div class="action-cell">
+        <button class="action-option${o.used_up ? " used-up" : ""}" data-start="${escapeHtml(o.prompt)}" onclick="${use}(this.dataset.start)">
+          <strong>${escapeHtml(o.label)}</strong>
+          ${o.detail ? `<span>${escapeHtml(o.detail)}</span>` : ""}
+          ${o.hint ? `<span class="action-hint">${escapeHtml(o.hint)}</span>` : ""}
+        </button>
+        ${o.about ? `<button class="action-info" ${aboutAttrs(o.about.kind, o.about.name, charId, true)} aria-label="What is ${escapeHtml(o.label)}?">ⓘ</button>` : ""}
+      </div>`).join("")}</div>
+    </div>`).join("");
 }
 
 // Changing your mind swaps the start. Anything you've written yourself is kept, and the new start goes after it.
@@ -4268,6 +4257,10 @@ async function openAbout({ kind, name, char: charId, back }) {
 
 function backToActions() {
   const actions = tablePopup.back;
+  if (actions.kind === "step") {
+    openTablePopup(stepTitle(actions.step), actions, "");
+    return renderStep();
+  }
   openTablePopup(`⚔ ${actions.data.name}'s actions`, actions, "");
   renderActions();
 }
@@ -7742,7 +7735,7 @@ async function submitRemoveLayout() {
 window.addEventListener("DOMContentLoaded", () => {
   if (tvMode) startTv();
   setupChatInput();
-  updateCoachUi();
+  refreshHelper();
   updateWhisperUi();
   updateGridToolsUi();
   refreshVoices();

@@ -27,6 +27,7 @@ Never open or repeat any file there that holds a password or key.
 - `party.js` is the heroes the AI plays: the switch, "How they fight", and the bar above the message box for taking one over and handing them back. It loads before `account.js`.
 - `backup.js` is backing up a campaign to Google Drive, starting a new one from a backup, and keeping the PDF a hero was imported from. It loads before `account.js`.
 - `account.js` is signing in with Google, joining by invite, picking a hero, and the admin's People and invites page. It loads last.
+- `sounds/` holds the sound effects. `CREDITS.md` there says where each came from.
 - `vendor/` holds two free libraries, copied in unchanged: pdf.js 4.10.38 (legacy build) draws PDF pages, and pdf-lib 1.17.1 splits them. They only load when the extractor runs.
 - Plain HTML, CSS and JavaScript. There is no build step, package manager or test suite.
 - `main` is the live site. Merging publishes it.
@@ -59,6 +60,8 @@ Never open or repeat any file there that holds a password or key.
 - Tapping an attack, spell or item on the sheet (or ⓘ in My actions) opens `openAbout`, which shows what the server's `/describe` route returns. The drawings of each shape are in `SHAPES`, and its names must match `shape` in the backend's `details_2014.json`.
 - `?tv=1` turns the page into the shared TV screen. It always asks the server as `Party`. Never give it a way to load as a character, and never let it paint or save anything.
 - The names in `SOUND_BLOCKS` must match `SOUNDS` in the backend's `table_engine.py`.
+- The names in `EFFECTS` must match `EFFECTS` in the backend's `table_engine.py`, and each needs its file in `sounds/`. Only add recordings that are public domain or free to sell, and list them in `sounds/CREDITS.md`. The server sends each sound's place in the DM's words, never a mark to find.
+- Sounds the app makes go through `openAudio`, started by a tap. An effect plays only on the device that was tapped. A future AI narrator is meant to play them by itself on one device: the TV, else James's, else James's dad's.
 - A campaign book is opened on the player's own device and sent to the server in parts, because it's too big for the Drive bridge. The app never saves the PDF, so the extractor shows the Drive folder to put it in (`bookFolder`), which must match the one in the backend's `maps_engine.py`. Books never go in a campaign's folder. Several PDFs are a queue of separate books unless someone says they're parts of one, and it must be able to run all night unwatched: one book failing never stops the rest, and `extractTry` waits out lost connections. Nothing from a book ever goes in this repository. The players are the ones using it, so names and pictures from the book only show behind a spoilers button.
 - The server picks the real miniature for each creature (`model_id` on its token) and says what a model stands in for (`stands_for`). The build guide only shows them.
 - Rules text comes from the server. Don't copy rulebook pages into this repository.

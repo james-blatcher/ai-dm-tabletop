@@ -86,6 +86,7 @@ function loadPrefs() {
     liveCoopSync: localStorage.getItem("aidm_coop_sync") !== "false",
     npcVoices: localStorage.getItem("aidm_npc_voices") !== "false",
     followSound: localStorage.getItem("aidm_follow_sound") === "true",
+    effects: localStorage.getItem("aidm_effects") !== "false",
     ttsVoiceName: localStorage.getItem("aidm_voice") || "",
     ttsRate: parseFloat(localStorage.getItem("aidm_rate") || "1.0")
   };
@@ -1891,7 +1892,7 @@ function appendMessage(role, text, actions = [], extraClass = "", gridSnapshot =
       ${readBtnHtml}
     </div>
     ${recapImgHtml}
-    <div class="msg-body">${renderMarkdown(text)}</div>
+    <div class="msg-body">${withEffects(text, meta?.sounds)}</div>
     ${gridCardHtml}
     ${toolsHtml}
   `;
@@ -2186,7 +2187,7 @@ async function sendChat(overrideMsg = null, overrideSpeaker = null, overrideWhis
       appendBargainCards(w.bargains);
     });
     const dmCard = appendMessage(
-      "model", data.dm_reply, data.actions_taken || [], "", data.state?.active_grid || null, null, turnMeta
+      "model", data.dm_reply, data.actions_taken || [], "", data.state?.active_grid || null, null, { ...turnMeta, sounds: data.sounds }
     );
     if (data.state?.campaign?.sync_version) {
       lastSyncVersion = Number(data.state.campaign.sync_version);
@@ -5638,8 +5639,16 @@ function openAmbience() {
     <div class="popup-section" id="storySounds"></div>
     <div class="field"><label for="ambienceVol">Volume</label>
       <input id="ambienceVol" type="range" min="0" max="1" step="0.05" value="${ambience.volume}" oninput="setAmbienceVolume(this.value)" style="padding:0;" /></div>
-    <button onclick="stopAmbience()">Stop all</button>
-    <div class="popup-note">No sound on iPhone? Check the silent switch and the volume. It pauses while the microphone listens and goes quieter while the DM reads aloud.</div>
+    <button onclick="stopAmbience()">Stop the background</button>
+    <div class="popup-section">
+      <label class="toggle-row"><span><strong>Sound effects</strong><br />Now and then the DM adds a ▶ button to its message. Tap it when you reach that part</span>
+        <input type="checkbox" ${prefs.effects ? "checked" : ""} onchange="setEffectsOn(this.checked)" /></label>
+      <div class="field"><label for="effectsVol">Effects volume</label>
+        <input id="effectsVol" type="range" min="0" max="1" step="0.05" value="${effects.volume}" oninput="setEffectsVolume(this.value)" style="padding:0;" /></div>
+      <details><summary>Play one yourself (${Object.keys(EFFECTS).length})</summary>
+        <div class="choice-grid" style="margin-top:8px;">${Object.keys(EFFECTS).map(id => effectButtonHtml(id, "")).join("")}</div></details>
+    </div>
+    <div class="popup-note">No sound on iPhone? Check the silent switch and the volume. The background pauses while the microphone listens, and goes quieter while the DM reads aloud or an effect plays.</div>
   `);
   updateAmbienceUi();
 }
@@ -5658,6 +5667,27 @@ function setAudioSession(type) {
   try { if (navigator.audioSession) navigator.audioSession.type = type; } catch { /* not supported */ }
 }
 
+// Everything the app plays itself goes through here: the background and the sound effects. Call it from a tap.
+function openAudio() {
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (!Ctx) {
+    showToast("This browser can't play sounds.");
+    return false;
+  }
+  setAudioSession("ambient");
+  if (!ambience.ctx) {
+    ambience.ctx = new Ctx();
+    ambience.master = ambience.ctx.createGain();
+    ambience.master.gain.value = 0;
+    // The compressor stops several loud layers together from distorting
+    ambience.out = ambience.ctx.createDynamicsCompressor();
+    ambience.master.connect(ambience.out).connect(ambience.ctx.destination);
+    ambience.noise = { white: makeNoise(ambience.ctx, false), brown: makeNoise(ambience.ctx, true) };
+  }
+  if (!voiceListening) ambience.ctx.resume();
+  return true;
+}
+
 function toggleAmbience(id) {
   if (ambience.layers[id]) {
     stopAmbienceLayer(id);
@@ -5665,19 +5695,7 @@ function toggleAmbience(id) {
     return updateAmbienceUi();
   }
   const build = ambienceBuilder(id);
-  if (!build) return;
-  const Ctx = window.AudioContext || window.webkitAudioContext;
-  if (!Ctx) return showToast("This browser can't play ambience.");
-  setAudioSession("ambient");
-  if (!ambience.ctx) {
-    ambience.ctx = new Ctx();
-    ambience.master = ambience.ctx.createGain();
-    ambience.master.gain.value = 0;
-    // The compressor stops several loud layers together from distorting
-    ambience.master.connect(ambience.ctx.createDynamicsCompressor()).connect(ambience.ctx.destination);
-    ambience.noise = { white: makeNoise(ambience.ctx, false), brown: makeNoise(ambience.ctx, true) };
-  }
-  if (!voiceListening) ambience.ctx.resume();
+  if (!build || !openAudio()) return;
 
   const out = ambience.ctx.createGain();
   out.gain.setValueAtTime(0, ambience.ctx.currentTime);
@@ -5719,11 +5737,12 @@ function setAmbienceVolume(v) {
 function applyAmbienceVolume() {
   if (!ambience.ctx) return;
   const speaking = "speechSynthesis" in window && window.speechSynthesis.speaking;
-  ambience.master.gain.setTargetAtTime(ambience.volume * (speaking ? 0.3 : 1), ambience.ctx.currentTime, 0.15);
+  ambience.master.gain.setTargetAtTime(ambience.volume * (speaking || effects.playing ? 0.3 : 1), ambience.ctx.currentTime, 0.15);
 }
 
 // The microphone needs the audio session to itself on iPhone
 function pauseAmbienceForMic(paused) {
+  if (paused) stopEffect();
   if (!ambience.ctx || !Object.keys(ambience.layers).length) return;
   setAudioSession(paused ? "auto" : "ambient");
   if (paused) ambience.ctx.suspend();
@@ -7371,6 +7390,116 @@ function buildSoundscape(layer, blocks) {
   };
 }
 
+/* ---- Sound effects ---- */
+
+// The recordings in the sounds folder, by file name. The DM picks from these, so keep the names the same as EFFECTS in the
+// backend's table_engine.py. Where each came from is in sounds/CREDITS.md: only add ones that are free to share and sell.
+const EFFECTS = {
+  "wolf-howl": "🐺 Wolf howl", "monster-roar": "👹 Monster roar", "dragon-roar": "🐉 Dragon roar", "undead-groan": "🧟 Undead groan",
+  "rattling-bones": "💀 Rattling bones", "explosion": "💥 Explosion", "thunder": "⚡ Thunder", "cave-in": "🪨 Cave-in",
+  "creaking-door": "🚪 Creaking door", "door-slam": "🚪 Door slam", "stone-door": "🗿 Stone door", "rattling-chains": "⛓ Rattling chains",
+  "bell-toll": "🔔 Bell toll", "glass-smash": "🍷 Glass smash", "war-horn": "📯 War horn", "trumpet-fanfare": "🎺 Trumpet fanfare",
+  "war-drums": "🥁 War drums", "heartbeat": "💓 Heartbeat", "heavy-footsteps": "👣 Heavy footsteps", "wing-beats": "🦇 Wing beats",
+  "crows": "🐦 Crows", "owl-hoot": "🦉 Owl hoot", "horse-neigh": "🐴 Horse neigh", "insect-swarm": "🐝 Insect swarm",
+  "splash": "🌊 Splash", "sword-clash": "⚔ Sword clash", "magic-surge": "✨ Magic surge", "cracking-ice": "🧊 Cracking ice",
+  "choir": "😇 Choir", "ominous-organ": "🎹 Ominous organ", "applause": "👏 Applause"
+};
+
+const effects = { files: {}, playing: null, volume: loadEffectsVolume() };
+
+function loadEffectsVolume() {
+  const saved = parseFloat(localStorage.getItem("aidm_effects_vol"));
+  return saved >= 0 && saved <= 1 ? saved : 0.8;
+}
+
+function effectButtonHtml(id, size = "xs") {
+  return `<button class="effect-btn ${size}" data-effect="${id}" onclick="playEffect(this)">▶ ${EFFECTS[id]}</button>`;
+}
+
+// The DM's words, with a button where each sound belongs. The server took the DM's marks out, and says how far in each one goes.
+function withEffects(text, sounds) {
+  const ready = (sounds || []).filter(s => EFFECTS[s.sound]); // one that's missing is from a newer version of the DM than this page
+  if (!ready.length) return renderMarkdown(text);
+  let marked = text;
+  [...ready].sort((a, b) => b.at - a.at).forEach(s => {
+    marked = `${marked.slice(0, s.at)}\uE000${s.sound}\uE001${marked.slice(s.at)}`;
+    loadEffect(s.sound).catch(() => {}); // so it's instant when tapped. A failed one is tried again then
+  });
+  return renderMarkdown(marked).replace(/\uE000([a-z-]+)\uE001/g, (_, id) => ` ${effectButtonHtml(id)}`);
+}
+
+function loadEffect(id) {
+  effects.files[id] ||= fetch(`./sounds/${id}.mp3`).then(res => {
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.arrayBuffer();
+  }).catch(e => {
+    delete effects.files[id];
+    throw e;
+  });
+  return effects.files[id];
+}
+
+// Plays on this device only. A second tap stops it, and starting another replaces it.
+async function playEffect(btn) {
+  const id = btn.dataset.effect;
+  const again = effects.playing?.id === id;
+  stopEffect();
+  if (again) return;
+  if (voiceListening) return showToast("Turn the microphone off first, then play the sound.");
+  if (!openAudio()) return;
+  const now = effects.playing = { id, source: null };
+  showEffectButtons();
+  try {
+    const file = await loadEffect(id);
+    // Decoding empties what it's given, so give it a copy
+    const sound = await ambience.ctx.decodeAudioData(file.slice(0));
+    if (effects.playing !== now) return;
+    now.source = ambience.ctx.createBufferSource();
+    now.gain = ambience.ctx.createGain();
+    now.source.buffer = sound;
+    now.gain.gain.value = effects.volume;
+    now.source.connect(now.gain).connect(ambience.out);
+    now.source.onended = () => { if (effects.playing === now) stopEffect(); };
+    now.source.start();
+    applyAmbienceVolume(); // the background dips underneath
+  } catch {
+    if (effects.playing !== now) return;
+    stopEffect();
+    showToast("That sound didn't load. Check the connection and tap it again.");
+  }
+}
+
+function stopEffect() {
+  const old = effects.playing;
+  if (!old) return;
+  effects.playing = null;
+  if (old.source) old.source.stop();
+  applyAmbienceVolume();
+  if (!Object.keys(ambience.layers).length) setAudioSession("auto");
+  showEffectButtons();
+}
+
+function showEffectButtons() {
+  document.querySelectorAll(".effect-btn").forEach(b => {
+    const on = effects.playing?.id === b.dataset.effect;
+    b.textContent = `${on ? "⏹" : "▶"} ${EFFECTS[b.dataset.effect]}`;
+    b.classList.toggle("active-toggle", on);
+  });
+}
+
+function setEffectsVolume(v) {
+  effects.volume = Number(v);
+  localStorage.setItem("aidm_effects_vol", String(effects.volume));
+  if (effects.playing?.gain) effects.playing.gain.gain.value = effects.volume;
+}
+
+// Off hides the DM's buttons on this device. The list in the Ambience pop-up still works.
+function setEffectsOn(on) {
+  prefs.effects = on;
+  localStorage.setItem("aidm_effects", String(on));
+  document.body.classList.toggle("no-effects", !on);
+}
+
 function storySound(id) {
   return (currentState?.soundscapes || []).find(s => `story:${s.sound_id}` === id);
 }
@@ -8072,5 +8201,6 @@ window.addEventListener("DOMContentLoaded", () => {
     }
   });
 
+  setEffectsOn(prefs.effects);
   startAccount();
 });

@@ -521,6 +521,19 @@ nav.bottom-nav button.active {
 .msg-body p { margin-bottom: 8px; }
 .msg-body p:last-child { margin-bottom: 0; }
 .msg-body ul { margin: 6px 0 6px 18px; }
+.msg-body .effect-btn {
+  display: inline-block;
+  width: auto;
+  min-height: 32px;
+  padding: 4px 11px;
+  border-color: var(--gold);
+  border-radius: 999px;
+  color: var(--gold);
+  font-size: 0.8rem;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.no-effects .msg-body .effect-btn { display: none; }
 
 details.tool-log {
   margin-top: 10px;

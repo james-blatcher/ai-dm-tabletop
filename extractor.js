@@ -14,10 +14,13 @@ const EXTRACT = {
   thumbSide: 1100,
   pictureSide: 2400,
   canvasPixels: 16_000_000, // iPhones draw nothing on a canvas bigger than this
-  atOnce: 2
+  atOnce: 2,
+  busyMinutes: 10           // how long one page waits for a busy AI or Drive
 };
 
-let extraction = null; // the job that's running, or the last one: { bookId, title, stage, done, total, log, running, stop }
+// The books being worked through, or the last ones: { jobs, current, running, stop, waiting, unseen }.
+// A job is one book: { bookId, title, files, want, state, stage, done, total, counts, problems, failed, ... }
+let extraction = null;
 
 const bookPath = (bookId, tail = "") => `/books/${encodeURIComponent(bookId)}${tail}`;
 const newBookId = title => title.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 60).replace(/^_|_$/g, "");
@@ -26,28 +29,40 @@ const bookFolder = bookId => `AI_DM_Vault/Adventure_Books/${bookId}`;
 const isBookMap = kind => kind !== "character" && kind !== "item";
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-/* ---- Choosing the book and the file ---- */
+/* ---- Choosing the books and the files ---- */
 
-function openExtractor() {
+function openExtractor(again = false) {
   closeSettings();
-  if (extraction?.running) return renderExtraction();
+  if (extraction?.running || (extraction?.unseen && !again)) return renderExtraction();
   const camp = openCampaign();
   const mine = camp ? camp.adventure_book_id || camp.campaign_id : "";
+  const unfinished = [...new Set(Object.values(rememberedBooks()).filter(b => !b.done).map(b => b.title))];
   openTablePopup("📥 Book Extractor", { kind: "extractor" }, `
-    <div class="popup-note">Reads a campaign book's PDF once. The DM can then look things up in it, and each map, character and object is kept in Google Drive as its own picture. Best on a laptop, with this page left open.</div>
+    <div class="popup-note">Reads a campaign book's PDF once. The DM can then look things up in it, and each map, character and object is kept in Google Drive as its own picture. Best on a laptop, with this page left open. You don't need to start a campaign first.</div>
+    ${unfinished.length ? `<div class="popup-warning">Not finished last time: ${unfinished.map(escapeHtml).join(", ")}. Choose the same PDFs again to carry on. What's already saved isn't done again.</div>` : ""}
     <div class="field">
-      <label for="exBook">Which book is it?</label>
-      <select id="exBook" onchange="checkExtractBook()"></select>
-    </div>
-    <div class="field" id="exNewRow" style="display:none;">
-      <label for="exTitle">The new book's name</label>
-      <input id="exTitle" autocomplete="off" placeholder="e.g. Curse of Strahd" oninput="showBookFolder()" />
-    </div>
-    <div id="exStatus" class="popup-note" role="status"></div>
-    <div class="field">
-      <label for="exFiles">The book's PDF, from this device</label>
-      <input id="exFiles" type="file" accept="application/pdf,image/jpeg,image/png" multiple />
+      <label for="exFiles">The PDF, from this device. Choose several to queue them up.</label>
+      <input id="exFiles" type="file" accept="application/pdf,image/jpeg,image/png" multiple onchange="chooseExtractFiles()" />
       <div class="popup-small">If it's in Google Drive, open it there and download it first. You can also choose map pictures (JPG or PNG).</div>
+    </div>
+    <div class="field" id="exModeRow" style="display:none;">
+      <label for="exMode">You chose several PDFs. What are they?</label>
+      <select id="exMode" onchange="showExtractForm()">
+        <option value="queue">Different books, done one after another</option>
+        <option value="parts">Parts of one book, in page order</option>
+      </select>
+    </div>
+    <div class="popup-section" id="exQueue" style="display:none;"></div>
+    <div id="exOne" style="display:contents;">
+      <div class="field">
+        <label for="exBook">Which book is it?</label>
+        <select id="exBook" onchange="this.dataset.picked = 'yes'; checkExtractBook()"></select>
+      </div>
+      <div class="field" id="exNewRow" style="display:none;">
+        <label for="exTitle">The new book's name</label>
+        <input id="exTitle" autocomplete="off" placeholder="e.g. Curse of Strahd" oninput="showBookFolder()" />
+      </div>
+      <div id="exStatus" class="popup-note" role="status"></div>
       <div class="popup-small" id="exFolder"></div>
     </div>
     <div class="popup-section">
@@ -69,8 +84,86 @@ function openExtractor() {
   `);
   const popup = tablePopup;
   fillBookSelect(document.getElementById("exBook"), mine, "+ A new book").then(() => {
-    if (tablePopup === popup) checkExtractBook();
+    if (tablePopup !== popup) return;
+    if (document.getElementById("exFiles").files.length) chooseExtractFiles();
+    else checkExtractBook();
   });
+}
+
+// Which book each file belongs to, so choosing it again after a reload carries on with the same one
+function rememberedBooks() {
+  try { return JSON.parse(localStorage.getItem("aidm_extract_books")) || {}; } catch { return {}; }
+}
+
+const fileKey = file => `${file.name}_${file.size}`;
+
+function rememberBook(job, done) {
+  const books = rememberedBooks();
+  job.files.forEach(f => { books[fileKey(f)] = { bookId: job.bookId, title: job.title, done }; });
+  try { localStorage.setItem("aidm_extract_books", JSON.stringify(books)); } catch { /* it only saves typing later */ }
+}
+
+const isPdf = file => !/^image\//.test(file.type);
+const extractFiles = () => [...document.getElementById("exFiles").files];
+const queueing = () => extractFiles().filter(isPdf).length > 1 && document.getElementById("exMode").value === "queue";
+
+// The book a file looks like: the one it was before, one already loaded with the same words in its name, or a new one
+function guessBook(file) {
+  const options = [...document.getElementById("exBook").options].filter(o => o.value);
+  const before = rememberedBooks()[fileKey(file)];
+  if (before) return { bookId: options.some(o => o.value === before.bookId) ? before.bookId : "", title: before.title };
+  const title = file.name.replace(/\.[^.]+$/, "").replace(/[^\p{L}\p{N}'&]+/gu, " ").trim().slice(0, 80);
+  const words = s => new Set(s.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) || []);
+  const mine = words(title);
+  const same = options.find(o => {
+    const theirs = [...words(o.textContent)];
+    return theirs.length && theirs.every(w => mine.has(w));
+  });
+  return { bookId: same?.value || "", title };
+}
+
+function chooseExtractFiles() {
+  const sel = document.getElementById("exBook");
+  const pdfs = extractFiles().filter(isPdf);
+  document.getElementById("exModeRow").style.display = pdfs.length > 1 ? "" : "none";
+  if (sel.disabled) return; // the list of books is still loading, and this runs again when it's there
+  const before = pdfs.map(f => rememberedBooks()[fileKey(f)]?.bookId);
+  document.getElementById("exMode").value = pdfs.length > 1 && before[0] && before.every(b => b === before[0]) ? "parts" : "queue";
+  if (pdfs.length && !sel.dataset.picked) { // a book someone picked themselves is left alone
+    const guess = guessBook(pdfs[0]);
+    sel.value = guess.bookId;
+    document.getElementById("exTitle").value = guess.title;
+  }
+  document.getElementById("exQueue").innerHTML = `<h4>${plural(pdfs.length, "book")}, done in this order</h4>` + pdfs.map((file, i) => {
+    const guess = guessBook(file);
+    return `
+    <div class="field" data-queue="${i}">
+      <label for="exQBook${i}">${i + 1}. ${escapeHtml(file.name)}</label>
+      <select id="exQBook${i}" onchange="showQueueRow(${i})">${sel.innerHTML}</select>
+      <input id="exQTitle${i}" aria-label="Name of book ${i + 1}" autocomplete="off" value="${escapeHtml(guess.title)}" oninput="showQueueRow(${i})" />
+      <div class="popup-small" id="exQFolder${i}"></div>
+    </div>`;
+  }).join("");
+  pdfs.forEach((file, i) => {
+    document.getElementById(`exQBook${i}`).value = guessBook(file).bookId;
+    showQueueRow(i);
+  });
+  showExtractForm();
+}
+
+function showQueueRow(i) {
+  const book = document.getElementById(`exQBook${i}`).value;
+  const title = document.getElementById(`exQTitle${i}`);
+  title.style.display = book ? "none" : "";
+  const bookId = book || newBookId(title.value);
+  document.getElementById(`exQFolder${i}`).textContent = bookId ? `Google Drive folder: ${bookFolder(bookId)}` : "Give this book a name.";
+}
+
+function showExtractForm() {
+  const many = queueing();
+  document.getElementById("exQueue").style.display = many ? "" : "none";
+  document.getElementById("exOne").style.display = many ? "none" : "contents";
+  checkExtractBook();
 }
 
 function showBookFolder() {
@@ -81,9 +174,11 @@ function showBookFolder() {
 
 // The button says what it's about to do, so a missed box shows before it's pressed
 function labelExtractStart() {
+  const button = document.getElementById("btnExtract");
+  if (queueing()) return void (button.textContent = `Start all ${extractFiles().filter(isPdf).length} books`);
   const pages = parsePages(fieldValue("exPages"));
   const saved = document.getElementById("exRedo").dataset.saved === "yes";
-  document.getElementById("btnExtract").textContent = !pages ? "Write the pages like 12, 45-47"
+  button.textContent = !pages ? "Write the pages like 12, 45-47"
     : pages.length ? `Redo ${plural(pages.length, "page")}`
     : document.getElementById("exAgain").checked ? "Redo every page"
     : saved ? "Look for anything not saved yet" : "Start";
@@ -91,13 +186,14 @@ function labelExtractStart() {
 
 async function checkExtractBook() {
   const popup = tablePopup;
-  const bookId = document.getElementById("exBook").value;
+  const many = queueing();
+  const bookId = many ? "" : document.getElementById("exBook").value;
   const note = document.getElementById("exStatus");
   const text = document.getElementById("exText");
   const label = document.getElementById("exTextLabel");
   document.getElementById("exNewRow").style.display = bookId ? "none" : "";
+  if (text.disabled) text.checked = true;
   text.disabled = false;
-  text.checked = true;
   label.textContent = "Text, for the DM to search";
   note.textContent = "";
   const redo = document.getElementById("exRedo");
@@ -111,7 +207,7 @@ async function checkExtractBook() {
   note.textContent = "Checking what's already done...";
   try {
     const s = await apiFetch(bookPath(bookId));
-    if (tablePopup !== popup || document.getElementById("exBook").value !== bookId) return;
+    if (tablePopup !== popup || queueing() || document.getElementById("exBook").value !== bookId) return;
     if (s.text_is_complete) {
       text.checked = false;
       text.disabled = true;
@@ -142,71 +238,180 @@ function startExtraction() {
   if (extraction?.running) return renderExtraction();
   const sel = document.getElementById("exBook");
   if (sel.disabled) return;
-  const files = [...document.getElementById("exFiles").files];
-  const title = sel.value ? sel.selectedOptions[0].textContent : fieldValue("exTitle").trim();
-  const bookId = sel.value || newBookId(title);
-  const pages = parsePages(fieldValue("exPages"));
+  const files = extractFiles();
+  const many = queueing();
+  const loaded = new Set([...sel.options].map(o => o.value));
   const want = { text: document.getElementById("exText").checked, maps: document.getElementById("exMaps").checked, people: document.getElementById("exPeople").checked };
-  if (!bookId) return showToast("Give the new book a name first.");
-  if (!sel.value && [...sel.options].some(o => o.value === bookId)) return showToast("There's already a book with that name. Pick it from the list.", 5000);
   if (!files.length) return showToast("Choose the book's PDF first.");
-  if (!pages) return showToast("Write the pages like 12, 45-47.");
   if (!want.text && !want.maps && !want.people) return showToast("Tick at least one thing to take out.");
+  if (many && !files.every(isPdf)) return showToast("Choose map pictures by themselves, so it's clear which book they're from.", 5000);
+  const read = (select, title, theirFiles) => ({
+    bookId: select.value || newBookId(title), title: select.value ? select.selectedOptions[0].textContent : title.trim(), isNew: !select.value, files: theirFiles
+  });
+  const books = many ? files.map((f, i) => read(document.getElementById(`exQBook${i}`), fieldValue(`exQTitle${i}`), [f])) : [read(sel, fieldValue("exTitle"), files)];
+  for (const [i, b] of books.entries()) {
+    if (!b.bookId) return showToast(many ? `Give book ${i + 1} a name first.` : "Give the new book a name first.");
+    if (b.isNew && loaded.has(b.bookId)) return showToast(`There's already a book called ${b.title}. Pick it from the list.`, 5000);
+    if (books.findIndex(x => x.bookId === b.bookId) < i) return showToast(`Two of these are called ${b.title}. Give each book its own name.`, 5000);
+  }
+  const pages = many ? [] : parsePages(fieldValue("exPages"));
+  if (!pages) return showToast("Write the pages like 12, 45-47.");
   if (pages.length) want.text = false;
-  extraction = { bookId, title, want, pages, again: document.getElementById("exAgain").checked, stage: "Opening the book", done: 0, total: 0, counts: { text: 0, maps: 0, people: 0 }, problems: [], running: true, stop: false };
-  runExtraction(extraction, files);
-  renderExtraction();
+  const again = !many && document.getElementById("exAgain").checked;
+  runQueue(books.map(b => ({
+    bookId: b.bookId, title: b.title, files: b.files, want: { ...want }, pages, again, state: "waiting", stage: "Opening the book", done: 0, total: 0,
+    counts: { text: 0, maps: 0, people: 0 }, problems: [], savedNow: new Set(), looked: new Set(), noCopy: new Set(), stop: false
+  })));
 }
 
 /* ---- Progress ---- */
 
-function renderExtraction() {
-  const job = extraction;
-  const { counts, problems } = job;
-  if (tablePopup?.kind !== "extracting") openTablePopup("📥 Book Extractor", { kind: "extracting" }, "");
-  const got = [
+const needsRetry = job => job.state !== "done" || job.problems.length > 0;
+
+function gotFrom({ counts }) {
+  return [
     counts.text ? `${plural(counts.text, "page")} of text` : "", counts.maps ? plural(counts.maps, "map") : "",
     counts.people ? plural(counts.people, "picture") + " of characters and objects" : ""
   ].filter(Boolean).join(", ");
-  setTablePopupBody(job.running ? `
-    <div role="status"><strong>${escapeHtml(job.stage)}</strong>${job.total ? ` (${job.done} of ${job.total})` : "..."}</div>
-    <progress ${job.total ? `value="${job.done}" max="${job.total}"` : ""} aria-label="${escapeHtml(job.stage)}"></progress>
-    <div class="popup-note">${got ? `Saved so far: ${got}.` : "Nothing saved yet."}</div>
-    <div class="popup-note">Keep this page open and the laptop awake. You can close this pop-up and carry on. If it stops, start it again and it carries on from where it was.</div>
-    <button onclick="extraction.stop = true; this.disabled = true; this.textContent = 'Stopping...'">Stop</button>
-  ` : `
-    <div role="status"><strong>${job.failed ? "It stopped early" : job.stop ? "Stopped" : problems.length ? "Finished, with some missing" : "Finished"}</strong></div>
+}
+
+function bookResult(job, many) {
+  const { problems } = job;
+  const got = gotFrom(job);
+  const heading = job.state === "waiting" ? "Not started" : job.state === "stopped" ? "Stopped" : job.failed ? "It stopped early" : problems.length ? "Finished, with some missing" : "Finished";
+  return `
+    <div role="status"><strong>${many ? `${escapeHtml(job.title)}: ${heading.toLowerCase()}` : heading}</strong></div>
     ${job.failed ? `<div class="popup-warning">${escapeHtml(job.failed)}</div>` : ""}
     <div>${got ? `Saved this time: ${got}.` : "Nothing new was saved."}${job.skipped ? ` ${plural(job.skipped, "picture")} had been saved before.` : ""}</div>
-    ${!got && job.skipped ? `<div class="popup-warning">No pages were chosen to redo, so the saved pictures were left as they were. To replace some, press Do another and fill in "Redo only these pages".</div>` : ""}
-    ${problems.length ? `<div class="popup-warning">${plural(problems.length, "part")} couldn't be saved. Start it again to retry just those.<br />${problems.slice(0, 5).map(escapeHtml).join("<br />")}</div>` : ""}
-    <div class="popup-note">The DM uses all of this from now on. Maps stay hidden until your party reaches them. For a new campaign, choose <strong>${escapeHtml(job.title)}</strong> as its adventure book.</div>
-    <div class="popup-note">The PDF itself wasn't saved. If it isn't there already, put it in this Google Drive folder, and make the folder if you can't see it: <strong>${escapeHtml(bookFolder(job.bookId))}</strong></div>
-    <button class="gold" onclick="openExtractor()">${job.failed || job.stop || problems.length ? "Start again" : "Do another"}</button>
+    ${!many && !got && job.skipped ? `<div class="popup-warning">No pages were chosen to redo, so the saved pictures were left as they were. To replace some, press Do another and fill in "Redo only these pages".</div>` : ""}
+    ${problems.length ? `<div class="popup-warning">${plural(problems.length, "part")} couldn't be saved.<br />${problems.slice(0, 5).map(escapeHtml).join("<br />")}</div>` : ""}
+    ${job.noCopy.size ? `<div class="popup-note">${plural(job.noCopy.size, "map")} couldn't be cleaned of the DM's secrets, so ${job.noCopy.size === 1 ? "it stays" : "they stay"} hidden from players.</div>` : ""}
+    <div class="popup-note">Put the PDF in this Google Drive folder if it isn't there already, and make the folder if you can't see it: <strong>${escapeHtml(bookFolder(job.bookId))}</strong></div>`;
+}
+
+function renderExtraction() {
+  const { jobs, running, stop } = extraction;
+  const many = jobs.length > 1;
+  if (tablePopup?.kind !== "extracting") openTablePopup("📥 Book Extractor", { kind: "extracting" }, "");
+  if (running) {
+    const job = extraction.current;
+    const got = gotFrom(job);
+    const marks = { waiting: "○ waiting", running: "▶ now", done: "✓ finished", stopped: "stopped" };
+    return setTablePopupBody(`
+    ${many ? `<div class="popup-section"><h4>Book ${jobs.indexOf(job) + 1} of ${jobs.length}</h4>${jobs.map(j =>
+      `<div class="popup-note">${escapeHtml(j.title)}: ${j.state === "running" ? marks.running : j.failed || j.problems.length ? "some missing, tried again at the end" : marks[j.state]}</div>`).join("")}</div>` : ""}
+    <div role="status"><strong>${escapeHtml(job.stage)}</strong>${job.total ? ` (${job.done} of ${job.total})` : "..."}</div>
+    <progress ${job.total ? `value="${job.done}" max="${job.total}"` : ""} aria-label="${escapeHtml(job.stage)}"></progress>
+    ${extraction.waiting ? `<div class="popup-warning">${escapeHtml(extraction.waiting)}</div>` : ""}
+    <div class="popup-note">${got ? `Saved so far: ${got}.` : "Nothing saved yet."}</div>
+    <div class="popup-note"><strong>Leave this page on the screen, with the laptop plugged in and its lid open.</strong> That keeps the laptop awake. In the background the work goes on, but the laptop may fall asleep and pause it. You can close this pop-up. If the page is closed or reloaded, choose the same PDFs again and it carries on from what was saved.</div>
+    <button ${stop ? "disabled" : ""} onclick="stopExtraction()">${stop ? "Stopping..." : many ? "Stop all" : "Stop"}</button>`);
+  }
+  extraction.unseen = false;
+  const missing = jobs.filter(j => needsRetry(j) && !j.hopeless);
+  setTablePopupBody(`
+    ${jobs.map(j => many ? `<div class="popup-section">${bookResult(j, true)}</div>` : bookResult(j, false)).join("")}
+    <div class="popup-note">The DM uses what was saved from now on. Maps stay hidden until your party reaches them. For a new campaign, choose ${many ? "one of these" : `<strong>${escapeHtml(jobs[0].title)}</strong>`} as its adventure book.</div>
+    ${missing.length ? `<button class="gold" onclick="retryExtraction()">Retry only what's missing</button>` : ""}
+    <button class="${missing.length ? "" : "gold"}" onclick="openExtractor(true)">Do another</button>
     <button onclick="closeTablePopup()">Close</button>
   `);
 }
 
+function showExtraction() {
+  if (tablePopup?.kind === "extracting" && !extraction.stop) renderExtraction();
+}
+
 function extractStep(job, stage, done, total) {
   Object.assign(job, { stage, done, total });
-  if (tablePopup?.kind === "extracting" && !job.stop) renderExtraction();
+  showExtraction();
 }
+
+function stopExtraction() {
+  extraction.stop = true;
+  extraction.jobs.forEach(j => { j.stop = true; });
+  renderExtraction();
+}
+
+function retryExtraction() {
+  if (!extraction.running) runQueue(extraction.jobs);
+}
+
+/* ---- Trying again ---- */
 
 const extractStopped = () => Object.assign(new Error("Stopped"), { stopped: true });
 
-// One go, then two more, because a phone signal or a busy AI can fail for a moment
+async function extractPause(job, ms) {
+  for (const until = Date.now() + ms; Date.now() < until;) {
+    if (job.stop) throw extractStopped();
+    await new Promise(r => setTimeout(r, Math.min(1000, ms)));
+  }
+}
+
+// Nobody may be watching, so nothing is allowed to hang for ever
+function within(minutes, work, message) {
+  let timer;
+  const late = new Promise((_, no) => { timer = setTimeout(() => no(new Error(message)), minutes * 60_000); });
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
+}
+
+async function serverAnswers() {
+  try {
+    return (await within(1, fetch(`${config.apiUrl}/health`, { cache: "no-store" }), "No answer")).ok;
+  } catch {
+    return false;
+  }
+}
+
+function extractWaiting(text) {
+  if (extraction.waiting === text) return;
+  extraction.waiting = text;
+  showExtraction();
+}
+
+// Keeps trying through a lost connection for as long as it lasts, through a busy AI or Drive for a while, and three times for
+// anything else. The server's own "no" won't change by asking again.
 async function extractTry(job, work) {
+  let busySince = 0;
   for (let go = 1; ; go++) {
     if (job.stop) throw extractStopped();
     try {
-      return await work();
+      const answer = await within(8, work(), "The server took too long to answer");
+      job.busyInARow = 0;
+      extractWaiting("");
+      return answer;
     } catch (e) {
-      // The server's own "no" won't change by asking again, except when the AI's answer couldn't be read
-      if (go === 3 || e.status === 401 || e.status === 404) throw e;
-      await new Promise(r => setTimeout(r, go * 2000));
+      const aiReason = /\(Reason: (\w+)/.exec(e.message)?.[1];
+      if (e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429 && !aiReason) throw e;
+      if (!e.status && !(await serverAnswers())) {
+        for (let wait = 5; !(await serverAnswers()); wait = Math.min(60, wait * 2)) {
+          extractWaiting("The connection to the server is lost. It carries on by itself when it's back.");
+          await extractPause(job, wait * 1000);
+        }
+        extractWaiting("");
+        busySince = go = 0; // a lost connection doesn't use up any tries
+        continue;
+      }
+      const busy = e.status === 429 || e.status >= 500 || /ServerError|ClientError|Timeout|Connect|Protocol|ReadError/.test(aiReason || "");
+      if (!busy) {
+        if (go >= 3) throw e;
+        await extractPause(job, go * 2000);
+        continue;
+      }
+      busySince ||= Date.now();
+      if (Date.now() - busySince > EXTRACT.busyMinutes * 60_000) {
+        extractWaiting("");
+        job.busyInARow = (job.busyInARow || 0) + 1;
+        // Three in a row means it isn't about one page, so the book waits for the second round
+        throw Object.assign(e, { giveUp: job.busyInARow >= 3 });
+      }
+      extractWaiting("The AI or Google Drive is busy. Trying again shortly.");
+      await extractPause(job, Math.min(120, 5 * 2 ** (go - 1)) * 1000);
     }
   }
 }
+
+const endsBook = e => e.stopped || e.giveUp || e.status === 401;
 
 // Works through a list a few at a time. One that fails is noted, and the rest carry on.
 async function extractEach(job, list, name, work) {
@@ -218,7 +423,7 @@ async function extractEach(job, list, name, work) {
       try {
         await work(item);
       } catch (e) {
-        if (e.stopped || e.status === 401) fatal = e;
+        if (endsBook(e)) fatal ||= e;
         else job.problems.push(`${name(item)}: ${e.message}`);
       }
       job.done++;
@@ -233,7 +438,14 @@ async function extractEach(job, list, name, work) {
 
 const keepPageOpen = event => { event.preventDefault(); event.returnValue = ""; };
 
-async function runExtraction(job, files) {
+// Every book in turn, then one more round for whatever didn't work. A book that fails doesn't stop the others.
+async function runQueue(jobs) {
+  extraction = { jobs, current: jobs[0], running: true, stop: false, waiting: "", unseen: false };
+  jobs.forEach(j => {
+    j.stop = false;
+    j.busyInARow = 0;
+    if (needsRetry(j)) rememberBook(j, false);
+  });
   let awake = null;
   const stayAwake = async () => {
     if (document.visibilityState === "visible") awake = await navigator.wakeLock?.request("screen").catch(() => null);
@@ -241,42 +453,80 @@ async function runExtraction(job, files) {
   window.addEventListener("beforeunload", keepPageOpen);
   document.addEventListener("visibilitychange", stayAwake);
   stayAwake();
+  renderExtraction();
+  let signedOut = false;
+  for (let round = 1; round <= 2; round++) {
+    for (const job of jobs) {
+      if (extraction.stop || signedOut || !(needsRetry(job) || job.noCopy.size && round === 2) || job.hopeless) continue;
+      extraction.current = job;
+      signedOut = await extractBook(job);
+    }
+  }
+  window.removeEventListener("beforeunload", keepPageOpen);
+  document.removeEventListener("visibilitychange", stayAwake);
+  awake?.release().catch(() => {});
+  extraction.running = false;
+  extraction.waiting = "";
+  extraction.unseen = true;
+  if (tablePopup?.kind === "extracting") renderExtraction();
+  else showToast(jobs.some(needsRetry) ? "The book extractor has stopped, with some missing. Open it to see." : "The book extractor has finished. Open it to see what it saved.", 6000);
+}
+
+// Returns true if the person has been signed out, when nothing else can be done either
+async function extractBook(job) {
+  // A second go only does what the first one didn't
+  const retry = job.state !== "waiting";
+  Object.assign(job, { state: "running", failed: "", problems: [], skipped: 0 });
+  extractStep(job, "Opening the book", 0, 0);
+  let signedOut = false;
   try {
-    const status = await apiFetch(bookPath(job.bookId));
-    const saved = new Set(job.again || job.pages.length ? [] : status.saved);
+    const status = await extractTry(job, () => apiFetch(bookPath(job.bookId)));
+    if (status.text_is_complete) job.want.text = false;
+    const saved = new Set(job.again || job.pages.length ? job.savedNow : status.saved);
+    if (retry) job.noCopy.forEach(key => saved.delete(key));
     let first = 1;
-    for (const file of files) {
+    for (const file of job.files) {
       if (job.stop) throw extractStopped();
-      if (/^image\//.test(file.type)) {
-        await extractPicture(job, file);
+      if (!isPdf(file)) {
+        if (!job.savedNow.has(file)) await extractPicture(job, file);
         continue;
       }
       // A file named like "Book p26-50.pdf" starts at page 26. Otherwise files follow on from each other.
       const range = file.name.match(/(\d+)\s*(?:-|–|_|to)\s*(\d+)\D*$/i);
-      if (range && Number(range[1]) && Number(range[2]) > Number(range[1]) && files.length > 1) first = Number(range[1]);
+      if (range && Number(range[1]) && Number(range[2]) > Number(range[1]) && job.files.length > 1) first = Number(range[1]);
       extractStep(job, "Opening the book", 0, 0);
       const pdfjs = await import("./vendor/pdfjs/pdf.min.mjs");
       pdfjs.GlobalWorkerOptions.workerSrc = new URL("./vendor/pdfjs/pdf.worker.min.mjs", document.baseURI).href;
       const task = pdfjs.getDocument({ data: await file.arrayBuffer(), isEvalSupported: false });
       try {
         const pdf = await task.promise;
-        if (job.want.text) await extractText(job, file, pdf.numPages, first, status.sections);
+        if (job.want.text) {
+          try {
+            await extractText(job, file, pdf.numPages, first, status.sections);
+          } catch (e) {
+            if (endsBook(e)) throw e;
+            const locked = /encrypted/i.test(e.message);
+            job.textLocked ||= locked;
+            job.problems.push(locked ? "Text: this PDF is locked against copying, so the DM can't search it. An unlocked copy would work." : `Text: ${e.message}`);
+          }
+        }
         if (job.want.maps || job.want.people) await extractPictures(job, file, pdf, first, saved);
         first += pdf.numPages;
       } finally {
-        task.destroy();
+        await task.destroy().catch(() => {}); // gives back the memory before the next book
       }
     }
+    job.state = "done";
+    job.hopeless = job.textLocked && job.problems.length === 1;
   } catch (e) {
-    if (!e.stopped) job.failed = e.name === "PasswordException" ? "That PDF needs a password, so it can't be read." : e.name === "InvalidPDFException" ? "That file isn't a PDF this page can open." : e.message;
-  } finally {
-    window.removeEventListener("beforeunload", keepPageOpen);
-    document.removeEventListener("visibilitychange", stayAwake);
-    awake?.release().catch(() => {});
-    job.running = false;
-    if (tablePopup?.kind === "extracting") renderExtraction();
-    else showToast(job.failed ? `The book extractor stopped: ${job.failed}` : "The book extractor has finished.", 6000);
+    job.state = e.stopped ? "stopped" : "failed";
+    signedOut = e.status === 401;
+    job.hopeless = e.name === "PasswordException" || e.name === "InvalidPDFException";
+    if (!e.stopped) job.failed = e.name === "PasswordException" ? "That PDF needs a password, so it can't be read." : e.name === "InvalidPDFException" ? "That file isn't a PDF this page can open."
+      : signedOut ? "You've been signed out. Sign in again, then retry." : e.message;
   }
+  if (!needsRetry(job) || job.hopeless) rememberBook(job, true);
+  return signedOut;
 }
 
 /* ---- Text ---- */
@@ -329,7 +579,14 @@ async function drawPage(pdf, n, side) {
   const canvas = document.createElement("canvas");
   canvas.width = Math.floor(viewport.width);
   canvas.height = Math.floor(viewport.height);
-  await page.render({ canvasContext: canvas.getContext("2d"), viewport }).promise;
+  // "print" draws without waiting for the screen, so it carries on when this page is in the background
+  const drawing = page.render({ canvasContext: canvas.getContext("2d"), viewport, intent: "print" });
+  try {
+    await within(5, drawing.promise, "this device took too long to draw it");
+  } catch (e) {
+    drawing.cancel();
+    throw e;
+  }
   page.cleanup();
   return canvas;
 }
@@ -368,12 +625,12 @@ async function extractPictures(job, file, pdf, first, saved) {
   // What was found is kept on this device, so carrying on doesn't pay the AI to look again
   const store = `aidm_extract_${job.bookId}_${file.name}_${file.size}`;
   let found = {};
-  if (!job.again) {
+  if (!job.again || [...job.looked].some(k => k.startsWith(store))) {
     try { found = JSON.parse(localStorage.getItem(store)) || {}; } catch { /* start fresh */ }
   }
   const all = Array.from({ length: pdf.numPages }, (_, i) => i + 1);
   const wanted = job.pages.length ? all.filter(n => job.pages.includes(first + n - 1)) : all;
-  const look = job.pages.length ? wanted : wanted.filter(n => !found[n]);
+  const look = wanted.filter(n => job.pages.length ? !job.looked.has(store + n) : !found[n]);
   const batches = [];
   for (let i = 0; i < look.length;) {
     const batch = [look[i++]];
@@ -388,21 +645,22 @@ async function extractPictures(job, file, pdf, first, saved) {
       pages.push({ page: n, image: canvasToJpeg(await drawPage(pdf, n, EXTRACT.thumbSide), 0.72) });
     }
     const res = await extractTry(job, () => apiFetch("/books/find-pictures", "POST", { pages, last_is_peek: peek }));
-    batch.forEach(n => { found[n] = []; });
+    batch.forEach(n => { found[n] = []; job.looked.add(store + n); });
     res.pictures.forEach(p => found[p.page].push(p));
     try { localStorage.setItem(store, JSON.stringify(found)); } catch { /* it only saves time later */ }
   });
 
   const todo = [];
   for (const n of wanted) {
-    let list = found[n] || [];
+    if (job.pages.length ? !job.looked.has(store + n) : !found[n]) continue; // couldn't be looked at, which is already noted
+    let list = found[n];
     if (job.pages.length && job.want.maps && !list.some(f => isBookMap(f.kind))) list = [...list, { box: [0, 0, 1000, 1000], kind: "" }];
     // The right-hand half of a map that started on the page before goes with that one
     const half = (found[n - 1] || []).some(f => f.continues) ? (found[n] || []).findIndex(f => isBookMap(f.kind)) : -1;
     list.forEach((f, i) => {
       const key = `p${String(first + n - 1).padStart(3, "0")}-${i + 1}`;
       if (!(isBookMap(f.kind) ? job.want.maps : job.want.people) || (i === half && wanted.includes(n - 1))) return;
-      if (saved.has(key)) job.skipped = (job.skipped || 0) + 1;
+      if (saved.has(key)) job.skipped += job.savedNow.has(key) ? 0 : 1;
       else todo.push({ n, f, key });
     });
   }
@@ -418,9 +676,12 @@ async function extractPictures(job, file, pdf, first, saved) {
 
 async function savePicture(job, { key, page, image, kind, name = "", description = "", title = "" }) {
   const map = isBookMap(kind);
-  await extractTry(job, () => apiFetch(bookPath(job.bookId, map ? "/maps" : "/pictures"), "POST",
+  const res = await extractTry(job, () => apiFetch(bookPath(job.bookId, map ? "/maps" : "/pictures"), "POST",
     map ? { key, page, image, title, scale: kind } : { key, page, image, name, kind, description }));
-  job.counts[map ? "maps" : "people"]++;
+  if (!job.savedNow.has(key)) job.counts[map ? "maps" : "people"]++;
+  job.savedNow.add(key);
+  if (res.player_copy_failed) job.noCopy.add(key);
+  else job.noCopy.delete(key);
 }
 
 // A picture chosen by hand is a map, named after its file
@@ -438,8 +699,9 @@ async function extractPicture(job, file) {
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
     await savePicture(job, { key: `pic-${title}`, page: 0, image: canvasToJpeg(canvas, 0.88), kind: "", title });
+    job.savedNow.add(file);
   } catch (e) {
-    if (e.stopped || e.status === 401) throw e;
+    if (endsBook(e)) throw e;
     job.problems.push(`${title}: ${e.message}`);
   }
 }

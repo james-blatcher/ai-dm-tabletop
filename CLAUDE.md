@@ -23,6 +23,7 @@ Never open or repeat any file there that holds a password or key.
 - `index.html` is the layout, `styles.css` the look, `app.js` all the behaviour. `manifest.json` and `icon-512.png` make it installable.
 - `extractor.js` is the Book Extractor and the Book Maps pop-up. It loads after `app.js` and uses its helpers.
 - `helper.js` is the Helper for new players: the "Your turn" strip in fights, the "What now?" button and the Player guide. It loads after `app.js`.
+- `tour.js` is the guided tour: it opens once on a new device, and again from Settings. It loads after `helper.js`.
 - `party.js` is the heroes the AI plays: the switch, "How they fight", and the bar above the message box for taking one over and handing them back. It loads before `account.js`.
 - `backup.js` is backing up a campaign to Google Drive, starting a new one from a backup, and keeping the PDF a hero was imported from. It loads before `account.js`.
 - `account.js` is signing in with Google, joining by invite, picking a hero, and the admin's People and invites page. It loads last.
@@ -35,8 +36,8 @@ Never open or repeat any file there that holds a password or key.
 - **This repository is public.** Never add PINs, keys, passwords, email addresses, Drive links or ids, or personal details.
 - The server decides what each person may do. Here, give anything only admins can use the class `admin-only`, and check `canPlay(charId)` before offering a button that changes a hero. Use `connected()` and `authHeaders()`, never the PIN directly.
 - Signing in must work when an iPhone's Home Screen app and Safari don't share storage. That's why the page Google returns to can show a code to type into the app. Don't use a Google pop-up.
-- When `styles.css`, `app.js`, `extractor.js`, `helper.js`, `party.js`, `backup.js` or `account.js` changes, raise its `?v=` number in `index.html`. Never rename the files.
-- Before committing, run `node --check` on `app.js`, `extractor.js`, `helper.js`, `party.js`, `backup.js` and `account.js`, and check the file wasn't cut short. A truncated upload has broken the live site before.
+- When `styles.css`, `app.js`, `extractor.js`, `helper.js`, `tour.js`, `party.js`, `backup.js` or `account.js` changes, raise its `?v=` number in `index.html`. Never rename the files.
+- Before committing, run `node --check` on `app.js`, `extractor.js`, `helper.js`, `tour.js`, `party.js`, `backup.js` and `account.js`, and check the file wasn't cut short. A truncated upload has broken the live site before.
 - Every pop-up must respect iPhone safe areas. Check phone and desktop widths.
 - New pop-ups should use the shared one: `openTablePopup(title, details, html)`. Its Close button stays in view, and sync never wipes a form in it.
 - Anything that deletes or resets asks for the name to be typed (`confirmFieldHtml`), and says what is kept.
@@ -62,6 +63,7 @@ Never open or repeat any file there that holds a password or key.
 - Rules text comes from the server. Don't copy rulebook pages into this repository.
 - `nextCombatTurn` ends the turn that's showing, then `letDmPlay` asks the DM to play on if the next turn is a monster's or an AI hero's (`dmPlaysNow`). Send the round and turn that were showing, so two people pressing it only move it on once.
 - Grid squares are named like `X3 Y-2`, to match the real grids: `X0 Y0` is the centre, X rises to the right and Y rises upwards. Use `squareName` and `parseCoord`, and never count from the top left in anything a player sees.
+- The tour points at things by id and by `data-view` or `data-side` (`TOUR` in `tour.js`). If one of those moves or changes what it does, change its step too. A pop-up that opens by itself must check `tourHolds()` first.
 - Physical dice are the default. The Helper is off by default and saved on each device. Its ticks are only a memory aid, and the options in each step come from `turn` in the server's `/actions` route.
 - Show dates as DD/MM/YYYY.
 

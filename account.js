@@ -78,6 +78,7 @@ async function enter() {
   await loadMyHeroes();
   await pollCoopSync(true);
   restartSyncLoop();
+  offerTour();
 }
 
 // A greeting the server keeps for one person. It opens before the first sync, so a waiting roll or letter comes after it.
@@ -121,6 +122,7 @@ function closeGate() {
 }
 
 function showGate(html) {
+  hideTour();
   document.getElementById("gateBody").innerHTML = `<img src="./icon-512.png" alt="" />${html}`;
   document.getElementById("gate").classList.add("open");
 }

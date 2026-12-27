@@ -4702,7 +4702,7 @@ async function sendConcentration(charId, body) {
 
 // Pops up on the device playing that character, or on a shared device set to "Party"
 function maybeAskConcentrationSave() {
-  if (tvMode || tablePopup) return;
+  if (tvMode || tablePopup || tourHolds()) return;
   for (const c of currentState?.characters || []) {
     if (!rollsAreMine(c.char_id, c.name)) continue;
     const check = (c.concentration_checks || []).find(k => !seenConcentrationChecks.has(k.check_id));
@@ -4761,7 +4761,7 @@ let rollsOnTheirWay = ""; // "public" or "whisper" while a message is with the D
 
 function askForRolls() {
   maybeAskConcentrationSave();
-  if (tvMode || tablePopup || currentState?.campaign?.archived) return;
+  if (tvMode || tablePopup || tourHolds() || currentState?.campaign?.archived) return;
   const next = myRolls().find(r => !laterRolls.has(r.roll_id));
   if (next) openRoll(next.roll_id);
 }
@@ -7052,7 +7052,7 @@ function renderLetters(letters) {
 }
 
 function maybeShowLetter(letters) {
-  if (tvMode || tablePopup || document.querySelector(".modal-backdrop.open")) return;
+  if (tvMode || tablePopup || tourHolds() || document.querySelector(".modal-backdrop.open")) return;
   const letter = letters.find(l => isMyLetter(l) && !l.read_at && !lettersOffered.has(l.letter_id));
   if (!letter) return;
   lettersOffered.add(letter.letter_id);

@@ -55,8 +55,11 @@ function pickUpSignIn() {
 async function enter() {
   // Until the server answers, a signed-in device is treated as a player, so nothing flashes up that shouldn't
   setAccount({ role: config.token ? localStorage.getItem("aidm_role") || "player" : "pin" });
+  let welcome = "";
   try {
-    setAccount(await apiFetch("/me"));
+    const me = await apiFetch("/me");
+    welcome = me.welcome || "";
+    setAccount(me);
     if (config.token) localStorage.setItem("aidm_role", account.role);
   } catch (e) {
     if (e.status === 401) return; // signedOut has already opened the sign-in page
@@ -71,9 +74,17 @@ async function enter() {
   if (account.role === "pin" && account.signin_ready && !tvMode) {
     showToast("Google sign-in is ready. Open Settings and sign in.", 7000);
   }
+  if (welcome && !tvMode) openWelcome(welcome);
   await loadMyHeroes();
   await pollCoopSync(true);
   restartSyncLoop();
+}
+
+// A greeting the server keeps for one person. It opens before the first sync, so a waiting roll or letter comes after it.
+function openWelcome(message) {
+  openTablePopup("👋 Welcome", { kind: "welcome" }, `
+    <div class="welcome-message">${escapeHtml(message)}</div>
+    <button class="primary" onclick="closeTablePopup()">🎲 Let's play</button>`);
 }
 
 // Makes sure a player has one of their own campaigns open. False if they haven't any.

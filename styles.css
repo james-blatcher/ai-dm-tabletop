@@ -1493,6 +1493,7 @@ details.tool-log ul { margin: 6px 0 2px 16px; }
 .die-box { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem; color: var(--muted); }
 .die-box input { width: 74px; font-size: 1.15rem; text-align: center; }
 .die-box.dropped input { opacity: 0.4; }
+.welcome-message { padding: 14px 4px; font-size: 1.35rem; line-height: 1.5; text-align: center; color: var(--gold); overflow-wrap: anywhere; }
 .roll-ask { font-size: 1.05rem; }
 .roll-ask strong { color: var(--gold); font-size: 1.35rem; }
 .roll-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--border); max-height: 30vh; overflow-y: auto; flex-shrink: 0; }

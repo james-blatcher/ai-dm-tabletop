@@ -7972,10 +7972,14 @@ async function submitModelBulk() {
 
 /* ---- Build guide ---- */
 
+// The squares of the grid under a model. A big one can hang over the edge, so this may be only part of it.
 function modelSquares(p, grid) {
   const pos = parseCoord(p.coord, grid);
   const out = [];
-  for (let r = 0; r < p.depth; r++) for (let c = 0; c < p.width; c++) out.push(squareName(grid, pos.c + c, pos.r + r));
+  for (let r = 0; r < p.depth; r++) for (let c = 0; c < p.width; c++) {
+    const [col, row] = [pos.c + c, pos.r + r];
+    if (col >= 0 && row >= 0 && col < grid.width && row < grid.height) out.push(squareName(grid, col, row));
+  }
   return out;
 }
 
@@ -7995,11 +7999,17 @@ function buildPlan(grid) {
   return { pieces, draw, tokens: fog.tokens };
 }
 
-function pieceText(p) {
+function overhangText(p, grid) {
+  const { c, r } = parseCoord(p.coord, grid);
+  const past = [["left", -c], ["right", c + p.width - grid.width], ["top", -r], ["bottom", r + p.depth - grid.height]].filter(([, n]) => n > 0);
+  return past.length ? `, hanging off the ${past.map(([side, n]) => `${side} by ${countText(n, "square")}`).join(" and the ")}` : "";
+}
+
+function pieceText(p, grid) {
   const squares = p.squares;
   const where = squares.length === 1 ? squares[0] : `${squares[0]} to ${squares[squares.length - 1]}`;
   const way = p.width > p.depth ? ", long side across" : p.depth > p.width ? ", long side up and down" : "";
-  return `${where}${way}`;
+  return `${where}${way}${overhangText(p, grid)}`;
 }
 
 // The miniature the server chose for each creature, which may be a similar one standing in. Without one, it goes by name.
@@ -8022,10 +8032,13 @@ function planSvg(grid, pieces) {
   const edge = 40;
   const outlines = pieces.map((p, i) => {
     const pos = parseCoord(p.coord);
-    const x = edge + pos.c * cell;
-    const y = edge + pos.r * cell;
+    const [left, top] = [Math.max(0, pos.c), Math.max(0, pos.r)];
+    const across = Math.min(grid.width, pos.c + p.width) - left;
+    const down = Math.min(grid.height, pos.r + p.depth) - top;
+    const x = edge + left * cell;
+    const y = edge + top * cell;
     const done = builtPieces.has(p.placement_id);
-    return `<rect class="piece${done ? " done" : ""}" x="${x + 3}" y="${y + 3}" width="${p.width * cell - 6}" height="${p.depth * cell - 6}" rx="7"/>
+    return `<rect class="piece${done ? " done" : ""}" x="${x + 3}" y="${y + 3}" width="${across * cell - 6}" height="${down * cell - 6}" rx="7"/>
       <circle class="piece-dot${done ? " done" : ""}" cx="${x + 15}" cy="${y + 15}" r="12"/><text class="piece-no" x="${x + 15}" y="${y + 20}">${done ? "✓" : i + 1}</text>`;
   }).join("");
   return bigGridSvg(grid, false).replace("</svg>", `${outlines}</svg>`);
@@ -8064,7 +8077,7 @@ function renderBuildGuide() {
       ${pieces.length ? pieces.map((p, i) => `
         <div class="offer-row">
           <label class="build-step"><input type="checkbox" ${builtPieces.has(p.placement_id) ? "checked" : ""} data-piece="${escapeHtml(p.placement_id)}" onchange="tickPiece(this)" />
-            <span><strong>${i + 1}. ${escapeHtml(p.name)}</strong>${p.stands_for ? ` as ${escapeHtml(p.stands_for)}` : ""}<br /><span class="popup-note">${pieceText(p)}</span></span></label>
+            <span><strong>${i + 1}. ${escapeHtml(p.name)}</strong>${p.stands_for ? ` as ${escapeHtml(p.stands_for)}` : ""}<br /><span class="popup-note">${pieceText(p, grid)}</span></span></label>
           ${canAct ? `<button data-piece="${escapeHtml(p.placement_id)}" data-name="${escapeHtml(p.name)}" onclick="liftPiece(this.dataset.piece, this.dataset.name)">Take off</button>` : ""}
         </div>`).join("") : `<div class="popup-note">${models.length ? "None of your models are on this grid." : "Add your models in Settings, under Real-World Models."}</div>`}
       ${grid.fog_enabled ? `<div class="popup-note">🌫 More may appear here as you explore.</div>` : ""}
@@ -8113,7 +8126,7 @@ function openPlaceModel() {
     <label class="split-name"><input id="placeTurned" type="checkbox" /> Turn it sideways</label>
     <button class="primary" onclick="submitPlaceModel()">Place it</button>
     <button onclick="openBuildGuide()">Back to the guide</button>
-    <div class="popup-note">Empty squares under it will show it on everyone's grid too.</div>`
+    <div class="popup-note">Empty squares under it will show it on everyone's grid too. A building or other large model can hang over the edge: give the top-left square it would have, even if that's off the grid, such as X${currentState.active_grid.min_x - 2} Y0.</div>`
     : `<div>Every model is already on the grid.</div><button onclick="openBuildGuide()">Back to the guide</button>`);
 }
 

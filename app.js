@@ -427,13 +427,14 @@ function setSyncDot(status, tooltip) {
 }
 
 // canStop is the id of the message being answered, when this person may stop it: they sent it, or they're an admin
-function updateCoopBusyBanner(isBusy, busyBy, canStop = "") {
+// step is what the DM is doing now, in words the server says this viewer may read
+function updateCoopBusyBanner(isBusy, busyBy, canStop = "", step = "") {
   remoteDmBusy = Boolean(isBusy && !localTurnInFlight);
   const bar = document.getElementById("coopBusyBar");
   const sendBtn = document.getElementById("btnSend");
   if (bar) {
     if (remoteDmBusy) {
-      bar.innerHTML = `<span>🎲 <strong>Dungeon Master</strong> is responding to <strong>${escapeHtml(busyBy || "another player")}</strong>...</span>${canStop
+      bar.innerHTML = `<span>🎲 <strong>Dungeon Master</strong> is responding to <strong>${escapeHtml(busyBy || "another player")}</strong>${step ? "" : "..."}${step ? `<br>${shimmerHtml(step)}` : ""}</span>${canStop
         ? `<button class="xs danger" data-turn="${escapeHtml(canStop)}" onclick="stopDm(this.dataset.turn)" ${stoppingTurn === canStop ? "disabled" : ""}>${stoppingTurn === canStop ? "Stopping..." : "■ Stop"}</button>`
         : `<span class="badge gold">Live</span>`}`;
       bar.classList.add("active");
@@ -441,7 +442,7 @@ function updateCoopBusyBanner(isBusy, busyBy, canStop = "") {
       bar.classList.remove("active");
     }
   }
-  if (tvMode) document.getElementById("tvBusy").textContent = remoteDmBusy ? "🎲 The Dungeon Master is thinking..." : "";
+  if (tvMode) document.getElementById("tvBusy").innerHTML = remoteDmBusy ? `🎲 ${shimmerHtml(step || "The Dungeon Master is thinking")}` : "";
   if (sendBtn && !localTurnInFlight) {
     sendBtn.disabled = remoteDmBusy;
   }
@@ -487,7 +488,7 @@ async function pollCoopSync(forceFull = false) {
     // The player switched character mid-request: drop this reply, a fresh sync is already queued
     if (viewer !== getActiveSpeaker()) return;
 
-    updateCoopBusyBanner(res.dm_busy, res.dm_busy_by, res.dm_can_stop);
+    updateCoopBusyBanner(res.dm_busy, res.dm_busy_by, res.dm_can_stop, res.dm_step);
     setSyncDot(
       res.dm_busy ? "busy" : "live",
       res.dm_busy
@@ -2081,6 +2082,25 @@ function giveWordsBack({ msg, speaker, whisper }) {
   return true;
 }
 
+const shimmerHtml = words => `<span class="shimmer-text">${escapeHtml(words)}...</span>`;
+const STEP_EVERY_MS = 2000;
+
+// Shows what the DM is doing on its waiting line, until the line is taken away
+function followDmStep(line, viewer) {
+  const look = async () => {
+    if (!line.isConnected) return;
+    try {
+      const { dm_step } = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/dm-step?viewer=${encodeURIComponent(viewer)}`);
+      const words = line.querySelector(".shimmer-text");
+      if (dm_step && words.textContent !== `${dm_step}...`) words.textContent = `${dm_step}...`;
+    } catch (e) {
+      if (e.status) return; // the server can't say. A dropped connection has no status, so try that again
+    }
+    setTimeout(look, STEP_EVERY_MS);
+  };
+  setTimeout(look, STEP_EVERY_MS);
+}
+
 // keepWords: someone typed this message, so it goes back in the box if it isn't answered
 async function sendChat(overrideMsg = null, overrideSpeaker = null, overrideWhisper = null, sendRolls = false, keepWords = overrideMsg === null) {
   if (localTurnInFlight) {
@@ -2119,8 +2139,9 @@ async function sendChat(overrideMsg = null, overrideSpeaker = null, overrideWhis
   const feed = document.getElementById("chatFeed");
   const thinking = document.createElement("div");
   thinking.className = "msg model";
-  thinking.innerHTML = `<div class="msg-label">Dungeon Master</div><div class="meta-line">Consulting rulebooks &amp; updating the table...</div>`;
+  thinking.innerHTML = `<div class="msg-label">Dungeon Master</div><div class="meta-line" role="status">${shimmerHtml("Thinking")}</div>`;
   feed.appendChild(thinking);
+  followDmStep(thinking, speaker);
   feed.scrollTop = feed.scrollHeight;
 
   try {
@@ -7111,7 +7132,7 @@ async function searchKnown() {
 
 async function sumUpKnown() {
   const query = tablePopup.query;
-  document.getElementById("knowAnswer").innerHTML = `<div class="popup-note">Reading your notes...</div>`;
+  document.getElementById("knowAnswer").innerHTML = `<div class="popup-note">${shimmerHtml("Reading your notes")}</div>`;
   const found = await _askKnown(query, () => apiFetch(campaignPath(`/know/ask${viewerQuery()}`), "POST", { query }));
   const box = document.getElementById("knowAnswer");
   if (found && box) box.innerHTML = `<div class="know-answer">${renderMarkdown(found.answer)}</div>`;

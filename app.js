@@ -7857,7 +7857,7 @@ function renderTableModels() {
   setTablePopupBody(`
     ${canSwitch ? `<label class="toggle-row"><span><strong>Use real-world models</strong><br />Off when you're on the move. On when you're at the table with the models.</span>
       <input type="checkbox" ${camp.use_table_models ? "checked" : ""} onchange="setUseTableModels(this)" /></label>
-    <div class="popup-note">When it's on, the DM designs places from the models below, and 🏰 Build guide on the Grid tab shows where each one goes. When you don't have the exact thing, the most similar model stands in for it. This switch is for ${escapeHtml(camp.name || "this campaign")} only.</div>` : ""}
+    <div class="popup-note">When it's on, the DM still makes each place to suit the story, then uses any of the models below that fit it. 🏰 Build guide on the Grid tab shows where each one goes, and what it stands in for. Some places won't use any, so play those in the app. This switch is for ${escapeHtml(camp.name || "this campaign")} only.</div>` : ""}
     <div class="popup-section">
       <h4>Your models</h4>
       <div class="row-wrap">
@@ -7869,7 +7869,7 @@ function renderTableModels() {
     </div>
     <div class="popup-section">
       <h4>Your real grid</h4>
-      <div class="popup-note">Leave these empty if you don't know. The DM keeps places small enough to fit.</div>
+      <div class="popup-note">Leave these empty if you don't know. The DM fits places to it when it can, but some need to be bigger.</div>
       <div class="number-grid">
         <div class="field"><label for="boardWidth">Squares across</label><input id="boardWidth" type="number" min="2" max="61" inputmode="numeric" value="${settings.board_width || ""}" /></div>
         <div class="field"><label for="boardDepth">Squares down</label><input id="boardDepth" type="number" min="2" max="61" inputmode="numeric" value="${settings.board_depth || ""}" /></div>
@@ -7890,7 +7890,7 @@ async function setUseTableModels(box) {
   box.disabled = true;
   const res = await runTableAction(() => apiFetch(campaignPath(), "PATCH", { use_table_models: box.checked }));
   if (tablePopup?.kind !== "models") return;
-  if (res) showToast(res.use_table_models ? "The DM will build with your models from the next grid." : "Real-world models are off.", 4000);
+  if (res) showToast(res.use_table_models ? "The DM will use your models where they suit the story, from the next grid." : "Real-world models are off.", 4000);
   renderTableModels();
 }
 
@@ -8071,7 +8071,7 @@ function renderBuildGuide() {
   const drawn = Object.entries(draw);
   setTablePopupBody(`
     <div><strong>${escapeHtml(grid.room_name || "The grid")}</strong>: ${grid.width} squares across by ${grid.height} down${cm ? `, about ${Math.round(grid.width * cm)} × ${Math.round(grid.height * cm)} cm` : ""}. ${gridMiddleText(grid)} X goes from ${grid.min_x} to ${grid.max_x} (left to right) and Y from ${grid.min_y} to ${grid.max_y} (bottom to top). North is up.</div>
-    ${tooBig ? `<div class="popup-warning">This is bigger than your real grid (${settings.board_width || "?"} × ${settings.board_depth || "?"}). Build the part you need first.</div>` : ""}
+    ${tooBig ? `<div class="popup-warning">This is bigger than your real grid (${settings.board_width || "?"} × ${settings.board_depth || "?"}). Build the part you need, or play this one in the app.</div>` : ""}
     <div class="plan-wrap">${planSvg(grid, pieces)}</div>
     <div class="popup-section"><h4>Place these</h4>
       ${pieces.length ? pieces.map((p, i) => `
@@ -8079,10 +8079,10 @@ function renderBuildGuide() {
           <label class="build-step"><input type="checkbox" ${builtPieces.has(p.placement_id) ? "checked" : ""} data-piece="${escapeHtml(p.placement_id)}" onchange="tickPiece(this)" />
             <span><strong>${i + 1}. ${escapeHtml(p.name)}</strong>${p.stands_for ? ` as ${escapeHtml(p.stands_for)}` : ""}<br /><span class="popup-note">${pieceText(p, grid)}</span></span></label>
           ${canAct ? `<button data-piece="${escapeHtml(p.placement_id)}" data-name="${escapeHtml(p.name)}" onclick="liftPiece(this.dataset.piece, this.dataset.name)">Take off</button>` : ""}
-        </div>`).join("") : `<div class="popup-note">${models.length ? "None of your models are on this grid." : "Add your models in Settings, under Real-World Models."}</div>`}
+        </div>`).join("") : `<div class="popup-note">${models.length ? "None of your models are on this grid, so play it in the app, or draw it on your real grid." : "Add your models in Settings, under Real-World Models."}</div>`}
       ${grid.fog_enabled ? `<div class="popup-note">🌫 More may appear here as you explore.</div>` : ""}
     </div>
-    ${drawn.length ? `<div class="popup-section"><h4>Draw these, or use something else</h4>${drawn.map(([name, squares]) =>
+    ${drawn.length ? `<div class="popup-section"><h4>Only in the app, unless you draw them</h4>${drawn.map(([name, squares]) =>
       `<div class="popup-small"><strong>${escapeHtml(name)}</strong>: ${escapeHtml(squares.join(", "))}</div>`).join("")}</div>` : ""}
     ${tokens.length ? `<div class="popup-section"><h4>Miniatures</h4>${minis.map(({ token, mini }) =>
       `<div class="popup-small"><strong>${escapeHtml(token.coord)}</strong>: ${escapeHtml(token.name)}${mini ? `, use <strong>${escapeHtml(mini.name)}</strong>` : hasMinis ? ", use any spare miniature" : ""}</div>`).join("")}</div>` : ""}

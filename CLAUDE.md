@@ -23,6 +23,7 @@ Never open or repeat any file there that holds a password or key.
 - `index.html` is the layout, `styles.css` the look, `app.js` all the behaviour. `manifest.json` and `icon-512.png` make it installable.
 - `extractor.js` is the Book Extractor and the Book Maps pop-up. It loads after `app.js` and uses its helpers.
 - `helper.js` is the Helper for new players: the "Your turn" strip in fights, the "What now?" button and the Player guide. It loads after `app.js`.
+- `party.js` is the heroes the AI plays: the switch, "How they fight", and the bar above the message box for taking one over and handing them back. It loads before `account.js`.
 - `account.js` is signing in with Google, joining by invite, picking a hero, and the admin's People and invites page. It loads last.
 - `vendor/` holds two free libraries, copied in unchanged: pdf.js 4.10.38 (legacy build) draws PDF pages, and pdf-lib 1.17.1 splits them. They only load when the extractor runs.
 - Plain HTML, CSS and JavaScript. There is no build step, package manager or test suite.
@@ -33,8 +34,8 @@ Never open or repeat any file there that holds a password or key.
 - **This repository is public.** Never add PINs, keys, passwords, email addresses, Drive links or ids, or personal details.
 - The server decides what each person may do. Here, give anything only admins can use the class `admin-only`, and check `canPlay(charId)` before offering a button that changes a hero. Use `connected()` and `authHeaders()`, never the PIN directly.
 - Signing in must work when an iPhone's Home Screen app and Safari don't share storage. That's why the page Google returns to can show a code to type into the app. Don't use a Google pop-up.
-- When `styles.css`, `app.js`, `extractor.js`, `helper.js` or `account.js` changes, raise its `?v=` number in `index.html`. Never rename the files.
-- Before committing, run `node --check` on `app.js`, `extractor.js`, `helper.js` and `account.js`, and check the file wasn't cut short. A truncated upload has broken the live site before.
+- When `styles.css`, `app.js`, `extractor.js`, `helper.js`, `party.js` or `account.js` changes, raise its `?v=` number in `index.html`. Never rename the files.
+- Before committing, run `node --check` on `app.js`, `extractor.js`, `helper.js`, `party.js` and `account.js`, and check the file wasn't cut short. A truncated upload has broken the live site before.
 - Every pop-up must respect iPhone safe areas. Check phone and desktop widths.
 - New pop-ups should use the shared one: `openTablePopup(title, details, html)`. Its Close button stays in view, and sync never wipes a form in it.
 - Anything that deletes or resets asks for the name to be typed (`confirmFieldHtml`), and says what is kept.
@@ -43,6 +44,7 @@ Never open or repeat any file there that holds a password or key.
 - Pass the active speaker as `viewer` when loading state or using shops and loot, or whispered ones stay hidden.
 - Add `viewerQuery()` to any request for an NPC, picture or contract, and clear private items in `onSpeakerChange`.
 - Rolls the DM asks for arrive as `roll_requests` and open one pop-up at a time (`askForRolls`). The server does the sum and writes the message, so send results with `sendRollResults`, never as typed chat.
+- `heroControl(c)` says who is playing a hero: "" (a player), "ai", "me" or "other". Use `rollsAreMine` before opening a roll or save, so nobody gets the pop-ups of a hero someone else has taken over. Messages sent for the table, not for a hero, must go as `Party`, or they'd take a hero over.
 - The level-up page's dropdowns come from `choices` in the server's level-up plan. Don't list spells or features in this repository.
 - A character sheet PDF is sent whole to the server's `read-pdf` route, which saves nothing. `openImportedCharacter` puts the answer in the manual form for the player to check and save.
 - ⚔ My actions (`openActions`) shows what the server's `/actions` route returns for the hero picked on this device. Tapping one only starts the message, and never sends it.

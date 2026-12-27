@@ -7,7 +7,7 @@
    ========================================================================== */
 
 // role: "admin", "player", or "pin" for a device still on the old shared PIN
-let account = { role: "", name: "", email: "", mine: [], open: [] };
+let account = { role: "", name: "", email: "", key: "", mine: [], open: [] };
 let signinConfig = null;
 let shownCode = ""; // a one-time code to type into the Home Screen app
 let heroesAskedFor = ""; // the campaign we've already offered a hero in

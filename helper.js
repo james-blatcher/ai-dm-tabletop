@@ -30,7 +30,7 @@ function helperFight() {
   if (!prefs.helper || tvMode || currentState?.campaign?.archived || !combat?.active || !combat.combatants?.length) return null;
   const list = combat.combatants;
   const now = Math.max(0, Math.min(Number(combat.turn_index) || 0, list.length - 1));
-  const chars = (currentState.characters || []).filter(c => canPlay(c.char_id));
+  const chars = (currentState.characters || []).filter(c => canPlay(c.char_id) && (c.name === getActiveSpeaker() || !["ai", "other"].includes(heroControl(c))));
   const isHero = (turn, c) => turn.id === c.char_id || (!findChar(turn.id) && sameName(turn.name, c.name));
   const me = chars.find(c => c.name === getActiveSpeaker()) || null;
   const mine = me ? list.findIndex(t => isHero(t, me)) : -1;

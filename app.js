@@ -426,13 +426,16 @@ function setSyncDot(status, tooltip) {
   dot.title = tooltip || "Live Co-Op Sync";
 }
 
-function updateCoopBusyBanner(isBusy, busyBy) {
+// canStop is the id of the message being answered, when this person may stop it: they sent it, or they're an admin
+function updateCoopBusyBanner(isBusy, busyBy, canStop = "") {
   remoteDmBusy = Boolean(isBusy && !localTurnInFlight);
   const bar = document.getElementById("coopBusyBar");
   const sendBtn = document.getElementById("btnSend");
   if (bar) {
     if (remoteDmBusy) {
-      bar.innerHTML = `<span>🎲 <strong>Dungeon Master</strong> is responding to <strong>${escapeHtml(busyBy || "another player")}</strong>...</span><span class="badge gold">Live</span>`;
+      bar.innerHTML = `<span>🎲 <strong>Dungeon Master</strong> is responding to <strong>${escapeHtml(busyBy || "another player")}</strong>...</span>${canStop
+        ? `<button class="xs danger" data-turn="${escapeHtml(canStop)}" onclick="stopDm(this.dataset.turn)" ${stoppingTurn === canStop ? "disabled" : ""}>${stoppingTurn === canStop ? "Stopping..." : "■ Stop"}</button>`
+        : `<span class="badge gold">Live</span>`}`;
       bar.classList.add("active");
     } else {
       bar.classList.remove("active");
@@ -483,7 +486,7 @@ async function pollCoopSync(forceFull = false) {
     // The player switched character mid-request: drop this reply, a fresh sync is already queued
     if (viewer !== getActiveSpeaker()) return;
 
-    updateCoopBusyBanner(res.dm_busy, res.dm_busy_by);
+    updateCoopBusyBanner(res.dm_busy, res.dm_busy_by, res.dm_can_stop);
     setSyncDot(
       res.dm_busy ? "busy" : "live",
       res.dm_busy
@@ -2016,7 +2019,73 @@ function handleChatKey(e) {
   }
 }
 
-async function sendChat(overrideMsg = null, overrideSpeaker = null, overrideWhisper = null, sendRolls = false) {
+/* ---- Stopping the DM ---- */
+
+const STOP_AFTER_MS = 700; // so a double tap on Send doesn't stop the message it has just sent
+let myTurnId = "";     // the message this page is waiting for an answer to
+let stoppingTurn = ""; // the one it has asked the server to stop
+
+// The words of the last message sent, until it's answered. They outlive a dropped connection or a reload.
+const sentKey = () => `aidm_sent_${config.campaignId}`;
+
+function pressSend() {
+  if (localTurnInFlight) stopDm(myTurnId);
+  else sendChat();
+}
+
+function showSendButton() {
+  const btn = document.getElementById("btnSend");
+  const canStop = localTurnInFlight && myTurnId && stoppingTurn !== myTurnId;
+  btn.classList.toggle("danger", localTurnInFlight);
+  btn.classList.toggle("primary", !localTurnInFlight);
+  btn.disabled = localTurnInFlight ? !canStop : remoteDmBusy;
+  if (localTurnInFlight) btn.textContent = canStop ? "■ Stop" : stoppingTurn ? "Stopping..." : "...";
+  else updateWhisperUi();
+}
+
+// The server puts back everything the DM had changed, then ends the message's own request with a 410
+async function stopDm(turnId) {
+  if (!turnId || stoppingTurn === turnId) return;
+  stoppingTurn = turnId;
+  const isMine = localTurnInFlight && turnId === myTurnId;
+  if (isMine) showSendButton();
+  try {
+    const res = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/chat/stop`, "POST", { turn_id: turnId });
+    if (!res.stopping) {
+      showToast("Too late to stop it, because the reply is already here. Undo takes it back.", 5000);
+    } else if (!isMine) {
+      const sent = JSON.parse(sessionStorage.getItem(sentKey()) || "null");
+      if (sent?.turnId === turnId) giveWordsBack(sent);
+      showToast("The DM has been stopped.");
+    }
+  } catch (e) {
+    stoppingTurn = "";
+    showToast(`Couldn't stop the DM: ${e.message}`, 4500);
+    if (localTurnInFlight) showSendButton();
+  }
+}
+
+// Puts an unanswered message back in the box, in front of anything typed since. Returns whether it did.
+function giveWordsBack({ msg, speaker, whisper }) {
+  sessionStorage.removeItem(sentKey());
+  if (!msg) return false;
+  if (whisper) {
+    // Someone else may be at this device now, so a whisper only goes back to the hero who wrote it
+    if (getActiveSpeaker() !== speaker) return false;
+    toggleWhisperMode(true);
+  }
+  const input = document.getElementById("chatInput");
+  setChatText([msg, input.value.trim()].filter(Boolean).join(" "));
+  input.focus();
+  return true;
+}
+
+// keepWords: someone typed this message, so it goes back in the box if it isn't answered
+async function sendChat(overrideMsg = null, overrideSpeaker = null, overrideWhisper = null, sendRolls = false, keepWords = overrideMsg === null) {
+  if (localTurnInFlight) {
+    showToast("The DM is still answering. Press Stop to take your message back.", 3500);
+    return;
+  }
   if (remoteDmBusy) {
     showToast("Wait a moment — the DM is answering another player.", 3500);
     return;
@@ -2029,17 +2098,19 @@ async function sendChat(overrideMsg = null, overrideSpeaker = null, overrideWhis
   const speaker = overrideSpeaker || getActiveSpeaker();
   const spokenAs = findHeroByName(speaker);
   if (!sendRolls && heroControl(spokenAs) === "other") {
-    return askToTake(spokenAs, () => sendChat(overrideMsg, overrideSpeaker, overrideWhisper));
+    return askToTake(spokenAs, () => sendChat(overrideMsg, overrideSpeaker, overrideWhisper, false, keepWords));
   }
   const isWhisper = overrideWhisper !== null ? overrideWhisper : whisperMode;
   const turnMeta = isWhisper ? { visibility: "whisper", visible_to: [speaker] } : null;
-  const btn = document.getElementById("btnSend");
+  const turnId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const sent = { turnId, msg: keepWords ? msg : "", speaker, whisper: isWhisper };
 
   if (overrideMsg === null) setChatText("");
   const userCard = appendMessage("user", `[${speaker}]: ${msg}`, [], "", null, null, turnMeta);
   localTurnInFlight = true;
-  btn.disabled = true;
-  btn.textContent = "...";
+  sessionStorage.setItem(sentKey(), JSON.stringify(sent));
+  showSendButton();
+  const stopSoon = setTimeout(() => { myTurnId = turnId; showSendButton(); }, STOP_AFTER_MS);
   setSyncDot("busy", "DM thinking...");
 
   const feed = document.getElementById("chatFeed");
@@ -2054,9 +2125,11 @@ async function sendChat(overrideMsg = null, overrideSpeaker = null, overrideWhis
       speaker,
       message: msg,
       is_whisper: isWhisper,
-      send_rolls: sendRolls
+      send_rolls: sendRolls,
+      turn_id: turnId
     });
     thinking.remove();
+    sessionStorage.removeItem(sentKey());
     // The server adds any dice results that were waiting to go
     if (data.player_message && data.player_message !== msg) {
       userCard.dataset.rawText = `[${speaker}]: ${data.player_message}`;
@@ -2099,9 +2172,12 @@ async function sendChat(overrideMsg = null, overrideSpeaker = null, overrideWhis
     thinking.remove();
     // The server keeps nothing from a turn that failed, so give the words back. With no status the connection dropped,
     // and the DM may still be answering: the next sync shows it.
+    const stopped = e.status === 410;
+    let gaveBack = false;
     if (e.status) {
       userCard.remove();
-      if (overrideMsg === null && !input.value.trim()) setChatText(msg);
+      gaveBack = giveWordsBack(sent);
+      syncForcePending = true;
     }
     if (sendRolls) {
       userCard.remove();
@@ -2109,12 +2185,16 @@ async function sendChat(overrideMsg = null, overrideSpeaker = null, overrideWhis
       if (e.status === 409) rollsToSend = { speaker, whisper: isWhisper };
       syncForcePending = true;
     }
-    if (!sendRolls || e.status !== 409) showToast(`DM turn failed: ${e.message}`, 5000);
+    if (stopped) {
+      showToast(sendRolls ? "Stopped. Your dice results are still waiting to be sent."
+        : gaveBack ? "Stopped. Your message is back in the box, and nothing from it counted." : "Stopped. Nothing from that message counted.", 5000);
+    } else if (!sendRolls || e.status !== 409) showToast(`DM turn failed: ${e.message}`, 5000);
     setSyncDot("live", "Live Co-Op Sync active");
   } finally {
     localTurnInFlight = false;
-    btn.disabled = remoteDmBusy;
-    updateWhisperUi();
+    clearTimeout(stopSoon);
+    myTurnId = stoppingTurn = "";
+    showSendButton();
     _runPendingSync();
   }
 }
@@ -2160,7 +2240,7 @@ async function undoLastTurn(reroll = false) {
 
     if (reroll && parsed && parsed.text) {
       showToast("Rerolling DM response...");
-      await sendChat(parsed.text, parsed.speaker, wasWhisper);
+      await sendChat(parsed.text, parsed.speaker, wasWhisper, false, true);
     } else {
       if (parsed && parsed.text) {
         setChatText(parsed.text);
@@ -2307,7 +2387,7 @@ async function sendDiceRollNow() {
   const payload = diceState.lastFormatted;
   closeDiceTray();
   switchView("chat");
-  await sendChat(payload);
+  await sendChat(payload, null, null, false, true);
 }
 
 /* --------------------------------------------------------------------------

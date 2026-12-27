@@ -45,6 +45,7 @@ Never open or repeat any file there that holds a password or key.
 - Add `viewerQuery()` to any request for an NPC, picture or contract, and clear private items in `onSpeakerChange`.
 - Rolls the DM asks for arrive as `roll_requests` and open one pop-up at a time (`askForRolls`). The server does the sum and writes the message, so send results with `sendRollResults`, never as typed chat.
 - `heroControl(c)` says who is playing a hero: "" (a player), "ai", "me" or "other". Use `rollsAreMine` before opening a roll or save, so nobody gets the pop-ups of a hero someone else has taken over. Messages sent for the table, not for a hero, must go as `Party`, or they'd take a hero over.
+- While a message waits for its answer, Send is Stop (`pressSend`, `stopDm`). A 410 means it was stopped, and `giveWordsBack` puts the words in the box. Pass `keepWords` to `sendChat` for anything a person typed. A whisper only goes back to the hero who wrote it.
 - The level-up page's dropdowns come from `choices` in the server's level-up plan. Don't list spells or features in this repository.
 - A character sheet PDF is sent whole to the server's `read-pdf` route, which saves nothing. `openImportedCharacter` puts the answer in the manual form for the player to check and save.
 - Players' own portraits are made smaller by `shrinkPicture`, then sent with `sendPortrait`. The session's opening is a saved message (`OPENING_ID`), drawn by `appendOpening`.

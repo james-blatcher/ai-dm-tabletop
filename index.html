@@ -80,7 +80,7 @@
         <button class="gold" id="btnDiceTray" onclick="openDiceTray()" title="Digital Dice Tray (physical dice are default)">🎲</button>
         <button id="btnVoiceInput" onclick="toggleVoiceInput()" title="Push-to-Talk Voice Input (en-GB)">🎙</button>
         <textarea id="chatInput" rows="1" placeholder="Declare your action or ask 'What does ___ look like?'..." onkeydown="handleChatKey(event)"></textarea>
-        <button class="primary" id="btnSend" onclick="sendChat()">Send</button>
+        <button class="primary" id="btnSend" onclick="pressSend()">Send</button>
       </div>
     </div>
   </section>
@@ -605,7 +605,7 @@
 <div id="gate" role="dialog" aria-modal="true" aria-label="Sign in"><div id="gateBody"></div></div>
 
 <div id="toast"></div>
-<script src="./app.js?v=25.2"></script>
+<script src="./app.js?v=25.3"></script>
 <script src="./extractor.js?v=22.1"></script>
 <script src="./helper.js?v=25.0"></script>
 <script src="./party.js?v=25.2"></script>

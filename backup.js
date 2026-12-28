@@ -119,7 +119,7 @@ function finishRestore(send) {
     showToast("Building the new campaign. Keep the app open...", 60000);
     const res = await send();
     closeTablePopup();
-    await switchCampaign(res.campaign_id, res.drive_subpath);
+    await switchCampaign(res.campaign_id);
     showToast(`"${res.name}" is open, in Session ${res.current_session}${res.made_at ? `, as it was on ${backupDate(res.made_at)}` : ""}.`, 8000);
   });
 }

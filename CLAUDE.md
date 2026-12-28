@@ -45,6 +45,8 @@ Never open or repeat any file there that holds a password or key.
 - The chronicle is built in the browser. Its styles are in `CHRONICLE_CSS`, apart from the app's, because the saved file has to stand alone. The server turns it into a PDF and saves that to Drive. `window.print()` can't be relied on in the Home Screen app on an iPhone, so phones share the PDF instead.
 - Put names and other text from the DM in `data-` attributes, not inside `onclick` code. An apostrophe would break it.
 - Pass the active speaker as `viewer` when loading state or using shops and loot, or whispered ones stay hidden.
+- Anything slow must check, when its answer arrives, that the same campaign is still open: take `const left = watchCampaign()` first and stop if `left()`. If it could be private, check the speaker hasn't changed too.
+- Build a campaign's addresses with `campaignPath(...)`. The server decides its Drive folder, and `driveFolder` is only for showing it.
 - Add `viewerQuery()` to any request for an NPC, picture or contract, and clear private items in `onSpeakerChange`.
 - Rolls the DM asks for arrive as `roll_requests` and open one pop-up at a time (`askForRolls`). The server does the sum and writes the message, so send results with `sendRollResults`, never as typed chat. A roll's pop-up comes back until it's answered or the player presses Close (`dismissTablePopup`), so close pop-ups in code with `closeTablePopup`.
 - `heroControl(c)` says who is playing a hero: "" (a player), "ai", "me" or "other". Use `rollsAreMine` before opening a roll or save, so nobody gets the pop-ups of a hero someone else has taken over. Messages sent for the table, not for a hero, must go as `Party`, or they'd take a hero over.

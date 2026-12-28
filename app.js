@@ -729,6 +729,14 @@ function toggleNewCampaignForm() {
   document.getElementById("newCampArchiveRow").style.display = current && !current.archived ? "flex" : "none";
   document.getElementById("newCampArchiveName").textContent = current?.name || "";
   fillBookSelect(document.getElementById("newCampBook"), "", "None, I'll make up my own story");
+  document.getElementById("newCampHeroes").innerHTML = "";
+  document.getElementById("newCampHeroes").dataset.asked = "";
+  document.getElementById("btnNewCampHeroes").style.display = "";
+}
+
+function showNewCampHeroes() {
+  document.getElementById("btnNewCampHeroes").style.display = "none";
+  loadHeroPicker("newCampHeroes");
 }
 
 async function createNewCampaign() {
@@ -739,7 +747,9 @@ async function createNewCampaign() {
   const artStyle = document.getElementById("newCampStyle").value.trim() || "Dark atmospheric fantasy oil painting, dramatic lighting";
   const archiveOld = document.getElementById("newCampArchive").checked;
   const oldId = config.campaignId;
+  const picked = pickedHeroes("newCampHeroes");
   const btn = document.getElementById("btnCreateCamp");
+  const btnWords = btn.textContent;
   btn.disabled = true;
 
   try {
@@ -749,6 +759,7 @@ async function createNewCampaign() {
       art_style_prompt: artStyle,
       adventure_book_id: document.getElementById("newCampBook").value
     });
+    const heroes = await bringHeroes(campaignId, picked, text => { btn.textContent = text; });
     let archiveNote = "";
     if (archiveOld) {
       showToast(`Created "${name}". Archiving the old one...`, 20000);
@@ -762,10 +773,13 @@ async function createNewCampaign() {
     ["newCampName", "newCampId", "newCampStyle"].forEach(id => { document.getElementById(id).value = ""; });
     closeSettings();
     await switchCampaign(campaignId);
-    showToast(`"${name}" is open.${archiveNote}`, 6000);
+    const party = heroes.added.length ? ` ${heroes.added.length} hero${heroes.added.length === 1 ? "" : "es"} joined at level 1.` : "";
+    showToast(`"${name}" is open.${party}${archiveNote}`, 6000);
+    showHeroNotes(heroes);
   } catch (e) {
     showToast(`Create failed: ${e.message}`, 4500);
   } finally {
+    btn.textContent = btnWords;
     btn.disabled = false;
   }
 }
@@ -3649,6 +3663,7 @@ function openAddCharacter(start = {}) {
     <button onclick="openManualCharacter()">📝 Character sheet manual entry</button>
     <button id="heroImport" onclick="document.getElementById('heroPdf').click()">📄 Import a character sheet PDF</button>
     <input id="heroPdf" type="file" accept="application/pdf,.pdf" hidden onchange="importCharacterPdf(this)" />
+    <button class="admin-only" onclick="openBringHeroes()">🧳 Bring in heroes from other campaigns</button>
     <div class="popup-small">On D&amp;D Beyond's website, open the character, click Manage near their name, then Export to PDF. You can check everything before it's saved.</div>
   `);
 }

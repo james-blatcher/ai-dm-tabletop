@@ -1871,3 +1871,10 @@ body.practice nav.bottom-nav { grid-template-columns: repeat(3, 1fr); }
 }
 .practice-heroes { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; }
 .practice-heroes button { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; text-align: left; white-space: normal; padding: 12px; }
+
+/* Choosing heroes from other campaigns */
+#newCampHeroes, #bringHeroes { display: flex; flex-direction: column; gap: 10px; }
+.hero-picker { border: 1px solid var(--border); border-radius: 10px; padding: 4px 12px; min-width: 0; }
+.hero-picker legend { color: var(--gold); font-size: 0.82rem; padding: 0 6px; }
+.hero-picker .toggle-row { min-height: 44px; cursor: pointer; }
+.hero-picker .toggle-row span { min-width: 0; overflow-wrap: anywhere; }

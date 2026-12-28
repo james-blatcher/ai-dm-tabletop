@@ -11,7 +11,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/png" href="./icon-512.png" />
   <link rel="apple-touch-icon" href="./icon-512.png" />
-  <link rel="stylesheet" href="./styles.css?v=28.1" />
+  <link rel="stylesheet" href="./styles.css?v=28.2" />
 </head>
 <body data-view="chat">
 
@@ -504,6 +504,8 @@
           <select id="newCampBook" style="padding:8px; font-size:0.86rem;"></select>
           <button type="button" class="sm" onclick="openExtractor()">📥 Load a new book from a PDF</button>
         </div>
+        <button type="button" class="sm" id="btnNewCampHeroes" onclick="showNewCampHeroes()">🧳 Bring in heroes from other campaigns</button>
+        <div id="newCampHeroes"></div>
         <label class="toggle-row" id="newCampArchiveRow">
           <span>Archive <strong id="newCampArchiveName"></strong> at the same time (you can restore it later)</span>
           <input id="newCampArchive" type="checkbox" />
@@ -618,13 +620,14 @@
 <div id="gate" role="dialog" aria-modal="true" aria-label="Sign in"><div id="gateBody"></div></div>
 
 <div id="toast"></div>
-<script src="./app.js?v=28.1"></script>
+<script src="./app.js?v=28.2"></script>
 <script src="./extractor.js?v=27.7"></script>
 <script src="./helper.js?v=28.1"></script>
 <script src="./tour.js?v=28.1"></script>
 <script src="./practice.js?v=28.1"></script>
 <script src="./party.js?v=25.2"></script>
 <script src="./backup.js?v=27.9"></script>
+<script src="./heroes.js?v=28.2"></script>
 <script src="./account.js?v=28.1"></script>
 </body>
 </html>

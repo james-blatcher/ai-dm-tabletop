@@ -480,14 +480,15 @@ async function pollCoopSync(forceFull = false) {
     return;
   }
   syncPollInFlight = true;
+  const campaignId = config.campaignId;
   try {
     const since = forceFull ? 0 : lastSyncVersion;
     const viewer = getActiveSpeaker();
     const res = await apiFetch(
-      `/campaigns/${encodeURIComponent(config.campaignId)}/sync?since_version=${since}&viewer=${encodeURIComponent(viewer)}`
+      `/campaigns/${encodeURIComponent(campaignId)}/sync?since_version=${since}&viewer=${encodeURIComponent(viewer)}`
     );
-    // The player switched character mid-request: drop this reply, a fresh sync is already queued
-    if (viewer !== getActiveSpeaker()) return;
+    // The player switched character or campaign mid-request: drop this reply, a fresh sync is already queued
+    if (viewer !== getActiveSpeaker() || campaignId !== config.campaignId) return;
 
     updateCoopBusyBanner(res.dm_busy, res.dm_busy_by, res.dm_can_stop, res.dm_step);
     setSyncDot(
@@ -523,7 +524,9 @@ async function pollCoopSync(forceFull = false) {
       }
     }
   } catch (e) {
-    if (e.status === 404) showMissingCampaign();
+    if (campaignId !== config.campaignId) return; // it was about the campaign we've just left
+    if (practising() && (e.status === 404 || e.status === 403)) practiceEnded();
+    else if (e.status === 404) showMissingCampaign();
     else if (e.status === 403) lostAccess();
     else setSyncDot("err", "Sync reconnecting...");
   } finally {
@@ -802,6 +805,7 @@ function clearCampaignCaches() {
 
 function leaveOldCampaign() {
   currentState = null;
+  forgetPractice();
   clearCampaignCaches();
   lastSyncVersion = 0;
   missingCampaignId = "";
@@ -981,7 +985,7 @@ function testTtsVoice() {
 
 function checkStaleSession(sessionMeta) {
   if (!sessionMeta || !sessionMeta.started_at || !sessionMeta.message_count || isPlayer()) return;
-  if (tvMode || currentState?.campaign?.archived) return;
+  if (tvMode || practising() || currentState?.campaign?.archived) return;
   const startedDate = new Date(sessionMeta.started_at);
   const now = new Date();
   const sameDay =
@@ -1092,6 +1096,7 @@ function applyState(state) {
   refreshStage19(state);
   refreshHelper();
   renderControlBar();
+  renderPracticeBar();
 }
 
 // The health of anyone in a fight, by their token or turn order id. Heroes, bosses and vehicles keep their own record.
@@ -2146,6 +2151,8 @@ async function sendChat(overrideMsg = null, overrideSpeaker = null, overrideWhis
   const isWhisper = overrideWhisper !== null ? overrideWhisper : whisperMode;
   const turnMeta = isWhisper ? { visibility: "whisper", visible_to: [speaker] } : null;
   const turnId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const campaignId = config.campaignId;
+  const sentAs = sentKey();
   const sent = { turnId, msg: keepWords ? msg : "", speaker, whisper: isWhisper };
 
   if (overrideMsg === null) setChatText("");
@@ -2153,7 +2160,7 @@ async function sendChat(overrideMsg = null, overrideSpeaker = null, overrideWhis
   localTurnInFlight = true;
   rollsOnTheirWay = isWhisper ? "whisper" : "public";
   renderRollBar();
-  sessionStorage.setItem(sentKey(), JSON.stringify(sent));
+  sessionStorage.setItem(sentAs, JSON.stringify(sent));
   showSendButton();
   const stopSoon = setTimeout(() => { myTurnId = turnId; showSendButton(); }, STOP_AFTER_MS);
   setSyncDot("busy", "DM thinking...");
@@ -2175,7 +2182,8 @@ async function sendChat(overrideMsg = null, overrideSpeaker = null, overrideWhis
       turn_id: turnId
     });
     thinking.remove();
-    sessionStorage.removeItem(sentKey());
+    sessionStorage.removeItem(sentAs);
+    if (campaignId !== config.campaignId) return; // they've left for another campaign, so none of this belongs on the screen
     // The server adds any dice results that were waiting to go
     if (data.player_message && data.player_message !== msg) {
       userCard.dataset.rawText = `[${speaker}]: ${data.player_message}`;
@@ -2217,6 +2225,10 @@ async function sendChat(overrideMsg = null, overrideSpeaker = null, overrideWhis
     setSyncDot("live", `Live Co-Op Sync v${lastSyncVersion}`);
   } catch (e) {
     thinking.remove();
+    if (campaignId !== config.campaignId) {
+      sessionStorage.removeItem(sentAs);
+      return;
+    }
     // The server keeps nothing from a turn that failed, so give the words back. With no status the connection dropped,
     // and the DM may still be answering: the next sync shows it.
     const stopped = e.status === 410;
@@ -3420,15 +3432,15 @@ function renderFullSheet(c) {
         </div>
         <div class="row-wrap sheet-actions" style="margin-top:8px;">
           <button class="sm gold admin-only" data-char="${escapeHtml(c.char_id)}" data-folder="${escapeHtml(defaultFolder)}" onclick="syncCharacterDrive(this.dataset.char, this.dataset.folder)">☁ Sync Sheet &amp; Art from Drive</button>
-          <button class="sm" data-char="${escapeHtml(c.char_id)}" onclick="openEditSheet(this.dataset.char)">✏ Edit Sheet</button>
-          <button class="sm" data-char="${escapeHtml(c.char_id)}" data-name="${escapeHtml(c.name)}" onclick="generatePortrait(this.dataset.char, this.dataset.name)">🎨 Paint Portrait</button>
-          <button class="sm" onclick="document.getElementById('sheetPicture').click()">🖼 Use My Own Portrait</button>
+          <button class="sm not-practice" data-char="${escapeHtml(c.char_id)}" onclick="openEditSheet(this.dataset.char)">✏ Edit Sheet</button>
+          <button class="sm not-practice" data-char="${escapeHtml(c.char_id)}" data-name="${escapeHtml(c.name)}" onclick="generatePortrait(this.dataset.char, this.dataset.name)">🎨 Paint Portrait</button>
+          <button class="sm not-practice" onclick="document.getElementById('sheetPicture').click()">🖼 Use My Own Portrait</button>
           <input id="sheetPicture" type="file" accept="image/*" hidden data-char="${escapeHtml(c.char_id)}" data-name="${escapeHtml(c.name)}" onchange="uploadPortrait(this)" />
-          <button class="sm" onclick="document.getElementById('sheetPdf').click()">📄 ${c.sheet_pdf_file_id ? "Replace" : "Keep"} Original PDF</button>
+          <button class="sm not-practice" onclick="document.getElementById('sheetPdf').click()">📄 ${c.sheet_pdf_file_id ? "Replace" : "Keep"} Original PDF</button>
           <input id="sheetPdf" type="file" accept="application/pdf,.pdf" hidden data-char="${escapeHtml(c.char_id)}" data-name="${escapeHtml(c.name)}" onchange="uploadSheetPdf(this)" />
           <button class="sm" onclick="openShortRest('${escapeHtml(c.char_id)}')">🔥 Short Rest</button>
           <button class="sm" onclick="takeLongRest('${escapeHtml(c.char_id)}')">⛺ Long Rest</button>
-          ${(c.level || 1) < 20 ? `<button class="sm ${c.level_up_available ? "emerald" : ""}" onclick="openLevelUp('${escapeHtml(c.char_id)}')">⬆ Level Up</button>` : ""}
+          ${(c.level || 1) < 20 ? `<button class="sm not-practice ${c.level_up_available ? "emerald" : ""}" onclick="openLevelUp('${escapeHtml(c.char_id)}')">⬆ Level Up</button>` : ""}
           ${controlButtons(c)}
         </div>
         ${c.ai_played ? `<div class="row-wrap" style="margin-top:8px;">${controlBadge(c)}</div>` : ""}
@@ -3520,8 +3532,8 @@ function renderFullSheet(c) {
     ${styleHtml(c)}
 
     <div class="row-wrap sheet-housekeeping admin-only">
-      <button class="sm" data-char="${escapeHtml(c.char_id)}" onclick="openResetCharacter(this.dataset.char)">♻ Reset Character</button>
-      <button class="sm danger" data-char="${escapeHtml(c.char_id)}" onclick="openDeleteCharacter(this.dataset.char)">🗑 Delete Character</button>
+      <button class="sm not-practice" data-char="${escapeHtml(c.char_id)}" onclick="openResetCharacter(this.dataset.char)">♻ Reset Character</button>
+      <button class="sm danger not-practice" data-char="${escapeHtml(c.char_id)}" onclick="openDeleteCharacter(this.dataset.char)">🗑 Delete Character</button>
     </div>
   `;
 }

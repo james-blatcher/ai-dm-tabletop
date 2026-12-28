@@ -11,7 +11,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/png" href="./icon-512.png" />
   <link rel="apple-touch-icon" href="./icon-512.png" />
-  <link rel="stylesheet" href="./styles.css?v=27.4" />
+  <link rel="stylesheet" href="./styles.css?v=28.0" />
 </head>
 <body data-view="chat">
 
@@ -27,12 +27,15 @@
     </div>
   </div>
   <div class="header-actions">
-    <button class="gold sm" id="btnStartSession" onclick="startSession()">Start / Recap</button>
-    <button class="sm admin-only" id="btnEndSession" onclick="endSession()">End &amp; Archive</button>
-    <button class="sm mobile-only" onclick="switchView('gallery')" title="Art Gallery">🖼</button>
+    <button class="gold sm not-practice" id="btnStartSession" onclick="startSession()">Start / Recap</button>
+    <button class="sm admin-only not-practice" id="btnEndSession" onclick="endSession()">End &amp; Archive</button>
+    <button class="sm mobile-only not-practice" onclick="switchView('gallery')" title="Art Gallery">🖼</button>
     <button class="sm" onclick="openSettings()" title="Settings">⚙</button>
   </div>
 </header>
+
+<!-- STAGE 21: THE PRACTICE ADVENTURE'S BAR. FILLED IN BY practice.js -->
+<div id="practiceBar"></div>
 
 <div class="app-shell">
   <!-- LEFT PANE (ALWAYS VISIBLE ON LAPTOP/IPAD, TAB 1 ON IPHONE) -->
@@ -62,13 +65,13 @@
         <button class="sm gold" id="btnWhatNow" style="display:none;" onclick="openWhatNow()" title="Ideas for what to ask, decide or do">💡 What now?</button>
         <button class="sm gold" onclick="openActions()" title="What your character can do right now">⚔ My actions</button>
         <button class="sm" onclick="fillPrompt('We inspect the room carefully. What stands out?')">Inspect room</button>
-        <button class="sm" onclick="fillPrompt('What does ... look like?')">👁 Show me...</button>
-        <button class="sm" onclick="fillPrompt('Set up a 5ft tactical grid for this area so we can place our minis.')">Request grid</button>
-        <button class="sm" onclick="fillPrompt('We take a short rest and tend our wounds.')">Short rest</button>
-        <button class="sm gold" id="btnSceneArt" onclick="generateSceneArt()">🎨 Illustrate</button>
+        <button class="sm not-practice" onclick="fillPrompt('What does ... look like?')">👁 Show me...</button>
+        <button class="sm not-practice" onclick="fillPrompt('Set up a 5ft tactical grid for this area so we can place our minis.')">Request grid</button>
+        <button class="sm not-practice" onclick="fillPrompt('We take a short rest and tend our wounds.')">Short rest</button>
+        <button class="sm gold not-practice" id="btnSceneArt" onclick="generateSceneArt()">🎨 Illustrate</button>
         <button class="sm" id="btnAmbience" onclick="openAmbience()" title="Background sound, on this device only">🎵 Ambience</button>
-        <button class="sm" onclick="openKnow()" title="Search everything you've learned">🔎 What do we know?</button>
-        <button class="sm" onclick="openTvRemote()" title="Show the map and art on a big screen">📺 TV</button>
+        <button class="sm not-practice" onclick="openKnow()" title="Search everything you've learned">🔎 What do we know?</button>
+        <button class="sm not-practice" onclick="openTvRemote()" title="Show the map and art on a big screen">📺 TV</button>
         <button class="sm" onclick="undoLastTurn(false)" title="Undo last turn">↩ Undo</button>
         <button class="sm" onclick="undoLastTurn(true)" title="Regenerate last DM reply">↻ Reroll</button>
       </div>
@@ -89,10 +92,10 @@
   <section class="pane-side">
     <div class="side-tabs-desktop">
       <button class="active" data-side="grid" onclick="setSideTab('grid')">⚔ Battle Grid</button>
-      <button data-side="world" onclick="setSideTab('world')">🗺 Maps</button>
+      <button class="not-practice" data-side="world" onclick="setSideTab('world')">🗺 Maps</button>
       <button data-side="party" onclick="setSideTab('party')">🛡 Party</button>
-      <button data-side="gallery" onclick="setSideTab('gallery')">🖼 Gallery</button>
-      <button data-side="lore" onclick="setSideTab('lore')">📖 Lore &amp; NPCs</button>
+      <button class="not-practice" data-side="gallery" onclick="setSideTab('gallery')">🖼 Gallery</button>
+      <button class="not-practice" data-side="lore" onclick="setSideTab('lore')">📖 Lore &amp; NPCs</button>
     </div>
 
     <div class="side-panels">
@@ -108,7 +111,7 @@
             <span id="gridZoomLbl" class="meta-line">100%</span>
             <button class="sm" onclick="setBattleZoom(battleTileSize + 10)">+</button>
             <button class="sm" onclick="fitBattleGrid()">Fit</button>
-            <button class="sm" onclick="openExtendGrid()" title="Add squares to the edges">➕ Extend</button>
+            <button class="sm not-practice" onclick="openExtendGrid()" title="Add squares to the edges">➕ Extend</button>
             <button class="sm gold" onclick="downloadGridPng()">Save PNG</button>
             <button class="sm" onclick="refreshState()">↻</button>
           </div>
@@ -120,10 +123,10 @@
             <button class="sm grid-mode-btn gold" data-mode="inspect" onclick="setGridToolMode('inspect')">👆 Inspect</button>
             <button class="sm grid-mode-btn" data-mode="ruler" onclick="setGridToolMode('ruler')">📏 Ruler</button>
             <button class="sm grid-mode-btn" data-mode="aoe" onclick="setGridToolMode('aoe')">🔥 Spell AoE</button>
-            <button class="sm grid-mode-btn admin-only" data-mode="fog" onclick="setGridToolMode('fog')">🌫 Fog Brush</button>
+            <button class="sm grid-mode-btn admin-only not-practice" data-mode="fog" onclick="setGridToolMode('fog')">🌫 Fog Brush</button>
           </div>
           <button class="sm gold" id="btnBuildGuide" style="display:none;" onclick="openBuildGuide()">🏰 Build guide</button>
-          <button class="sm admin-only" id="btnFogToggle" onclick="toggleGridFogEnabled()">🌫 Fog: OFF</button>
+          <button class="sm admin-only not-practice" id="btnFogToggle" onclick="toggleGridFogEnabled()">🌫 Fog: OFF</button>
         </div>
 
         <!-- Spell AoE Sub-Bar -->
@@ -213,8 +216,8 @@
           <strong style="color:var(--gold);">Party Overview (Tap Any Hero for Full Sheet)</strong>
           <div class="row-wrap">
             <button class="sm" onclick="refreshState()">↻ Sync</button>
-            <button class="sm" onclick="openVehicleForm()">+ Vehicle</button>
-            <button class="sm gold" onclick="openAddCharacter()">+ Add Character</button>
+            <button class="sm not-practice" onclick="openVehicleForm()">+ Vehicle</button>
+            <button class="sm gold not-practice" onclick="openAddCharacter()">+ Add Character</button>
           </div>
         </div>
 
@@ -333,9 +336,9 @@
 <nav class="bottom-nav">
   <button class="active" data-view="chat" onclick="switchView('chat')"><span class="nav-ico">💬</span>Table</button>
   <button data-view="grid" onclick="switchView('grid')"><span class="nav-ico">⚔</span>Grid</button>
-  <button data-view="world" onclick="switchView('world')"><span class="nav-ico">🗺</span>Maps</button>
+  <button class="not-practice" data-view="world" onclick="switchView('world')"><span class="nav-ico">🗺</span>Maps</button>
   <button data-view="party" onclick="switchView('party')"><span class="nav-ico">🛡</span>Party</button>
-  <button data-view="lore" onclick="switchView('lore')"><span class="nav-ico">📖</span>Lore</button>
+  <button class="not-practice" data-view="lore" onclick="switchView('lore')"><span class="nav-ico">📖</span>Lore</button>
 </nav>
 
 <!-- FULL LIVE 5E CHARACTER SHEET MODAL -->
@@ -513,7 +516,7 @@
     </div>
 
     <!-- STAGE 15: LOOK AFTER THE CAMPAIGN THAT'S OPEN NOW -->
-    <div class="settings-section" id="manageCampaign" style="display:none;">
+    <div class="settings-section not-practice" id="manageCampaign" style="display:none;">
       <h3>Open Now</h3>
       <div><strong id="manageCampName"></strong> <span id="manageCampArchived" class="badge">Archived</span></div>
       <div class="row-wrap">
@@ -546,6 +549,7 @@
       <div class="popup-note">New to the app?</div>
       <div class="row-wrap">
         <button type="button" class="sm gold" onclick="startTour()">👋 Show me around</button>
+        <button type="button" class="sm gold" onclick="openPractice()">🎓 Practice adventure</button>
       </div>
     </div>
 
@@ -618,12 +622,13 @@
 <div id="gate" role="dialog" aria-modal="true" aria-label="Sign in"><div id="gateBody"></div></div>
 
 <div id="toast"></div>
-<script src="./app.js?v=27.8"></script>
+<script src="./app.js?v=28.0"></script>
 <script src="./extractor.js?v=27.7"></script>
-<script src="./helper.js?v=27.1"></script>
-<script src="./tour.js?v=27.0"></script>
+<script src="./helper.js?v=28.0"></script>
+<script src="./tour.js?v=28.0"></script>
+<script src="./practice.js?v=28.0"></script>
 <script src="./party.js?v=25.2"></script>
 <script src="./backup.js?v=26.0"></script>
-<script src="./account.js?v=27.0"></script>
+<script src="./account.js?v=28.0"></script>
 </body>
 </html>

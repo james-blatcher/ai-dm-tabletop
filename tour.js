@@ -75,6 +75,8 @@ const TOUR = [
     title: "🍺 You're ready",
     at: () => ["#btnStartSession", `.header-actions [onclick="openSettings()"]`],
     text: () => `<p><strong>Start / Recap</strong> sets the scene, or reminds you where you left off.</p>
+      ${practising() ? "" : `<p>Never played before? Try a ten-minute adventure on your own first.</p>
+      <button class="gold" onclick="endTour(); openPractice()">🎓 Try the practice adventure</button>`}
       <p>⚙ Settings has the <strong>Player guide</strong>, and this tour if you want it again.</p>`
   }
 ];

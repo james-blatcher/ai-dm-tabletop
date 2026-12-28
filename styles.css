@@ -1851,3 +1851,23 @@ body.player .admin-only { display: none !important; }
 .tour-text { display: flex; flex-direction: column; gap: 8px; font-size: 0.9rem; line-height: 1.45; }
 .tour-buttons { display: flex; gap: 8px; margin-top: 4px; }
 .tour-buttons .tour-skip { margin-right: auto; background: transparent; color: var(--muted); }
+
+/* Stage 21, part 2: the practice adventure */
+body.practice .not-practice { display: none !important; }
+body.practice nav.bottom-nav { grid-template-columns: repeat(3, 1fr); }
+#practiceBar { flex-shrink: 0; display: flex; flex-direction: column; gap: 6px; padding: 8px 14px; background: linear-gradient(90deg, #14301f, #1b1622); border-bottom: 1px solid var(--emerald); font-size: 0.82rem; }
+#practiceBar:empty, body.tv #practiceBar { display: none; }
+#practiceBar.finished { background: linear-gradient(90deg, #2a2114, #1b1622); border-bottom-color: var(--gold); }
+.practice-top { display: flex; align-items: center; gap: 4px 10px; flex-wrap: wrap; }
+.practice-top button { margin-left: auto; }
+.practice-step { color: var(--muted); white-space: nowrap; font-size: 0.76rem; }
+.practice-step.done { color: #9cf2c6; }
+.practice-hint { display: flex; align-items: center; justify-content: space-between; gap: 10px; line-height: 1.35; }
+.practice-hint > span { min-width: 0; }
+#practiceBar button { min-height: 36px; flex-shrink: 0; }
+/* A phone has little room for the chat in a fight, and the Helper's strip already says what to do */
+@media (max-width: 959px) {
+  body.practice[data-view="chat"] #practiceBar.fighting .practice-hint, body.practice #practiceBar.fighting ~ .app-shell .quick-chips { display: none; }
+}
+.practice-heroes { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; }
+.practice-heroes button { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; text-align: left; white-space: normal; padding: 12px; }

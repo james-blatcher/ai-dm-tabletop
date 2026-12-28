@@ -66,6 +66,7 @@ async function enter() {
   }
   const invite = localStorage.getItem("aidm_join");
   if (invite && account.role && !isPlayer()) localStorage.removeItem("aidm_join");
+  await checkPractice();
   if (isPlayer()) {
     if (invite) return openJoin();
     if (!await openFirstCampaign()) return;
@@ -101,7 +102,7 @@ async function openFirstCampaign() {
     openJoin();
     return false;
   }
-  if (!campaignsCache.some(c => c.campaign_id === config.campaignId)) useCampaign(campaignsCache.find(c => !c.archived) || campaignsCache[0]);
+  if (!practising() && !campaignsCache.some(c => c.campaign_id === config.campaignId)) useCampaign(campaignsCache.find(c => !c.archived) || campaignsCache[0]);
   return true;
 }
 
@@ -380,6 +381,7 @@ function openPickHero() {
     ${account.open.length ? `<div class="popup-section"><h4>Pick a hero</h4><div class="choice-grid">${account.open.map(h =>
       `<button data-char="${escapeHtml(h.char_id)}" onclick="takeHero(this.dataset.char)">${escapeHtml(h.name)}</button>`).join("")}</div></div>` : ""}
     <button class="gold" onclick="openAddCharacter()">✨ Make my own hero</button>
+    <button onclick="openPractice()">🎓 Never played? Practise first</button>
     <div class="popup-note">Or close this and wait, and an admin can choose one for you. Until then, you can play as the Party.</div>`}
     ${isIphone() && !inHomeScreenApp() ? `<div class="popup-section"><h4>Put the app on your Home Screen</h4>
       <div class="popup-note">Tap Safari's Share button, then <strong>Add to Home Screen</strong>. Open it from there and sign in once more. You won't need the invite again.</div></div>` : ""}

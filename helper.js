@@ -19,6 +19,9 @@ const TURN_STEPS = {
 };
 const STEP_TITLES = { move: "your move", action: "your action", bonus: "your bonus action", free: "free extras", reaction: "your reaction" };
 
+// The practice adventure always has it on, whatever this device's own choice is
+const helperOn = () => prefs.helper || practising();
+
 let startedSteps = []; // sentence starts tapped from the strip, ticked off once they're sent
 let lastTicked = null; // what the last message ticked, so Undo can take it back
 
@@ -27,7 +30,7 @@ let lastTicked = null; // what the last message ticked, so Undo can take it back
 // Null when there's nothing for the strip to show
 function helperFight() {
   const combat = currentState?.combat;
-  if (!prefs.helper || tvMode || currentState?.campaign?.archived || !combat?.active || !combat.combatants?.length) return null;
+  if (!helperOn() || tvMode || currentState?.campaign?.archived || !combat?.active || !combat.combatants?.length) return null;
   const list = combat.combatants;
   const now = Math.max(0, Math.min(Number(combat.turn_index) || 0, list.length - 1));
   const chars = (currentState.characters || []).filter(c => canPlay(c.char_id) && (c.name === getActiveSpeaker() || !["ai", "other"].includes(heroControl(c))));
@@ -96,7 +99,7 @@ function helperTurnUndone() {
 /* ---- The strip ---- */
 
 function refreshHelper() {
-  document.getElementById("btnWhatNow").style.display = prefs.helper && !currentState?.combat?.active ? "" : "none";
+  document.getElementById("btnWhatNow").style.display = helperOn() && !currentState?.combat?.active ? "" : "none";
   if (currentState && !currentState.combat?.active) localStorage.removeItem("aidm_turn_ticks");
   renderHelperBar();
 }

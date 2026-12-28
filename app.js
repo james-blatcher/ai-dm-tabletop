@@ -7908,23 +7908,35 @@ async function saveTableSettings() {
 
 /* ---- Real grids ---- */
 
-// A numbered grid counts from its own centre, the same way the app does
+// The numbers on its top-left square. Unless its corners were given, a grid counts from its own centre, the way the app does
 function panelBounds(g) {
+  if (g.min_x != null && g.max_y != null) return { minX: g.min_x, maxY: g.max_y };
   return { minX: -Math.floor((g.width - 1) / 2), maxY: g.depth - 1 - Math.floor((g.depth - 1) / 2) };
 }
 
 function panelNumbersText(g) {
   const { minX, maxY } = panelBounds(g);
-  return `numbered X${minX} to X${minX + g.width - 1}, Y${maxY - g.depth + 1} to Y${maxY}`;
+  return `numbered X${minX} Y${maxY - g.depth + 1} to X${minX + g.width - 1} Y${maxY}`;
+}
+
+// Reads any two opposite corners, such as "X-16 Y-11 to X16 Y12" or "-16,-11 to 16,12"
+function readCorners(text) {
+  const found = [...text.replace(/[\u2212\u2013]/g, "-").matchAll(/(-?\d+)(?:\s*,\s*Y?|\s*Y)\s*(-?\d+)/gi)].map(m => [Number(m[1]), Number(m[2])]);
+  if (found.length !== 2) return null;
+  const [[x1, y1], [x2, y2]] = found;
+  return { width: Math.abs(x1 - x2) + 1, depth: Math.abs(y1 - y2) + 1, min_x: Math.min(x1, x2), max_y: Math.max(y1, y2) };
 }
 
 function openRealGridForm(gridId = "") {
   const g = (tableShelf?.settings.grids || []).find(x => x.grid_id === gridId);
+  const corners = g?.numbered ? panelNumbersText(g).replace("numbered ", "") : "";
   openTablePopup(g ? `Edit ${g.name}` : "Add a grid", { kind: "real-grid", gridId }, `
     <div class="field"><label for="realName">Name</label><input id="realName" maxlength="40" value="${escapeHtml(g?.name || "")}" placeholder="e.g. Big grid" /></div>
+    <div class="field"><label for="realCorners">Two opposite corner squares, if it has numbers on it</label><input id="realCorners" maxlength="60" autocapitalize="characters" autocomplete="off" value="${corners}" oninput="useCorners()" placeholder="e.g. X-16 Y-11 to X16 Y12" /></div>
+    <div class="popup-note">Or give its size instead:</div>
     <div class="number-grid">
-      <div class="field"><label for="realWidth">Squares across</label><input id="realWidth" type="number" min="2" max="100" inputmode="numeric" value="${g?.width || ""}" oninput="showRealNumbers()" /></div>
-      <div class="field"><label for="realDepth">Squares down</label><input id="realDepth" type="number" min="2" max="100" inputmode="numeric" value="${g?.depth || ""}" oninput="showRealNumbers()" /></div>
+      <div class="field"><label for="realWidth">X size (across)</label><input id="realWidth" type="number" min="2" max="100" inputmode="numeric" value="${g?.width || ""}" oninput="useRealSize()" /></div>
+      <div class="field"><label for="realDepth">Y size (up and down)</label><input id="realDepth" type="number" min="2" max="100" inputmode="numeric" value="${g?.depth || ""}" oninput="useRealSize()" /></div>
       <div class="field"><label for="realCount">How many</label><input id="realCount" type="number" min="1" max="50" inputmode="numeric" value="${g?.count || 1}" /></div>
     </div>
     <label class="split-name"><input id="realNumbered" type="checkbox" ${!g || g.numbered ? "checked" : ""} onchange="showRealNumbers()" /> It has X and Y numbers on it</label>
@@ -7940,17 +7952,37 @@ function openRealGridForm(gridId = "") {
 
 function realGridInput() {
   const num = id => parseInt(document.getElementById(id).value, 10) || 0;
-  return { name: document.getElementById("realName").value.trim(), width: num("realWidth"), depth: num("realDepth"), count: num("realCount") || 1, numbered: document.getElementById("realNumbered").checked };
+  return { name: document.getElementById("realName").value.trim(), width: num("realWidth"), depth: num("realDepth"), count: num("realCount") || 1, numbered: document.getElementById("realNumbered").checked, ...readCorners(document.getElementById("realCorners").value) };
+}
+
+// The corners fill in the size, and typing a size clears the corners
+function useCorners() {
+  const read = readCorners(document.getElementById("realCorners").value);
+  if (read) {
+    document.getElementById("realWidth").value = read.width;
+    document.getElementById("realDepth").value = read.depth;
+    document.getElementById("realNumbered").checked = true;
+  }
+  showRealNumbers();
+}
+
+function useRealSize() {
+  document.getElementById("realCorners").value = "";
+  showRealNumbers();
 }
 
 function showRealNumbers() {
   const g = realGridInput();
+  const typed = document.getElementById("realCorners").value.trim();
   document.getElementById("realNumbers").textContent = !g.numbered ? "The build guide will count squares from its bottom-left corner instead."
-    : g.width > 1 && g.depth > 1 ? `It should be ${panelNumbersText(g)}. If yours is different, untick the box.` : "";
+    : typed && g.min_x == null ? "Type both corners, such as X-16 Y-11 to X16 Y12."
+    : g.min_x != null ? `That's ${g.width} across and ${g.depth} up and down.`
+    : g.width > 1 && g.depth > 1 ? `It should be ${panelNumbersText(g)}. If yours is different, type its corners above.` : "";
 }
 
 async function submitRealGrid() {
   const body = { ...realGridInput(), grid_id: tablePopup.gridId };
+  if (document.getElementById("realCorners").value.trim() && body.min_x == null) return showToast("Type both corners, such as X-16 Y-11 to X16 Y12, or clear that box.", 4000);
   if (await runTableAction(() => apiFetch("/table-grids", "POST", body))) openTableModels();
 }
 
@@ -8153,9 +8185,8 @@ function panelsHtml(grid, own, plan, canAct) {
   const rows = plan.placed.map(p => {
     const from = squareName(grid, Math.max(0, p.c), Math.max(0, p.r));
     const to = squareName(grid, Math.min(grid.width, p.c + p.w) - 1, Math.min(grid.height, p.r + p.d) - 1);
-    const { minX, maxY } = panelBounds(p.own);
     const numbers = plan.matches ? "Its numbers are the same as the app's here." : p.own.numbered
-      ? `Its own X0 Y0 is ${squareName(grid, p.c - minX, p.r + maxY)} in the app.` : p.w !== p.own.width ? "Turn it sideways." : "";
+      ? `On its own numbers, that's ${panelSquare(from, grid, plan).slice(2)} to ${panelSquare(to, grid, plan).slice(2)}.` : p.w !== p.own.width ? "Turn it sideways." : "";
     return `<div class="popup-small"><strong>${p.letter}. ${escapeHtml(p.own.name)}</strong> (${sizeText(p.own)}): covers ${from} to ${to}. ${numbers}</div>`;
   });
   return `<div class="popup-section"><h4>Your real grids</h4>

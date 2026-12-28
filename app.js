@@ -1272,6 +1272,7 @@ async function warmPortraits(chars) {
   if (updated && currentState) {
     renderParty(currentState.characters || []);
     renderBattleGrid(currentState.active_grid);
+    if (tvMode) renderTv();
     const openId = document.getElementById("sheetModal").dataset.charId;
     if (openId && document.getElementById("sheetModal").classList.contains("open")) {
       const freshChar = (currentState.characters || []).find(c => c.char_id === openId);
@@ -1315,6 +1316,7 @@ async function warmNpcPortraits(npcs) {
   if (updated && currentState) {
     renderNpcDirectory(currentState.npcs || []);
     renderBattleGrid(currentState.active_grid);
+    if (tvMode) renderTv();
     const openNpcId = document.getElementById("npcModal").dataset.npcId;
     if (openNpcId && document.getElementById("npcModal").classList.contains("open")) {
       const freshNpc = (currentState.npcs || []).find(n => (n.npc_id || n.entity_id) === openNpcId);
@@ -2636,6 +2638,12 @@ function parseCoord(coord, grid = currentState?.active_grid) {
   return { c: Number(m[1] ?? m[3]) - grid.min_x, r: grid.max_y - Number(m[2] ?? m[4]) };
 }
 
+// X0 Y0, counted from the top left, or null if this grid doesn't reach it
+function originSquare(grid) {
+  const pos = parseCoord("X0 Y0", grid);
+  return pos && pos.c >= 0 && pos.r >= 0 && pos.c < grid.width && pos.r < grid.height ? pos : null;
+}
+
 function terrainClass(type) {
   const t = String(type || "").toLowerCase();
   if (t.includes("wall")) return "ter-wall";
@@ -2759,7 +2767,7 @@ function renderBattleGrid(grid) {
         : "";
 
       html += `
-        <div class="grid-tile ${terCls} ${selCls} ${hidden ? "fog-hidden" : ""}" data-coord="${coord}" onclick="handleTileTap('${coord}')">
+        <div class="grid-tile ${terCls} ${selCls} ${hidden ? "fog-hidden" : ""}${coord === "X0 Y0" ? " origin" : ""}" data-coord="${coord}" onclick="handleTileTap('${coord}')">
           <span class="tile-coord">${coord}</span>
           ${tkHtml || terHtml || veilHtml}
         </div>
@@ -3268,6 +3276,16 @@ function downloadGridPng() {
     ctx.font = "bold 11px sans-serif";
     ctx.fillText((t.label || t.type || "").slice(0, 11), x + (cell - 6) / 2, y + (cell - 6) / 2);
   });
+
+  const origin = originSquare(grid);
+  if (origin) {
+    ctx.save();
+    ctx.strokeStyle = "#ffd166";
+    ctx.lineWidth = 3;
+    ctx.setLineDash([7, 5]);
+    ctx.strokeRect(padL + origin.c * cell + 3, padT + origin.r * cell + 3, cell - 6, cell - 6);
+    ctx.restore();
+  }
 
   fog.tokens.forEach(tk => {
     const pos = parseCoord(tk.coord, grid);
@@ -7015,6 +7033,7 @@ function clearStage18() {
   ambience.following = "";
   updateAmbienceUi();
   tvShown = "";
+  tvJump = null;
 }
 
 /* ---- NPC voices ---- */
@@ -7706,13 +7725,11 @@ function startTv() {
   document.addEventListener("keydown", e => {
     if (document.querySelector(".modal-backdrop.open")) return;
     if (e.key === "Escape") leaveTv();
+    else if (!e.ctrlKey && !e.metaKey && !e.altKey && "+=-0".includes(e.key)) zoomTv({ "-": 1 / 1.4, 0: 0 }[e.key] ?? 1.4);
     else scrollTvWords(e);
   });
-  // The picture never scrolls, so a wheel or trackpad works with the pointer left anywhere on it
   const words = document.getElementById("tvWords");
-  document.querySelector("#tvScreen main").addEventListener("wheel", e => {
-    if (!e.ctrlKey) words.scrollTop += e.deltaMode ? e.deltaY * 30 : e.deltaY;
-  }, { passive: true });
+  setupTvZoom(words);
   words.addEventListener("scroll", markTvMore, { passive: true });
   if (window.ResizeObserver) new ResizeObserver(() => { markTvMore(); keepTvTurnInView(); }).observe(words);
 }
@@ -7742,6 +7759,157 @@ async function keepTvAwake() {
   try { if (document.visibilityState === "visible") await navigator.wakeLock?.request("screen"); } catch { /* the screen may sleep */ }
 }
 
+/* ---- Jumping to something else ----
+   The buttons on the TV only change this screen, and only until what it would normally show changes. Nothing is saved. */
+
+let tvJump = null; // { view, art_id, stamp }
+
+// Changes whenever the TV has something new to show by itself, or a phone picks something
+function tvStamp(state) {
+  const { view, art_id } = tvChoice(state);
+  const about = { grid: state.active_grid?.updated_at, map: state.world_map?.updated_at, street: state.local_map?.updated_at, chase: state.chase }[view];
+  return JSON.stringify([view, art_id || "", about || "", state.tv?.updated_at || ""]);
+}
+
+function tvScene(state) {
+  const pictures = (state.recent_art || []).filter(a => a.drive_file_id && !a.is_private);
+  return pictures.find(a => a.kind === "scene") || pictures.find(a => !/portrait/.test(a.kind || "")) || null;
+}
+
+function jumpTv(view) {
+  if (!currentState) return;
+  tvJump = view === "auto" ? null : { view, art_id: view === "art" ? tvScene(currentState)?.art_id : "", stamp: tvStamp(currentState) };
+  renderTv();
+}
+
+function renderTvJumps(state, showing) {
+  const picked = (state.tv?.view || "auto") !== "auto";
+  const jumps = [
+    ["auto", picked ? "📱 Phone's choice" : "✨ Auto", true], ["grid", "⚔ Grid", state.active_grid?.width], ["map", "🌍 World", state.world_map?.drive_file_id],
+    ["street", "🏘 Street", state.local_map?.drive_file_id], ["art", "🎨 Scene", tvScene(state)], ["npcs", "👥 NPCs", (state.npcs || []).length], ["party", "🛡 Party", true]
+  ];
+  const html = jumps.map(([view, name, ready]) => {
+    const on = view === (tvJump ? tvJump.view : "auto");
+    return `<button class="sm${on ? " gold" : view === showing ? " showing" : ""}" aria-pressed="${on}" onclick="jumpTv('${view}')" ${ready ? "" : "disabled"}>${name}</button>`;
+  }).join("");
+  const bar = document.getElementById("tvJumps");
+  if (bar.dataset.html === html) return; // so a sync can't take a button away mid-tap
+  bar.innerHTML = html;
+  bar.dataset.html = html;
+}
+
+/* ---- Zooming the TV's picture ---- */
+
+const TV_ZOOM_MAX = 8;
+const tvZoom = { key: "", z: 1, x: 0, y: 0 }; // x and y are how far the picture has moved, in pixels
+const tvPicture = () => document.querySelector("#tvStage > svg, #tvStage > img");
+
+// Scales by a factor about a point on the stage, or its middle. 0 goes back to the whole picture.
+function zoomTv(by, px, py) {
+  if (!tvPicture()) return;
+  const stage = document.getElementById("tvStage");
+  px ??= stage.clientWidth / 2;
+  py ??= stage.clientHeight / 2;
+  const z = by ? Math.max(1, Math.min(TV_ZOOM_MAX, tvZoom.z * by)) : 1;
+  tvZoom.x = px - (px - tvZoom.x) * z / tvZoom.z;
+  tvZoom.y = py - (py - tvZoom.y) * z / tvZoom.z;
+  tvZoom.z = z;
+  applyTvZoom();
+}
+
+function applyTvZoom() {
+  const stage = document.getElementById("tvStage");
+  const picture = tvPicture();
+  document.getElementById("tvZoom").hidden = !picture;
+  stage.classList.toggle("can-zoom", Boolean(picture));
+  if (!picture) return;
+  const { z } = tvZoom;
+  tvZoom.x = Math.min(0, Math.max(stage.clientWidth * (1 - z), tvZoom.x));
+  tvZoom.y = Math.min(0, Math.max(stage.clientHeight * (1 - z), tvZoom.y));
+  picture.style.transform = z === 1 ? "" : `translate(${tvZoom.x}px, ${tvZoom.y}px) scale(${z})`;
+  stage.classList.toggle("zoomed", z > 1);
+  document.getElementById("tvZoomOut").disabled = z <= 1;
+  document.getElementById("tvZoomIn").disabled = z >= TV_ZOOM_MAX;
+  document.getElementById("tvZoomReset").textContent = `${Math.round(z * 100)}%`;
+  if (picture.matches("svg.big-grid")) keepNamesInView(picture);
+}
+
+// Slides the X and Y names along with a zoomed grid, and shrinks them so they don't cover it
+function keepNamesInView(svg) {
+  const { z, x, y } = tvZoom;
+  const { width, height } = svg.viewBox.baseVal;
+  const [boxWide, boxHigh] = [svg.clientWidth, svg.clientHeight];
+  const fit = Math.min(boxWide / width, boxHigh / height);
+  if (!fit) return;
+  const left = Math.max(0, (-x / z - (boxWide - width * fit) / 2) / fit);
+  const top = Math.max(0, (-y / z - (boxHigh - height * fit) / 2) / fit);
+  const small = z ** -0.65;
+  const strip = 39 * small;
+  const place = (group, from, side, at, textAt) => {
+    const rect = group.querySelector(".strip");
+    rect.setAttribute(at, from);
+    rect.setAttribute(side, Math.max(39, from + strip) - from);
+    group.querySelectorAll("text").forEach(t => {
+      t.setAttribute(at, Math.max(39, from + strip) - textAt * small);
+      t.style.fontSize = `${15 * small}px`;
+    });
+  };
+  place(svg.querySelector(".names-x"), top, "height", "y", 12);
+  place(svg.querySelector(".names-y"), left, "width", "x", 19);
+}
+
+function setupTvZoom(words) {
+  const stage = document.getElementById("tvStage");
+  const main = document.querySelector("#tvScreen main");
+  const spot = e => { const box = stage.getBoundingClientRect(); return [e.clientX - box.left, e.clientY - box.top]; };
+  // Over a picture the wheel zooms. Over a list of NPCs it scrolls the list, and over anything else the DM's words.
+  main.addEventListener("wheel", e => {
+    const by = e.deltaMode ? e.deltaY * 30 : e.deltaY;
+    if (tvPicture()) {
+      e.preventDefault();
+      zoomTv(Math.exp(-Math.max(-150, Math.min(150, by)) * (e.ctrlKey ? 0.01 : 0.002)), ...spot(e)); // a trackpad's pinch arrives with ctrlKey
+    } else if (!e.ctrlKey && !e.target.closest(".tv-npcs")) words.scrollTop += by;
+  }, { passive: false });
+  const held = new Map(); // fingers, or the mouse, on the picture
+  const spread = () => { const [a, b] = [...held.values()]; return { px: (a[0] + b[0]) / 2, py: (a[1] + b[1]) / 2, far: Math.hypot(a[0] - b[0], a[1] - b[1]) }; };
+  stage.addEventListener("pointerdown", e => {
+    if (!tvPicture() || e.button || held.size > 1) return;
+    e.preventDefault();
+    held.set(e.pointerId, spot(e));
+    stage.setPointerCapture(e.pointerId);
+  });
+  stage.addEventListener("pointermove", e => {
+    if (!held.has(e.pointerId)) return;
+    const before = held.size === 2 ? spread() : null;
+    const [was, now] = [held.get(e.pointerId), spot(e)];
+    held.set(e.pointerId, now);
+    if (before) {
+      const after = spread();
+      tvZoom.x += after.px - before.px;
+      tvZoom.y += after.py - before.py;
+      zoomTv(before.far ? after.far / before.far : 1, after.px, after.py);
+    } else {
+      tvZoom.x += now[0] - was[0];
+      tvZoom.y += now[1] - was[1];
+      applyTvZoom();
+    }
+  });
+  ["pointerup", "pointercancel"].forEach(kind => stage.addEventListener(kind, e => held.delete(e.pointerId)));
+  if (window.ResizeObserver) new ResizeObserver(applyTvZoom).observe(stage);
+}
+
+function tvNpcsHtml(npcs) {
+  return `<div class="tv-npcs">${npcs.map(n => {
+    const img = npcPortraitCache[n.npc_id || n.entity_id];
+    const [quests, clues] = [(n.associated_quests || []).length, (n.known_facts || []).length];
+    return `<div class="tv-npc"><div class="tv-npc-face">${img ? `<img src="${img}" alt="" />` : escapeHtml((n.name || "?").slice(0, 2).toUpperCase())}</div>
+      <div><strong>${escapeHtml(n.name)}</strong><div class="meta-line">${escapeHtml([n.role, n.location].filter(Boolean).join(" • "))}</div>
+        <div class="row-wrap"><span class="badge ${friendlinessBadgeClass(n.friendliness_score)}">${escapeHtml(n.friendliness_label || "Neutral")}</span><span class="badge">${escapeHtml(n.status || "Alive")}</span>
+          ${quests ? `<span class="badge gold">📜 ${quests} Quest${quests > 1 ? "s" : ""}</span>` : ""}${clues ? `<span class="badge">📝 ${clues} Clue${clues > 1 ? "s" : ""}</span>` : ""}</div>
+        ${n.short_description ? `<p>${escapeHtml(n.short_description)}</p>` : ""}</div></div>`;
+  }).join("")}</div>`;
+}
+
 function tvChoice(state) {
   const tv = state.tv || { view: "auto" };
   if (tv.view !== "auto") return tv;
@@ -7764,10 +7932,13 @@ function bigGridSvg(grid, showHealth = true) {
     const pos = parseCoord(coord, grid);
     return pos && { x: edge + pos.c * cell, y: edge + pos.r * cell };
   };
+  const [wide, high] = [edge + grid.width * cell + 4, edge + grid.height * cell + 4];
   let out = "";
-  for (let c = 0; c < grid.width; c++) out += `<text class="hdr" x="${edge + (c + 0.5) * cell}" y="27">X${grid.min_x + c}</text>`;
+  let across = "";
+  let down = "";
+  for (let c = 0; c < grid.width; c++) across += `<text class="hdr" x="${edge + (c + 0.5) * cell}" y="27">X${grid.min_x + c}</text>`;
   for (let r = 0; r < grid.height; r++) {
-    out += `<text class="hdr" x="20" y="${edge + (r + 0.5) * cell + 5}">Y${grid.max_y - r}</text>`;
+    down += `<text class="hdr" x="20" y="${edge + (r + 0.5) * cell + 5}">Y${grid.max_y - r}</text>`;
     for (let c = 0; c < grid.width; c++) out += `<rect class="tile" x="${edge + c * cell}" y="${edge + r * cell}" width="${cell}" height="${cell}"/>`;
   }
   fog.terrain.forEach(t => {
@@ -7778,6 +7949,8 @@ function bigGridSvg(grid, showHealth = true) {
       <text class="ter" x="${p.x + cell / 2}" y="${p.y + cell / 2 + 4}">${escapeHtml(label.length > 10 ? `${label.slice(0, 9)}…` : label)}</text>`;
   });
   fog.hiddenCells.forEach(({ c, r }) => { out += `<rect x="${edge + c * cell}" y="${edge + r * cell}" width="${cell}" height="${cell}" fill="#050407"/>`; });
+  const origin = originSquare(grid);
+  if (origin) out += `<rect class="origin" x="${edge + origin.c * cell + 3}" y="${edge + origin.r * cell + 3}" width="${cell - 6}" height="${cell - 6}" rx="4"/>`;
   const together = {};
   fog.tokens.forEach(tk => {
     const p = at(tk.coord);
@@ -7795,7 +7968,10 @@ function bigGridSvg(grid, showHealth = true) {
       + (health ? `<rect x="${x - 23}" y="${y + 13}" width="46" height="9" rx="3" fill="#0d0b10"/><rect x="${x - 22}" y="${y + 14}" width="${44 * health.pct / 100}" height="7" rx="2" fill="${{ "": "#34b378", mid: "#dfb052", low: "#cf3d4e" }[health.level]}"/>` : "")
       + `<text class="nam" x="${x}" y="${p.y + cell - 4}">${escapeHtml(String(tk.name || "").slice(0, 11))}</text>`;
   });
-  return `<svg class="big-grid" viewBox="0 0 ${edge + grid.width * cell + 4} ${edge + grid.height * cell + 4}">${out}</svg>`;
+  // The names come last, each on a strip, so the TV can keep them in view over a zoomed grid (keepNamesInView)
+  return `<svg class="big-grid" viewBox="0 0 ${wide} ${high}">${out}
+    <g class="names-x"><rect class="strip" width="${wide}" height="${edge - 1}"/>${across}</g>
+    <g class="names-y"><rect class="strip" width="${edge - 1}" height="${high}"/>${down}</g></svg>`;
 }
 
 function tvBar(label, hp, max, extra = "") {
@@ -7829,10 +8005,24 @@ function keepTvTurnInView() {
 }
 
 function renderTvStage(state) {
-  const choice = tvChoice(state);
+  if (tvJump && tvJump.stamp !== tvStamp(state)) tvJump = null; // something new, so it takes over again
+  const choice = tvJump || tvChoice(state);
+  renderTvJumps(state, choice.view);
   const stage = document.getElementById("tvStage");
   const caption = text => { document.getElementById("tvCaption").textContent = text || ""; };
-  const show = (key, html) => { if (tvShown !== key) { stage.innerHTML = html; tvShown = key; } };
+  const about = { grid: [state.active_grid?.room_name, state.active_grid?.width, state.active_grid?.height, state.active_grid?.min_x, state.active_grid?.max_y],
+    art: choice.art_id, map: state.world_map?.drive_file_id, street: state.local_map?.drive_file_id }[choice.view];
+  const zoomKey = JSON.stringify([choice.view, about]);
+  if (tvZoom.key !== zoomKey) Object.assign(tvZoom, { key: zoomKey, z: 1, x: 0, y: 0 }); // a creature moving keeps the zoom, a new picture doesn't
+  const show = (key, html) => {
+    if (tvShown === key) return;
+    const scrolled = stage.querySelector(".tv-npcs")?.scrollTop || 0;
+    stage.innerHTML = html;
+    tvShown = key;
+    const list = stage.querySelector(".tv-npcs");
+    if (list) list.scrollTop = scrolled;
+    applyTvZoom();
+  };
   const waiting = text => show(`wait:${text}`, `<div class="tv-wait">${escapeHtml(text)}</div>`);
 
   if (choice.view === "blank") { caption(""); return show("blank", ""); }
@@ -7868,6 +8058,10 @@ function renderTvStage(state) {
     return show(`map:${JSON.stringify([map.drive_file_id, map.party_x, map.party_y, map.pins])}`, tvMapSvg(mapCache[scale], map));
   }
   caption("");
+  if (choice.view === "npcs") {
+    const html = tvNpcsHtml(state.npcs || []);
+    return state.npcs?.length ? show(`npcs:${html}`, html) : waiting("No one worth remembering yet");
+  }
   const faces = (state.characters || []).map(c => `<div class="tv-face">${portraitCache[c.char_id] ? `<img src="${portraitCache[c.char_id]}" alt="" />` : `<span>${escapeHtml(c.name.slice(0, 2).toUpperCase())}</span>`}
     <strong>${escapeHtml(c.name)}</strong><div>${escapeHtml(`Level ${c.level} ${c.char_class}`)}</div></div>`).join("");
   show(`party:${faces}`, `<div class="tv-faces">${faces || `<div class="tv-wait">Waiting for heroes</div>`}</div>`);

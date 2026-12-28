@@ -11,7 +11,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/png" href="./icon-512.png" />
   <link rel="apple-touch-icon" href="./icon-512.png" />
-  <link rel="stylesheet" href="./styles.css?v=29.1" />
+  <link rel="stylesheet" href="./styles.css?v=29.2" />
 </head>
 <body data-view="chat">
 
@@ -360,8 +360,18 @@
 <!-- STAGE 18: THE SHARED SCREEN, SHOWN ONLY WHEN THE PAGE IS OPENED WITH ?tv=1 -->
 <div id="tvScreen">
   <main>
-    <div id="tvStage"><div class="tv-wait">Connecting...</div></div>
-    <div id="tvCaption"></div>
+    <div id="tvBar">
+      <div id="tvJumps" role="group" aria-label="Show on this screen"></div>
+      <div id="tvZoom" role="group" aria-label="Zoom" hidden>
+        <button class="sm" id="tvZoomOut" onclick="zoomTv(1 / 1.4)" aria-label="Zoom out">−</button>
+        <button class="sm" id="tvZoomReset" onclick="zoomTv(0)" title="Show the whole picture" aria-label="Show the whole picture">100%</button>
+        <button class="sm" id="tvZoomIn" onclick="zoomTv(1.4)" aria-label="Zoom in">+</button>
+      </div>
+    </div>
+    <div id="tvPicture">
+      <div id="tvStage"><div class="tv-wait">Connecting...</div></div>
+      <div id="tvCaption"></div>
+    </div>
   </main>
   <aside>
     <div><h1 id="tvTitle"></h1><div id="tvWhere"></div></div>
@@ -632,7 +642,7 @@
 <div id="gate" role="dialog" aria-modal="true" aria-label="Sign in"><div id="gateBody"></div></div>
 
 <div id="toast"></div>
-<script src="./app.js?v=29.1"></script>
+<script src="./app.js?v=29.2"></script>
 <script src="./narrator.js?v=29.0"></script>
 <script src="./extractor.js?v=27.7"></script>
 <script src="./helper.js?v=28.1"></script>

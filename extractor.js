@@ -80,6 +80,7 @@ function openExtractor(again = false) {
         <div class="popup-small">Any pictures saved from them are replaced. Count from the PDF's first page. If the AI finds nothing on one of them, the whole page is saved as a map.</div>
       </div>
       <label class="toggle-row"><span>Or redo every page in the book</span><input id="exAgain" type="checkbox" onchange="labelExtractStart()" /></label>
+      <button onclick="openTidyBook(document.getElementById('exBook').value)">✏️ Fix its name, or remove bad pictures</button>
     </div>
     <button class="gold" id="btnExtract" onclick="startExtraction()">Start</button>
   `);
@@ -263,6 +264,60 @@ function startExtraction() {
     bookId: b.bookId, title: b.title, files: b.files, want: { ...want }, pages, again, state: "waiting", stage: "Opening the book", done: 0, total: 0,
     counts: { text: 0, maps: 0, people: 0 }, problems: [], savedNow: new Set(), looked: new Set(), noCopy: new Set(), gaps: new Map(), stop: false
   })));
+}
+
+/* ---- Putting a book right ---- */
+
+async function openTidyBook(bookId) {
+  openTablePopup("✏️ Fix a Book", { kind: "tidy-book", bookId }, `<div class="popup-note">Opening the book...</div>`);
+  const popup = tablePopup;
+  let title;
+  try {
+    ({ title } = await apiFetch(bookPath(bookId)));
+  } catch (e) {
+    if (tablePopup === popup) setTablePopupBody(`<div class="popup-note">${escapeHtml(e.message)}</div>`);
+    return;
+  }
+  if (tablePopup !== popup) return;
+  setTablePopupBody(`
+    <div class="popup-section">
+      <div class="field">
+        <label for="tidyTitle">The book's name</label>
+        <input id="tidyTitle" autocomplete="off" maxlength="100" value="${escapeHtml(title)}" />
+        <div class="popup-small">Its folder in Google Drive keeps its old name.</div>
+      </div>
+      <button class="gold" onclick="renameBook()">Save the name</button>
+    </div>
+    <div class="popup-section">
+      <h4>Remove bad pictures</h4>
+      <div class="field">
+        <label for="tidyPages">Remove the characters and objects from these pages</label>
+        <input id="tidyPages" autocomplete="off" placeholder="e.g. 12, 45-47" />
+        <div class="popup-small">Count from the PDF's first page. Maps are kept, and so are the picture files in Google Drive. To get a picture back, redo its page.</div>
+      </div>
+      ${confirmFieldHtml(title, "Remove them", "removeBookPictures()")}
+    </div>
+    <button onclick="openExtractor(true)">Back</button>`);
+}
+
+async function renameBook() {
+  const { bookId } = tablePopup;
+  const title = fieldValue("tidyTitle").trim();
+  if (!title) return showToast("Give the book a name.");
+  const res = await runTableAction(() => apiFetch(bookPath(bookId), "PATCH", { title }));
+  if (!res) return;
+  showToast(`The book is now called ${res.title}.`);
+  openTidyBook(bookId);
+}
+
+async function removeBookPictures() {
+  const { bookId } = tablePopup;
+  const pages = parsePages(fieldValue("tidyPages"));
+  if (!pages?.length) return showToast("Write the pages like 12, 45-47.");
+  const res = await runTableAction(() => apiFetch(bookPath(bookId, "/remove-pictures"), "POST", { pages, confirm: typedName() }));
+  if (!res) return;
+  showToast(res.removed ? `${plural(res.removed, "picture")} removed.` : "There were no characters or objects saved from those pages.", 5000);
+  openTidyBook(bookId);
 }
 
 /* ---- Progress ---- */
@@ -485,7 +540,8 @@ async function extractBook(job) {
   try {
     const status = await extractTry(job, () => apiFetch(bookPath(job.bookId)));
     if (status.text_is_complete) job.want.text = false;
-    const saved = new Set(job.again || job.pages.length ? job.savedNow : status.saved);
+    // Pictures someone removed count as done, or carrying on would bring them back
+    const saved = new Set(job.again || job.pages.length ? job.savedNow : [...status.saved, ...status.removed || []]);
     if (retry) job.noCopy.forEach(key => saved.delete(key));
     let first = 1;
     for (const file of job.files) {

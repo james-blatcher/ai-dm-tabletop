@@ -83,6 +83,8 @@ function loadPrefs() {
     autoPaintDiscoveries: localStorage.getItem("aidm_autopaint_vis") !== "false",
     liveCoopSync: localStorage.getItem("aidm_coop_sync") !== "false",
     npcVoices: localStorage.getItem("aidm_npc_voices") !== "false",
+    aiVoices: localStorage.getItem("aidm_ai_voices") === "true", // narrator.js
+    narrator: localStorage.getItem("aidm_narrator") || "",
     followSound: localStorage.getItem("aidm_follow_sound") === "true",
     effects: localStorage.getItem("aidm_effects") !== "false",
     ttsVoiceName: localStorage.getItem("aidm_voice") || "",
@@ -98,6 +100,8 @@ function savePrefs() {
   localStorage.setItem("aidm_autopaint_vis", String(prefs.autoPaintDiscoveries));
   localStorage.setItem("aidm_coop_sync", String(prefs.liveCoopSync));
   localStorage.setItem("aidm_npc_voices", String(prefs.npcVoices));
+  localStorage.setItem("aidm_ai_voices", String(prefs.aiVoices));
+  localStorage.setItem("aidm_narrator", prefs.narrator);
   localStorage.setItem("aidm_voice", prefs.ttsVoiceName);
   localStorage.setItem("aidm_rate", String(prefs.ttsRate));
   refreshHelper();
@@ -673,6 +677,8 @@ async function openSettings() {
   document.getElementById("cfgHelper").checked = prefs.helper;
   document.getElementById("cfgAutoRead").checked = prefs.autoReadDm;
   document.getElementById("cfgNpcVoices").checked = prefs.npcVoices;
+  document.getElementById("cfgAiVoices").checked = prefs.aiVoices;
+  showNarratorSettings();
   document.getElementById("cfgAutoPaintNpc").checked = prefs.autoPaintNpc;
   document.getElementById("cfgAutoPaintVis").checked = prefs.autoPaintDiscoveries;
   document.getElementById("cfgRate").value = String(prefs.ttsRate);
@@ -851,6 +857,8 @@ async function saveSettings(event) {
   prefs.helper = document.getElementById("cfgHelper").checked;
   prefs.autoReadDm = document.getElementById("cfgAutoRead").checked;
   prefs.npcVoices = document.getElementById("cfgNpcVoices").checked;
+  prefs.aiVoices = document.getElementById("cfgAiVoices").checked;
+  if (prefs.aiVoices && narratorChoices) prefs.narrator = document.getElementById("cfgNarrator").value;
   prefs.autoPaintNpc = document.getElementById("cfgAutoPaintNpc").checked;
   prefs.autoPaintDiscoveries = document.getElementById("cfgAutoPaintVis").checked;
   prefs.ttsVoiceName = document.getElementById("cfgVoice").value;
@@ -926,6 +934,7 @@ function splitSpeechChunks(text, maxLen = 220) {
 
 function stopSpeech() {
   currentReading = null;
+  stopAiReading();
   if ("speechSynthesis" in window) {
     window.speechSynthesis.cancel();
   }
@@ -937,12 +946,13 @@ function stopSpeech() {
 }
 
 function speakText(rawText, btnEl = null) {
-  if (!("speechSynthesis" in window)) {
-    showToast("Read-Aloud is not supported in this browser.");
-    return;
-  }
   if (btnEl && activeSpeakBtn === btnEl) {
     stopSpeech();
+    return;
+  }
+  const msgId = btnEl?.closest(".msg")?.dataset.msgId;
+  if (msgId && aiVoicesOn()) {
+    readWithAi(msgId, rawText, btnEl);
     return;
   }
   speakParts(speechParts(rawText), btnEl);
@@ -952,6 +962,10 @@ function speakText(rawText, btnEl = null) {
 function speakParts(parts, btnEl = null) {
   stopSpeech();
   if (!parts.length) return;
+  if (!("speechSynthesis" in window)) {
+    showToast("Read-Aloud is not supported in this browser.");
+    return;
+  }
   if (btnEl) {
     activeSpeakBtn = btnEl;
     btnEl.textContent = "⏹ Stop";
@@ -1850,6 +1864,7 @@ function appendMessage(role, text, actions = [], extraClass = "", gridSnapshot =
   div.className = `msg ${role} ${extraClass} ${isWhisper ? "whisper" : ""}`.trim();
   div.dataset.role = role;
   div.dataset.rawText = text;
+  if (meta?.msg_id) div.dataset.msgId = meta.msg_id;
   if (meta?.msg_id === OPENING_ID) div.dataset.opening = "1";
 
   let label = role === "model" ? "Dungeon Master" : "Player";
@@ -1917,6 +1932,7 @@ function appendMessage(role, text, actions = [], extraClass = "", gridSnapshot =
     ${toolsHtml}
   `;
   feed.appendChild(div);
+  keepReadingButton(div);
   feed.scrollTop = feed.scrollHeight;
   return div;
 }
@@ -2214,11 +2230,11 @@ async function sendChat(overrideMsg = null, overrideSpeaker = null, overrideWhis
     }
     // Secret notes the DM slipped to this character during a public turn
     (newViewer() ? [] : data.private_whispers || []).forEach(w => {
-      appendMessage("model", w.text, [], "", null, null, { visibility: "whisper", visible_to: [w.recipient] });
+      appendMessage("model", w.text, [], "", null, null, { msg_id: w.msg_id, visibility: "whisper", visible_to: [w.recipient] });
       appendBargainCards(w.bargains);
     });
     const dmCard = appendMessage(
-      "model", data.dm_reply, data.actions_taken || [], "", data.state?.active_grid || null, null, { ...turnMeta, sounds: data.sounds }
+      "model", data.dm_reply, data.actions_taken || [], "", data.state?.active_grid || null, null, { ...turnMeta, msg_id: data.msg_id, sounds: data.sounds }
     );
     rollsOnTheirWay = "";
     helperMessageSent(speaker, msg); // before the new state, while it's still the turn they acted on
@@ -5791,7 +5807,7 @@ function setAmbienceVolume(v) {
 function applyAmbienceVolume() {
   if (!ambience.ctx) return;
   const speaking = "speechSynthesis" in window && window.speechSynthesis.speaking;
-  ambience.master.gain.setTargetAtTime(ambience.volume * (speaking || effects.playing ? 0.3 : 1), ambience.ctx.currentTime, 0.15);
+  ambience.master.gain.setTargetAtTime(ambience.volume * (speaking || aiReading?.playing || effects.playing ? 0.3 : 1), ambience.ctx.currentTime, 0.15);
 }
 
 // The microphone needs the audio session to itself on iPhone
@@ -7085,24 +7101,31 @@ function npcVoiceHtml(n) {
     <div class="sheet-section">
       <div class="row-wrap between">
         <h4 style="border:none; padding:0;">Read-Aloud Voice</h4>
-        <button class="xs" data-npc="${id}" onclick="testNpcVoice(this.dataset.npc)">🔊 Test</button>
+        <div class="row-wrap">
+          ${aiVoicesOn() ? `<button class="xs" data-npc="${id}" onclick="anotherNpcVoice(this)">🎭 Try another</button>` : ""}
+          <button class="xs" data-npc="${id}" onclick="testNpcVoice(this.dataset.npc)">🔊 Test</button>
+        </div>
       </div>
       <div class="number-grid">${Object.entries(VOICE_PARTS).map(([part, [label, choices]]) => `
         <div class="field"><label for="npcVoice_${part}">${label}</label>
           <select id="npcVoice_${part}" data-npc="${id}" onchange="saveNpcVoice(this.dataset.npc)">${choices.map(([value, text]) =>
             `<option value="${value}" ${value === (voice[part] || "") ? "selected" : ""}>${text}</option>`).join("")}</select></div>`).join("")}
       </div>
+      <div class="field"><label for="npcVoice_manner">How they talk (for the AI voices)</label>
+        <input id="npcVoice_manner" maxlength="120" data-npc="${id}" value="${escapeHtml(voice.manner || "")}" placeholder="e.g. elderly, Scottish, gruff, impatient" onchange="saveNpcVoice(this.dataset.npc)" /></div>
     </div>`;
 }
 
 function saveNpcVoice(npcId) {
   const voice = Object.fromEntries(Object.keys(VOICE_PARTS).map(part => [part, document.getElementById(`npcVoice_${part}`).value]));
+  voice.manner = document.getElementById("npcVoice_manner").value.trim();
   return patchNpcRecord(npcId, { voice });
 }
 
 function testNpcVoice(npcId) {
   const npc = findNpc(npcId);
   if (!npc) return;
+  if (aiVoicesOn()) return testNpcAiVoice(npc);
   speakParts([{ ...voiceFor(npc.name, npc.voice || {}), text: `I am ${npc.name}. Choose your next words with care.` }]);
 }
 
@@ -7539,7 +7562,7 @@ function stopEffect() {
   effects.playing = null;
   if (old.source) old.source.stop();
   applyAmbienceVolume();
-  if (!Object.keys(ambience.layers).length) setAudioSession("auto");
+  if (!Object.keys(ambience.layers).length && !aiReading) setAudioSession("auto");
   showEffectButtons();
 }
 

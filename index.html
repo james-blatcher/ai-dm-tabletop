@@ -575,15 +575,27 @@
         <input id="cfgAutoRead" type="checkbox" />
       </label>
       <label class="toggle-row">
-        <span><strong>Give NPCs Their Own Voices</strong> (uses the voices on this device)</span>
+        <span><strong>Give NPCs Their Own Voices</strong> (so each character sounds different)</span>
         <input id="cfgNpcVoices" type="checkbox" checked />
       </label>
+      <label class="toggle-row not-practice">
+        <span><strong>AI Narrator &amp; NPC Voices</strong> (natural voices that act each part and play the sound effects as they read. Needs the internet, and costs a little to use)</span>
+        <input id="cfgAiVoices" type="checkbox" onchange="showNarratorSettings()" />
+      </label>
+      <div class="field not-practice" id="narratorSettings" style="display:none;">
+        <label for="cfgNarrator">AI Narrator</label>
+        <div class="row-wrap" style="flex-wrap:nowrap;">
+          <select id="cfgNarrator" style="padding:8px; font-size:0.86rem; min-width:0; flex:1;"></select>
+          <button type="button" class="sm" onclick="testNarrator(this)">🔊 Read</button>
+        </div>
+        <span class="meta-line" style="white-space:normal;">No sound on iPhone? Check the silent switch. If the AI voices can't be reached, this device's own voice below reads instead.</span>
+      </div>
       <div class="field">
-        <label for="cfgVoice">DM Voice</label>
+        <label for="cfgVoice">This Device's Own Voice</label>
         <select id="cfgVoice" style="padding:8px; font-size:0.86rem;"></select>
       </div>
       <div class="row-wrap between">
-        <label for="cfgRate" style="font-size:0.8rem; color:var(--muted);">Voice Speed: <strong id="cfgRateVal">1.00×</strong></label>
+        <label for="cfgRate" style="font-size:0.8rem; color:var(--muted);">Its Speed: <strong id="cfgRateVal">1.00×</strong></label>
         <input id="cfgRate" type="range" min="0.75" max="1.35" step="0.05" value="1.0" oninput="document.getElementById('cfgRateVal').textContent=Number(this.value).toFixed(2)+'×'" style="width:140px; padding:0;" />
         <button type="button" class="sm" onclick="testTtsVoice()">🔊 Test</button>
       </div>
@@ -620,7 +632,8 @@
 <div id="gate" role="dialog" aria-modal="true" aria-label="Sign in"><div id="gateBody"></div></div>
 
 <div id="toast"></div>
-<script src="./app.js?v=28.3"></script>
+<script src="./app.js?v=29.0"></script>
+<script src="./narrator.js?v=29.0"></script>
 <script src="./extractor.js?v=27.7"></script>
 <script src="./helper.js?v=28.1"></script>
 <script src="./tour.js?v=28.1"></script>

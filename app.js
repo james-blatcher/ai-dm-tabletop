@@ -1,8 +1,7 @@
 const DEFAULTS = {
   apiUrl: "https://james-niall-ai-dnd-287440827217.europe-west1.run.app",
   apiPin: "",
-  campaignId: "descent_into_avernus_01",
-  driveSubpath: "Campaigns/Descent_into_Avernus_01_Main"
+  campaignId: "descent_into_avernus_01"
 };
 
 const tvMode = new URLSearchParams(location.search).get("tv") === "1"; // this device is the shared screen
@@ -72,8 +71,7 @@ function loadConfig() {
     apiUrl: (localStorage.getItem("aidm_url") || DEFAULTS.apiUrl).replace(/\/+$/, ""),
     apiPin: localStorage.getItem("aidm_pin") || "",
     token: localStorage.getItem("aidm_token") || "", // this device's Google sign-in. It's used instead of the PIN
-    campaignId: localStorage.getItem("aidm_camp") || DEFAULTS.campaignId,
-    driveSubpath: localStorage.getItem("aidm_drive") || DEFAULTS.driveSubpath
+    campaignId: localStorage.getItem("aidm_camp") || DEFAULTS.campaignId
   };
 }
 
@@ -480,15 +478,15 @@ async function pollCoopSync(forceFull = false) {
     return;
   }
   syncPollInFlight = true;
-  const campaignId = config.campaignId;
+  const left = watchCampaign();
   try {
     const since = forceFull ? 0 : lastSyncVersion;
     const viewer = getActiveSpeaker();
     const res = await apiFetch(
-      `/campaigns/${encodeURIComponent(campaignId)}/sync?since_version=${since}&viewer=${encodeURIComponent(viewer)}`
+      campaignPath(`/sync?since_version=${since}&viewer=${encodeURIComponent(viewer)}`)
     );
     // The player switched character or campaign mid-request: drop this reply, a fresh sync is already queued
-    if (viewer !== getActiveSpeaker() || campaignId !== config.campaignId) return;
+    if (left() || viewer !== getActiveSpeaker()) return;
 
     updateCoopBusyBanner(res.dm_busy, res.dm_busy_by, res.dm_can_stop, res.dm_step);
     setSyncDot(
@@ -524,7 +522,7 @@ async function pollCoopSync(forceFull = false) {
       }
     }
   } catch (e) {
-    if (campaignId !== config.campaignId) return; // it was about the campaign we've just left
+    if (left()) return; // it was about the campaign we've just left
     if (practising() && (e.status === 404 || e.status === 403)) practiceEnded();
     else if (e.status === 404) showMissingCampaign();
     else if (e.status === 403) lostAccess();
@@ -670,8 +668,7 @@ function setLoreSubtab(tab) {
 
 async function openSettings() {
   document.getElementById("cfgUrl").value = config.apiUrl;
-  document.getElementById("cfgCamp").value = config.campaignId;
-  document.getElementById("cfgDrive").value = config.driveSubpath;
+  showCampaignFiles(openCampaign());
   document.getElementById("cfgCoopSync").checked = prefs.liveCoopSync;
   document.getElementById("cfgHelper").checked = prefs.helper;
   document.getElementById("cfgAutoRead").checked = prefs.autoReadDm;
@@ -714,11 +711,12 @@ async function loadCampaignList() {
 function onSelectSavedCampaign() {
   const id = document.getElementById("cfgCampSelect").value;
   if (!id) return;
-  const camp = campaignsCache.find(c => c.campaign_id === id);
-  document.getElementById("cfgCamp").value = id;
-  if (camp?.drive_subpath) {
-    document.getElementById("cfgDrive").value = camp.drive_subpath;
-  }
+  showCampaignFiles(campaignsCache.find(c => c.campaign_id === id));
+}
+
+// Where a campaign's files are is set when it's made, so it's only shown, never typed
+function showCampaignFiles(camp) {
+  document.getElementById("cfgFiles").textContent = driveFolder(camp);
 }
 
 function toggleNewCampaignForm() {
@@ -739,7 +737,6 @@ async function createNewCampaign() {
   const slug = s => s.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 60);
   const campaignId = slug(document.getElementById("newCampId").value) || slug(name) || `campaign_${Date.now()}`;
   const artStyle = document.getElementById("newCampStyle").value.trim() || "Dark atmospheric fantasy oil painting, dramatic lighting";
-  const driveSubpath = `Campaigns/${campaignId}`;
   const archiveOld = document.getElementById("newCampArchive").checked;
   const oldId = config.campaignId;
   const btn = document.getElementById("btnCreateCamp");
@@ -750,7 +747,6 @@ async function createNewCampaign() {
       campaign_id: campaignId,
       name,
       art_style_prompt: artStyle,
-      drive_subpath: driveSubpath,
       adventure_book_id: document.getElementById("newCampBook").value
     });
     let archiveNote = "";
@@ -765,7 +761,7 @@ async function createNewCampaign() {
     }
     ["newCampName", "newCampId", "newCampStyle"].forEach(id => { document.getElementById(id).value = ""; });
     closeSettings();
-    await switchCampaign(campaignId, driveSubpath);
+    await switchCampaign(campaignId);
     showToast(`"${name}" is open.${archiveNote}`, 6000);
   } catch (e) {
     showToast(`Create failed: ${e.message}`, 4500);
@@ -818,11 +814,9 @@ function leaveOldCampaign() {
     `<div class="empty">Switched campaign. Tap <strong>Start / Recap</strong> to load your opening.</div>`;
 }
 
-async function switchCampaign(campaignId, driveSubpath) {
+async function switchCampaign(campaignId) {
   config.campaignId = campaignId;
-  config.driveSubpath = driveSubpath || `Campaigns/${campaignId}`;
   localStorage.setItem("aidm_camp", config.campaignId);
-  localStorage.setItem("aidm_drive", config.driveSubpath);
   leaveOldCampaign();
   restartSyncLoop();
   await pollCoopSync(true);
@@ -834,12 +828,10 @@ async function saveSettings(event) {
   config = {
     ...config,
     apiUrl: document.getElementById("cfgUrl").value.trim().replace(/\/+$/, ""),
-    campaignId: document.getElementById("cfgCamp").value.trim(),
-    driveSubpath: document.getElementById("cfgDrive").value.trim()
+    campaignId: document.getElementById("cfgCampSelect").value || config.campaignId
   };
   localStorage.setItem("aidm_url", config.apiUrl);
   localStorage.setItem("aidm_camp", config.campaignId);
-  localStorage.setItem("aidm_drive", config.driveSubpath);
 
   prefs.liveCoopSync = document.getElementById("cfgCoopSync").checked;
   prefs.helper = document.getElementById("cfgHelper").checked;
@@ -1029,8 +1021,11 @@ async function archiveFromStalePrompt() {
 -------------------------------------------------------------------------- */
 
 async function refreshState(silent = false) {
+  const left = watchCampaign();
+  const viewer = getActiveSpeaker();
   try {
-    const state = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/state?viewer=${encodeURIComponent(getActiveSpeaker())}`);
+    const state = await apiFetch(campaignPath(`/state?viewer=${encodeURIComponent(viewer)}`));
+    if (left() || viewer !== getActiveSpeaker()) return; // it may hold the last character's secrets
     if (state.campaign?.sync_version) {
       lastSyncVersion = Number(state.campaign.sync_version);
     }
@@ -1038,6 +1033,7 @@ async function refreshState(silent = false) {
     checkStaleSession(state.session_meta);
     if (!silent) showToast("Campaign synced.");
   } catch (e) {
+    if (left()) return;
     showToast(`Sync failed: ${e.message}`, 4500);
   }
 }
@@ -1180,7 +1176,7 @@ async function nextCombatTurn() {
   turnMoving = true;
   try {
     // The server only moves on from the turn we can see, so two people pressing this don't skip somebody
-    await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/combat/next-turn`, "POST", {
+    await apiFetch(campaignPath("/combat/next-turn"), "POST", {
       round_number: Number(combat.round) || 1, turn_index: Number(combat.turn_index) || 0
     });
     await refreshState(true);
@@ -1197,7 +1193,7 @@ async function nextCombatTurn() {
 async function endCombatNow() {
   if (!confirm("Clear the active combat initiative tracker?")) return;
   try {
-    await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/combat`, "DELETE");
+    await apiFetch(campaignPath("/combat"), "DELETE");
     await refreshState(true);
     showToast("Combat ended.");
   } catch (e) {
@@ -1221,6 +1217,7 @@ function retryPortrait(name, fileIds, id, key, again) {
 }
 
 async function warmPortraits(chars) {
+  const left = watchCampaign();
   let updated = false;
   await Promise.all(chars.map(async c => {
     const key = c.base_portrait_file_id || c.portrait_art_id || "";
@@ -1232,13 +1229,14 @@ async function warmPortraits(chars) {
     if (portraitCache[c.char_id] !== undefined && portraitFileIdCache[c.char_id] === key) return;
     portraitFileIdCache[c.char_id] = key;
     try {
-      const res = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/characters/${encodeURIComponent(c.char_id)}/portrait`);
+      const res = await apiFetch(campaignPath(`/characters/${encodeURIComponent(c.char_id)}/portrait`));
+      if (left()) return;
       if (!res.has_portrait) throw new Error("Google Drive didn't send it");
       portraitCache[c.char_id] = res.image_data_url;
       delete portraitTries[`hero:${c.char_id}`];
       updated = true;
     } catch {
-      if (portraitFileIdCache[c.char_id] !== key) return;
+      if (left() || portraitFileIdCache[c.char_id] !== key) return;
       portraitCache[c.char_id] = null;
       retryPortrait(`hero:${c.char_id}`, () => portraitFileIdCache, c.char_id, key, () => warmPortraits(currentState.characters || []));
     }
@@ -1255,6 +1253,7 @@ async function warmPortraits(chars) {
 }
 
 async function warmNpcPortraits(npcs) {
+  const left = watchCampaign();
   let updated = false;
   const viewer = getActiveSpeaker();
   await Promise.all(npcs.map(async n => {
@@ -1269,8 +1268,8 @@ async function warmNpcPortraits(npcs) {
     if (npcPortraitCache[id] !== undefined && npcPortraitFileIdCache[id] === key) return;
     npcPortraitFileIdCache[id] = key;
     try {
-      const res = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/npcs/${encodeURIComponent(id)}/portrait${viewerQuery()}`);
-      if (viewer !== getActiveSpeaker()) return;
+      const res = await apiFetch(campaignPath(`/npcs/${encodeURIComponent(id)}/portrait${viewerQuery()}`));
+      if (left() || viewer !== getActiveSpeaker()) return;
       if (!res.has_portrait) throw new Error("Google Drive didn't send it");
       npcPortraitCache[id] = res.image_data_url;
       delete portraitTries[`npc:${id}`];
@@ -1280,7 +1279,7 @@ async function warmNpcPortraits(npcs) {
         el.innerHTML = `<img src="${res.image_data_url}" alt="${escapeHtml(n.name)}" data-title="${escapeHtml(n.name)}" data-filename="npc_${escapeHtml(id)}.png" onclick="openLightboxFromImg(this)" />`;
       });
     } catch {
-      if (viewer !== getActiveSpeaker() || npcPortraitFileIdCache[id] !== key) return;
+      if (left() || viewer !== getActiveSpeaker() || npcPortraitFileIdCache[id] !== key) return;
       npcPortraitCache[id] = null;
       retryPortrait(`npc:${id}`, () => npcPortraitFileIdCache, id, key, () => warmNpcPortraits(currentState.npcs || []));
     }
@@ -1411,6 +1410,7 @@ function appendInlineVisualCard(req, allowAutoPaint = true, isPrivate = false) {
 async function triggerVisualArtifactGeneration(artId, customPrompt = "", silentStart = false, forceRepaint = false) {
   if (visualPaintingInFlight.has(artId)) return;
   visualPaintingInFlight.add(artId);
+  const left = watchCampaign();
 
   const card = document.querySelector(`.inline-visual-card[data-visual-id="${artId}"]`);
   const cat = card?.dataset.visualCat || "item";
@@ -1426,11 +1426,11 @@ async function triggerVisualArtifactGeneration(artId, customPrompt = "", silentS
   });
 
   try {
-    const res = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/art/visual/${encodeURIComponent(artId)}${viewerQuery()}`, "POST", {
+    const res = await apiFetch(campaignPath(`/art/visual/${encodeURIComponent(artId)}${viewerQuery()}`), "POST", {
       custom_prompt: customPrompt,
-      force_repaint: forceRepaint,
-      drive_subpath: config.driveSubpath
+      force_repaint: forceRepaint
     });
+    if (left()) return;
     galleryImageCache[artId] = res.image_data_url;
     _applyVisualImageToDom(artId, res.image_data_url, res.title || title, res.filename, meta.folder);
     showToast(`${res.title || title} painted & saved!`);
@@ -1452,7 +1452,7 @@ async function fetchVisualArtifactImage(artId, fallbackTitle = "Artwork", fallba
   if (galleryImageCache[artId] || visualFetchingInFlight.has(artId)) return;
   visualFetchingInFlight.add(artId);
   try {
-    const res = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/art/${encodeURIComponent(artId)}/image${viewerQuery()}`);
+    const res = await apiFetch(campaignPath(`/art/${encodeURIComponent(artId)}/image${viewerQuery()}`));
     galleryImageCache[artId] = res.image_data_url;
     const meta = visualCategoryMeta(res.category || res.kind || fallbackCat);
     _applyVisualImageToDom(artId, res.image_data_url, res.title || fallbackTitle, res.filename, meta.folder);
@@ -1551,6 +1551,7 @@ function appendInlineNpcCard(npcUpdate, allowAutoPaint = true, isPrivate = false
 async function triggerNpcPortraitGeneration(npcId, customPrompt = "", silentStart = false) {
   if (npcPaintingInFlight.has(npcId)) return;
   npcPaintingInFlight.add(npcId);
+  const left = watchCampaign();
   if (!silentStart) showToast("Painting NPC environmental portrait...", 8000);
 
   document.querySelectorAll(`[data-npc-thumb="${npcId}"]`).forEach(el => {
@@ -1559,11 +1560,11 @@ async function triggerNpcPortraitGeneration(npcId, customPrompt = "", silentStar
   });
 
   try {
-    const res = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/art/npc/${encodeURIComponent(npcId)}${viewerQuery()}`, "POST", {
+    const res = await apiFetch(campaignPath(`/art/npc/${encodeURIComponent(npcId)}${viewerQuery()}`), "POST", {
       custom_prompt: customPrompt,
-      aspect_ratio: "1:1",
-      drive_subpath: config.driveSubpath
+      aspect_ratio: "1:1"
     });
+    if (left()) return;
     npcPortraitCache[npcId] = res.image_data_url;
     npcPortraitFileIdCache[npcId] = res.drive_file_id || res.art_id || "painted";
     if (res.art_id) galleryImageCache[res.art_id] = res.image_data_url;
@@ -1596,7 +1597,7 @@ async function triggerNpcPortraitGeneration(npcId, customPrompt = "", silentStar
 }
 
 async function paintNpcPortrait(npcId, isRepaint = false) {
-  const npc = (currentState?.npcs || []).find(n => (n.npc_id || n.entity_id) === npcId);
+  const npc = findNpc(npcId);
   let custom = "";
   if (isRepaint) {
     const currentCue = npc?.portrait_prompt || "";
@@ -1660,7 +1661,7 @@ function renderNpcDirectory(npcs) {
 }
 
 function openNpcDossier(npcId) {
-  const npc = (currentState?.npcs || []).find(n => (n.npc_id || n.entity_id) === npcId);
+  const npc = findNpc(npcId);
   if (!npc) return showToast("NPC dossier not found.");
   const modal = document.getElementById("npcModal");
   modal.dataset.npcId = npcId;
@@ -1772,7 +1773,7 @@ function renderNpcDossier(n) {
 
 async function patchNpcRecord(npcId, payload) {
   try {
-    const updated = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/npcs/${encodeURIComponent(npcId)}${viewerQuery()}`, "PATCH", payload);
+    const updated = await apiFetch(campaignPath(`/npcs/${encodeURIComponent(npcId)}${viewerQuery()}`), "PATCH", payload);
     if (currentState) {
       const idx = (currentState.npcs || []).findIndex(n => (n.npc_id || n.entity_id) === npcId);
       if (idx >= 0) currentState.npcs[idx] = updated;
@@ -1789,7 +1790,7 @@ async function nudgeNpcFriendliness(npcId, delta) {
 }
 
 async function promptNpcStatus(npcId) {
-  const npc = (currentState?.npcs || []).find(n => (n.npc_id || n.entity_id) === npcId);
+  const npc = findNpc(npcId);
   const val = prompt("NPC Status (e.g. Alive, Missing, Imprisoned, Dead):", npc?.status || "Alive");
   if (val === null || !val.trim()) return;
   await patchNpcRecord(npcId, { status: val.trim() });
@@ -1802,7 +1803,7 @@ async function promptNpcAddFact(npcId) {
 }
 
 async function removeNpcFact(npcId, idx) {
-  const npc = (currentState?.npcs || []).find(n => (n.npc_id || n.entity_id) === npcId);
+  const npc = findNpc(npcId);
   const fact = npc?.known_facts?.[idx];
   if (!fact) return;
   await patchNpcRecord(npcId, { remove_known_fact: fact });
@@ -1815,7 +1816,7 @@ async function promptNpcAddQuest(npcId) {
 }
 
 async function removeNpcQuest(npcId, idx) {
-  const npc = (currentState?.npcs || []).find(n => (n.npc_id || n.entity_id) === npcId);
+  const npc = findNpc(npcId);
   const quest = npc?.associated_quests?.[idx];
   if (!quest) return;
   await patchNpcRecord(npcId, { remove_quest: quest });
@@ -1949,8 +1950,11 @@ async function startSession() {
   const btn = document.getElementById("btnStartSession");
   btn.disabled = true;
   btn.textContent = "Loading...";
+  const left = watchCampaign();
+  const viewer = getActiveSpeaker();
   try {
-    const data = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/session/start?viewer=${encodeURIComponent(getActiveSpeaker())}`, "POST");
+    const data = await apiFetch(campaignPath(`/session/start?viewer=${encodeURIComponent(viewer)}`), "POST");
+    if (left() || viewer !== getActiveSpeaker()) return;
     if (data.state?.campaign?.sync_version) {
       lastSyncVersion = Number(data.state.campaign.sync_version);
     }
@@ -1978,7 +1982,7 @@ async function startSession() {
         m.visual_requests.forEach(v => appendInlineVisualCard(v, false, m.visibility === "whisper"));
       }
       appendOfferCards(m.offers);
-    appendBargainCards(m.bargains);
+      appendBargainCards(m.bargains);
     });
     lastMessagesFingerprint = _messagesFingerprint(msgs);
     warmPendingVisualCards(data.state?.recent_art || []);
@@ -2079,7 +2083,7 @@ async function stopDm(turnId) {
   const isMine = localTurnInFlight && turnId === myTurnId;
   if (isMine) showSendButton();
   try {
-    const res = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/chat/stop`, "POST", { turn_id: turnId });
+    const res = await apiFetch(campaignPath("/chat/stop"), "POST", { turn_id: turnId });
     if (!res.stopping) {
       showToast("Too late to stop it, because the reply is already here. Undo takes it back.", 5000);
     } else if (!isMine) {
@@ -2117,7 +2121,7 @@ function followDmStep(line, viewer) {
   const look = async () => {
     if (!line.isConnected) return;
     try {
-      const { dm_step } = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/dm-step?viewer=${encodeURIComponent(viewer)}`);
+      const { dm_step } = await apiFetch(campaignPath(`/dm-step?viewer=${encodeURIComponent(viewer)}`));
       const words = line.querySelector(".shimmer-text");
       if (dm_step && words.textContent !== `${dm_step}...`) words.textContent = `${dm_step}...`;
     } catch (e) {
@@ -2151,16 +2155,18 @@ async function sendChat(overrideMsg = null, overrideSpeaker = null, overrideWhis
   const isWhisper = overrideWhisper !== null ? overrideWhisper : whisperMode;
   const turnMeta = isWhisper ? { visibility: "whisper", visible_to: [speaker] } : null;
   const turnId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-  const campaignId = config.campaignId;
-  const sentAs = sentKey();
   const sent = { turnId, msg: keepWords ? msg : "", speaker, whisper: isWhisper };
+  const sentAt = sentKey();
+  const left = watchCampaign();
+  const viewer = getActiveSpeaker();
+  const newViewer = () => getActiveSpeaker() !== viewer; // someone else may be at this device by the time the DM answers
 
   if (overrideMsg === null) setChatText("");
   const userCard = appendMessage("user", `[${speaker}]: ${msg}`, [], "", null, null, turnMeta);
   localTurnInFlight = true;
   rollsOnTheirWay = isWhisper ? "whisper" : "public";
   renderRollBar();
-  sessionStorage.setItem(sentAs, JSON.stringify(sent));
+  sessionStorage.setItem(sentAt, JSON.stringify(sent));
   showSendButton();
   const stopSoon = setTimeout(() => { myTurnId = turnId; showSendButton(); }, STOP_AFTER_MS);
   setSyncDot("busy", "DM thinking...");
@@ -2174,7 +2180,7 @@ async function sendChat(overrideMsg = null, overrideSpeaker = null, overrideWhis
   feed.scrollTop = feed.scrollHeight;
 
   try {
-    const data = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/chat`, "POST", {
+    const data = await apiFetch(campaignPath("/chat"), "POST", {
       speaker,
       message: msg,
       is_whisper: isWhisper,
@@ -2182,27 +2188,31 @@ async function sendChat(overrideMsg = null, overrideSpeaker = null, overrideWhis
       turn_id: turnId
     });
     thinking.remove();
-    sessionStorage.removeItem(sentAs);
-    if (campaignId !== config.campaignId) return; // they've left for another campaign, so none of this belongs on the screen
+    sessionStorage.removeItem(sentAt);
+    if (left() || (isWhisper && newViewer())) {
+      syncForcePending = true;
+      return;
+    }
     // The server adds any dice results that were waiting to go
     if (data.player_message && data.player_message !== msg) {
       userCard.dataset.rawText = `[${speaker}]: ${data.player_message}`;
       userCard.querySelector(".msg-body").innerHTML = renderMarkdown(userCard.dataset.rawText);
     }
     // Secret notes the DM slipped to this character during a public turn
-    (data.private_whispers || []).forEach(w => {
+    (newViewer() ? [] : data.private_whispers || []).forEach(w => {
       appendMessage("model", w.text, [], "", null, null, { visibility: "whisper", visible_to: [w.recipient] });
       appendBargainCards(w.bargains);
     });
     const dmCard = appendMessage(
       "model", data.dm_reply, data.actions_taken || [], "", data.state?.active_grid || null, null, { ...turnMeta, sounds: data.sounds }
     );
-    if (data.state?.campaign?.sync_version) {
-      lastSyncVersion = Number(data.state.campaign.sync_version);
-    }
     rollsOnTheirWay = "";
     helperMessageSent(speaker, msg); // before the new state, while it's still the turn they acted on
-    if (data.state) applyState(data.state);
+    if (newViewer()) syncForcePending = true; // this state is what the last character may see
+    else if (data.state) {
+      lastSyncVersion = Number(data.state.campaign?.sync_version || lastSyncVersion);
+      applyState(data.state);
+    }
 
     // Trigger inline NPC encounter cards & auto-portraits
     (data.npc_updates || []).forEach(u => {
@@ -2225,8 +2235,9 @@ async function sendChat(overrideMsg = null, overrideSpeaker = null, overrideWhis
     setSyncDot("live", `Live Co-Op Sync v${lastSyncVersion}`);
   } catch (e) {
     thinking.remove();
-    if (campaignId !== config.campaignId) {
-      sessionStorage.removeItem(sentAs);
+    if (left()) {
+      if (e.status) sessionStorage.removeItem(sentAt);
+      syncForcePending = true;
       return;
     }
     // The server keeps nothing from a turn that failed, so give the words back. With no status the connection dropped,
@@ -2284,7 +2295,7 @@ async function undoLastTurn(reroll = false) {
   if (!confirm(promptText)) return;
 
   try {
-    const res = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/chat/undo?viewer=${encodeURIComponent(getActiveSpeaker())}`, "POST");
+    const res = await apiFetch(campaignPath(`/chat/undo?viewer=${encodeURIComponent(getActiveSpeaker())}`), "POST");
     const userCards = document.querySelectorAll("#chatFeed .msg.user");
     const lastCardWasWhisper = Boolean(userCards[userCards.length - 1]?.classList.contains("whisper"));
     _stripLastTurnFromFeed();
@@ -2326,10 +2337,12 @@ async function endSession(skipConfirm = false) {
   btn.disabled = true;
   btn.textContent = "Archiving & Painting...";
   showToast("Archiving session log & painting closing scene...", 10000);
+  const left = watchCampaign();
   try {
-    const data = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/session/end`, "POST", {
-      drive_subpath: config.driveSubpath, made_at: backupStamp()
+    const data = await apiFetch(campaignPath("/session/end"), "POST", {
+      made_at: backupStamp()
     });
+    if (left()) return false;
     lastMessagesFingerprint = "";
     await refreshState(true);
 
@@ -2497,10 +2510,11 @@ function _matchesGalleryFilter(item) {
 async function loadGallery() {
   const listEl = document.getElementById("galleryList");
   const viewer = getActiveSpeaker();
+  const left = watchCampaign();
   listEl.innerHTML = `<div class="empty">Loading campaign artwork index...</div>`;
   try {
-    const res = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/art${viewerQuery()}`);
-    if (viewer !== getActiveSpeaker()) return;
+    const res = await apiFetch(campaignPath(`/art${viewerQuery()}`));
+    if (left() || viewer !== getActiveSpeaker()) return;
     galleryItems = res.items || [];
     renderGallery();
   } catch (e) {
@@ -2545,7 +2559,7 @@ async function openGalleryArt(artId) {
   if (!dataUrl) {
     showToast("Fetching full-res image from Google Drive...", 6000);
     try {
-      const res = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/art/${encodeURIComponent(artId)}/image${viewerQuery()}`);
+      const res = await apiFetch(campaignPath(`/art/${encodeURIComponent(artId)}/image${viewerQuery()}`));
       dataUrl = res.image_data_url;
       galleryImageCache[artId] = dataUrl;
       renderGallery();
@@ -3135,7 +3149,7 @@ async function nudgeToken(tokenId, amount) {
 
 async function patchGridToken(tokenId, payload) {
   try {
-    await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/grid/token`, "PATCH", {
+    await apiFetch(campaignPath("/grid/token"), "PATCH", {
       token_id: tokenId,
       ...payload
     });
@@ -3410,7 +3424,7 @@ function renderFullSheet(c) {
     ? `<div class="row-wrap">${arr.map(x => `<button class="badge tap ${cls}" ${aboutAttrs(kind, x, c.char_id)}>${escapeHtml(x)}</button>`).join("")}</div>`
     : badgeList(arr);
 
-  const defaultFolder = c.drive_folder_subpath || `${config.driveSubpath}/Characters/${c.name}`;
+  const defaultFolder = c.drive_folder_subpath || `${driveFolder(openCampaign())}/Characters/${c.name}`;
 
   // A player can read everyone's sheet, but only change their own
   document.getElementById("sheetContent").classList.toggle("read-only", !canPlay(c.char_id));
@@ -3543,7 +3557,7 @@ async function syncCharacterDrive(charId, defaultFolder) {
   if (!folder || !folder.trim()) return;
   showToast("Reading Drive folder & parsing sheet with Gemini...", 9000);
   try {
-    const res = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/characters/${encodeURIComponent(charId)}/sync-drive`, "POST", {
+    const res = await apiFetch(campaignPath(`/characters/${encodeURIComponent(charId)}/sync-drive`), "POST", {
       folder_subpath: folder.trim(),
       overwrite_live_stats: false
     });
@@ -3558,7 +3572,7 @@ async function syncCharacterDrive(charId, defaultFolder) {
 
 async function nudgeChar(charId, delta) {
   try {
-    await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/characters/${encodeURIComponent(charId)}`, "PATCH", delta);
+    await apiFetch(campaignPath(`/characters/${encodeURIComponent(charId)}`), "PATCH", delta);
     await refreshState(true);
   } catch (e) {
     showToast(`Update failed: ${e.message}`, 4000);
@@ -3682,7 +3696,7 @@ function openImportedCharacter({ name, sheet, notes }, portrait, pdf) {
 async function submitAiCharacter() {
   const body = {
     name: fieldValue("heroName"), race: fieldValue("heroRace"), char_class: fieldValue("heroClass"),
-    description: fieldValue("heroAbout"), drive_base: config.driveSubpath
+    description: fieldValue("heroAbout")
   };
   if (!body.name && !body.race && !body.char_class && !body.description) return showToast("Fill in at least one box first.");
   const button = document.getElementById("heroCreate");
@@ -3743,7 +3757,7 @@ async function paintNewHero({ char_id: charId, name }) {
   const campaignId = config.campaignId;
   try {
     const data = await apiFetch(campaignPath(`/art/portrait/${encodeURIComponent(charId)}`), "POST", {
-      aspect_ratio: "1:1", drive_subpath: config.driveSubpath
+      aspect_ratio: "1:1"
     });
     if (config.campaignId !== campaignId) return;
     portraitCache[charId] = data.image_data_url;
@@ -3783,7 +3797,7 @@ async function submitManualCharacter() {
   const sheet = Object.fromEntries(Object.entries(readSheetForm()).filter(([, v]) =>
     v !== null && v !== "" && (typeof v !== "object" || Object.keys(v).length)));
   if (tablePopup.extras) sheet.bonus_extras = tablePopup.extras; // what a magic item adds to a save or skill has no box on the form
-  await addCharacter("manual", { name, sheet, drive_base: config.driveSubpath });
+  await addCharacter("manual", { name, sheet });
 }
 
 function openEditSheet(charId) {
@@ -3967,6 +3981,8 @@ async function loadMapView(forceReload = false) {
   const cache = mapCache[scale];
   const wm = getActiveMapObj();
   const isLocal = scale === "local";
+  const left = watchCampaign();
+  const movedOn = () => left() || activeMapScale !== scale;
 
   document.getElementById("worldTitle").textContent =
     wm?.map_name || (isLocal ? "Street & District Map (Mid-Scale)" : "Parchment World Map (Macro)");
@@ -3978,14 +3994,16 @@ async function loadMapView(forceReload = false) {
 
   try {
     const listRes = await apiFetch(
-      `/campaigns/${encodeURIComponent(config.campaignId)}/world-map/files?drive_subpath=${encodeURIComponent(config.driveSubpath)}&scale=${scale}`
+      campaignPath(`/world-map/files?scale=${scale}`)
     );
+    if (movedOn()) return;
     cache.files = listRes.files || [];
     const sel = document.getElementById("worldMapSelect");
     const folderLabel = isLocal ? "Street Maps" : "World Maps";
     sel.innerHTML = `<option value="">-- Select ${folderLabel} (${cache.files.length}) --</option>` +
       cache.files.map(f => `<option value="${escapeHtml(f.file_id)}" ${wm?.drive_file_id === f.file_id ? "selected" : ""}>${escapeHtml(f.name)}</option>`).join("");
-  } catch { /* ignore */ }
+  } catch { /* the map itself can still load */ }
+  if (movedOn()) return;
 
   const activeFileId = wm?.drive_file_id || "";
   if (!activeFileId) {
@@ -4003,8 +4021,8 @@ async function loadMapView(forceReload = false) {
 
   document.getElementById("worldViewport").innerHTML = `<div class="empty" style="padding:24px; text-align:center;">Unrolling ${isLocal ? "street" : "parchment"} map from Google Drive...</div>`;
   try {
-    const res = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/world-map/image?scale=${scale}`);
-    if (activeMapScale !== scale) return;
+    const res = await apiFetch(campaignPath(`/world-map/image?scale=${scale}`));
+    if (movedOn()) return;
     if (!res.has_map) {
       document.getElementById("worldViewport").innerHTML = `<div class="empty" style="padding:20px;">Map file not found in Drive.</div>`;
       return;
@@ -4013,7 +4031,7 @@ async function loadMapView(forceReload = false) {
     cache.fileId = res.drive_file_id;
     renderMapStage();
   } catch (e) {
-    if (activeMapScale !== scale) return;
+    if (movedOn()) return;
     document.getElementById("worldViewport").innerHTML = `<div class="empty" style="padding:20px;">Could not load map: ${escapeHtml(e.message)}</div>`;
   }
 }
@@ -4103,7 +4121,7 @@ async function handleMapClick(event) {
 
 async function moveFlagToCoord(x, y, label, notes = "") {
   try {
-    await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/world-map/position`, "PATCH", {
+    await apiFetch(campaignPath("/world-map/position"), "PATCH", {
       x: Number(x.toFixed(2)),
       y: Number(y.toFixed(2)),
       location_label: label,
@@ -4135,14 +4153,15 @@ async function selectDriveMap() {
   const fileObj = cache.files.find(f => f.file_id === fileId);
   const mapName = (fileObj?.name || "Campaign Map").replace(/\.[^.]+$/, "").replace(/_/g, " ");
   const existing = getActiveMapObj();
+  const scale = activeMapScale;
   try {
-    await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/world-map`, "PUT", {
+    await apiFetch(campaignPath("/world-map"), "PUT", {
       map_name: mapName,
       drive_file_id: fileId,
       party_x: existing?.party_x ?? 50,
       party_y: existing?.party_y ?? 50,
       location_label: existing?.location_label || currentState?.campaign?.active_location || mapName,
-      scale: activeMapScale
+      scale
     });
     await refreshState(true);
     await loadMapView(true);
@@ -4153,7 +4172,9 @@ async function selectDriveMap() {
 }
 
 async function generateScaleMap() {
-  const isLocal = activeMapScale === "local";
+  const scale = activeMapScale; // they may look at the other map while this one's painted
+  const isLocal = scale === "local";
+  const left = watchCampaign();
   const region = prompt(
     isLocal
       ? "Street, neighbourhood, village square, or dungeon wing to paint:"
@@ -4177,19 +4198,19 @@ async function generateScaleMap() {
   btn.disabled = true;
   btn.textContent = "🎨 Painting...";
   try {
-    const res = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/art/world-map`, "POST", {
+    const res = await apiFetch(campaignPath("/art/world-map"), "POST", {
       region_name: region.trim(),
       landmarks,
       aspect_ratio: "16:9",
       bind_as_active: true,
-      drive_subpath: config.driveSubpath,
-      scale: activeMapScale
+      scale
     });
-    mapCache[activeMapScale].dataUrl = res.image_data_url;
-    mapCache[activeMapScale].fileId = res.drive_file_id;
+    if (left()) return;
+    mapCache[scale].dataUrl = res.image_data_url;
+    mapCache[scale].fileId = res.drive_file_id;
     if (res.art_id) galleryImageCache[res.art_id] = res.image_data_url;
     await refreshState(true);
-    renderMapStage();
+    if (activeMapScale === scale) renderMapStage();
     showToast((isLocal ? "Street map painted & saved to Drive/Maps/Local!" : "World map painted & saved to Drive/Maps!") + (res.used_book_map ? " It follows the book's own map." : ""));
   } catch (e) {
     showToast(`Map generation failed: ${e.message}`, 5000);
@@ -4270,7 +4291,7 @@ async function searchBooks() {
   btn.disabled = true;
   out.textContent = "Searching indexed D&D library...";
   try {
-    const data = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/search-books`, "POST", { query, scope });
+    const data = await apiFetch(campaignPath("/search-books"), "POST", { query, scope });
     const srcs = (data.sources || []).map(s => `<span class="badge">${escapeHtml(s)}</span>`).join(" ");
     out.innerHTML = `<div class="msg-body">${renderMarkdown(data.answer || "No answer returned.")}</div>` +
       (srcs ? `<div class="row-wrap" style="margin-top:8px;">${srcs}</div>` : "");
@@ -4287,14 +4308,15 @@ async function generateSceneArt() {
   const btn = document.getElementById("btnSceneArt");
   btn.disabled = true;
   btn.textContent = "🎨 Painting...";
+  const left = watchCampaign();
   try {
-    const data = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/art/scene`, "POST", {
+    const data = await apiFetch(campaignPath("/art/scene"), "POST", {
       prompt: custom.trim(),
       aspect_ratio: "16:9",
       include_party: true,
-      use_grid_layout: true,
-      drive_subpath: config.driveSubpath
+      use_grid_layout: true
     });
+    if (left()) return;
     galleryImageCache[data.art_id] = data.image_data_url;
     const feed = document.getElementById("chatFeed");
     const card = document.createElement("div");
@@ -4321,12 +4343,13 @@ async function generateSceneArt() {
 }
 
 async function generatePortrait(charId, charName) {
+  const left = watchCampaign();
   showToast(`Painting portrait for ${charName}...`, 8000);
   try {
-    const data = await apiFetch(`/campaigns/${encodeURIComponent(config.campaignId)}/art/portrait/${encodeURIComponent(charId)}`, "POST", {
-      aspect_ratio: "1:1",
-      drive_subpath: config.driveSubpath
+    const data = await apiFetch(campaignPath(`/art/portrait/${encodeURIComponent(charId)}`), "POST", {
+      aspect_ratio: "1:1"
     });
+    if (left()) return;
     portraitCache[charId] = data.image_data_url;
     portraitFileIdCache[charId] = data.art_id || "painted";
     galleryImageCache[data.art_id] = data.image_data_url;
@@ -4392,6 +4415,10 @@ function findChar(charId) {
   return (currentState?.characters || []).find(c => c.char_id === charId);
 }
 
+function findNpc(npcId) {
+  return (currentState?.npcs || []).find(n => (n.npc_id || n.entity_id) === npcId);
+}
+
 // Two characters can share a name, so add the id when it's needed to tell them apart
 function charLabel(c) {
   const twins = (currentState?.characters || []).filter(x => x.name === c.name).length > 1;
@@ -4399,7 +4426,7 @@ function charLabel(c) {
 }
 
 function charPath(charId, tail = "") {
-  return `/campaigns/${encodeURIComponent(config.campaignId)}/characters/${encodeURIComponent(charId)}${tail}`;
+  return campaignPath(`/characters/${encodeURIComponent(charId)}${tail}`);
 }
 
 // Runs one save at a time, so a double tap can't buy or roll twice
@@ -4860,7 +4887,7 @@ async function settleRoll(tail, body) {
   const { rollId, roll } = tablePopup;
   const speaker = getActiveSpeaker();
   const res = await runTableAction(() => apiFetch(
-    `/campaigns/${encodeURIComponent(config.campaignId)}/rolls/${encodeURIComponent(rollId)}${tail}?viewer=${encodeURIComponent(speaker)}`, "POST", body));
+    campaignPath(`/rolls/${encodeURIComponent(rollId)}${tail}?viewer=${encodeURIComponent(speaker)}`), "POST", body));
   if (res) laterRolls.add(rollId);
   if (!res || speaker !== getActiveSpeaker()) return;
   if (tablePopup?.rollId === rollId) closeTablePopup();
@@ -5283,7 +5310,7 @@ function findOffer(offerId) {
 }
 
 function offerPath(offerId, action) {
-  return `/campaigns/${encodeURIComponent(config.campaignId)}/offers/${encodeURIComponent(offerId)}/${action}?viewer=${encodeURIComponent(getActiveSpeaker())}`;
+  return campaignPath(`/offers/${encodeURIComponent(offerId)}/${action}?viewer=${encodeURIComponent(getActiveSpeaker())}`);
 }
 
 function offerSummary(o) {
@@ -5907,6 +5934,16 @@ function openCampaign() {
   return currentState?.campaign || campaignsCache.find(c => c.campaign_id === config.campaignId) || null;
 }
 
+function driveFolder(camp) {
+  return camp?.drive_subpath || `Campaigns/${camp?.campaign_id || config.campaignId}`;
+}
+
+// For replies that take a while. Call what it returns when one arrives: true means another campaign is open by then, so drop it.
+function watchCampaign() {
+  const campaignId = config.campaignId;
+  return () => config.campaignId !== campaignId;
+}
+
 function campaignPath(tail = "") {
   return `/campaigns/${encodeURIComponent(config.campaignId)}${tail}`;
 }
@@ -6107,7 +6144,7 @@ function submitDeleteCampaign() {
     const list = (await apiFetch("/campaigns").catch(() => ({}))).campaigns || [];
     const next = list.find(c => !c.archived);
     if (next) {
-      await switchCampaign(next.campaign_id, next.drive_subpath);
+      await switchCampaign(next.campaign_id);
       showToast(`Deleted "${res.name}". Now in "${next.name}".`, 6000);
     } else {
       missingCampaignId = "";
@@ -7049,7 +7086,7 @@ function saveNpcVoice(npcId) {
 }
 
 function testNpcVoice(npcId) {
-  const npc = (currentState?.npcs || []).find(n => (n.npc_id || n.entity_id) === npcId);
+  const npc = findNpc(npcId);
   if (!npc) return;
   speakParts([{ ...voiceFor(npc.name, npc.voice || {}), text: `I am ${npc.name}. Choose your next words with care.` }]);
 }
@@ -8045,7 +8082,7 @@ function openModelForm(modelId = "") {
       <div class="field"><label for="modelDepth">Squares deep</label><input id="modelDepth" type="number" min="1" max="30" inputmode="numeric" value="${m?.depth || 1}" /></div>
       <div class="field"><label for="modelCount">How many</label><input id="modelCount" type="number" min="1" max="200" inputmode="numeric" value="${m?.count || 1}" /></div>
     </div>
-    <div class="field"><label for="modelAbout">Description (optional)</label><textarea id="modelAbout" rows="2" maxlength="300" placeholder="What it looks like, so the DM knows what it could stand in for">${escapeHtml(m?.description || "")}</textarea></div>
+    <div class="field"><label for="modelAbout">Description (optional)</label><textarea id="modelAbout" rows="2" maxlength="300" placeholder="What it looks like, so the DM knows what it could stand in for. Add &quot;Stored in drawer 3&quot; and the build guide will say so">${escapeHtml(m?.description || "")}</textarea></div>
     <button class="primary" onclick="submitModel()">Save</button>
     <div class="row-wrap">
       <button onclick="openTableModels()">Back to the list</button>
@@ -8276,6 +8313,12 @@ function matchMinis(tokens, models) {
   });
 }
 
+// Where a model is kept, when its description says so, such as "Stored in drawer 28"
+function storedText(model) {
+  const place = (model?.description || "").match(/\b(?:stored|stores|kept)\s+in\s+([^.;\n]+)/i);
+  return place ? ` (stored in ${place[1].trim()})` : "";
+}
+
 function planSvg(grid, pieces, panels) {
   const cell = 60;
   const edge = 40;
@@ -8341,7 +8384,7 @@ function renderBuildGuide() {
     ${drawn.length ? `<div class="popup-section"><h4>Only in the app, unless you draw them</h4>${drawn.map(([name, squares]) =>
       `<div class="popup-small"><strong>${escapeHtml(name)}</strong>: ${escapeHtml(squares.join(", "))}</div>`).join("")}</div>` : ""}
     ${tokens.length ? `<div class="popup-section"><h4>Miniatures</h4>${minis.map(({ token, mini }) =>
-      `<div class="popup-small"><strong>${escapeHtml(token.coord)}</strong>: ${escapeHtml(token.name)}${mini ? `, use <strong>${escapeHtml(mini.name)}</strong>` : hasMinis ? ", use any spare miniature" : ""}${panelText([token.coord], grid, panels)}</div>`).join("")}</div>` : ""}
+      `<div class="popup-small"><strong>${escapeHtml(token.coord)}</strong>: ${escapeHtml(token.name)}${mini ? `, use <strong>${escapeHtml(mini.name)}</strong>${escapeHtml(storedText(mini))}` : hasMinis ? ", use any spare miniature" : ""}${panelText([token.coord], grid, panels)}</div>`).join("")}</div>` : ""}
     ${canAct ? `<div class="row-wrap">
       ${models.length ? `<button class="gold" onclick="fitModels()">✨ Fit my models</button><button onclick="openPlaceModel()">+ Place one</button>` : ""}
       <button onclick="openSaveLayout()">💾 Save this layout</button>

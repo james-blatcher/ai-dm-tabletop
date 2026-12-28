@@ -59,7 +59,7 @@ async function practiceAction(work) {
 function startPractice(hero) {
   if (localTurnInFlight && !practising()) return showToast("The DM is still answering. Wait a moment and try again.", 4000);
   return practiceAction(async () => {
-    const home = practising() ? savedPractice().home : { campaign_id: config.campaignId, drive_subpath: config.driveSubpath };
+    const home = practising() ? savedPractice().home : { campaign_id: config.campaignId };
     const made = await apiFetch("/practice", "POST", { hero });
     localStorage.setItem(PRACTICE_KEY, JSON.stringify({ id: made.campaign_id, home }));
     useCampaign(made);

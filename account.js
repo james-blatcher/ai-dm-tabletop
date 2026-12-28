@@ -106,11 +106,9 @@ async function openFirstCampaign() {
   return true;
 }
 
-function useCampaign({ campaign_id: id, drive_subpath: folder }) {
+function useCampaign({ campaign_id: id }) {
   config.campaignId = id;
-  config.driveSubpath = folder || `Campaigns/${id}`;
   localStorage.setItem("aidm_camp", id);
-  localStorage.setItem("aidm_drive", config.driveSubpath);
   account.mine = [];
   account.open = [];
   leaveOldCampaign();

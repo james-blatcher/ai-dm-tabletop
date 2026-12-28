@@ -7926,7 +7926,8 @@ function renderTableModels() {
   setTablePopupBody(`
     ${canSwitch ? `<label class="toggle-row"><span><strong>Use real-world models</strong><br />Off when you're on the move. On when you're at the table with the models.</span>
       <input type="checkbox" ${camp.use_table_models ? "checked" : ""} onchange="setUseTableModels(this)" /></label>
-    <div class="popup-note">When it's on, the DM still makes each place to suit the story, then uses any of the models below that fit it. 🏰 Build guide on the Grid tab shows where each one goes, and what it stands in for. Some places won't use any, so play those in the app. This switch is for ${escapeHtml(camp.name || "this campaign")} only.</div>` : ""}
+    <div class="popup-note">When it's on, the DM still makes each place to suit the story, then uses any of the models below that fit it. 🏰 Build guide on the Grid tab shows where each one goes, and what it stands in for. Some places won't use any, so play those in the app. The switch is only for ${escapeHtml(camp.name || "this campaign")}, and starts off in each new campaign.</div>` : ""}
+    <div class="popup-note"><strong>Your models, real grids and saved layouts below are shared by every campaign</strong>, so you only enter them once.</div>
     <div class="popup-section">
       <h4>Your models</h4>
       <div class="row-wrap">
@@ -7934,7 +7935,7 @@ function renderTableModels() {
         <button onclick="openModelForm()">+ Add one</button>
       </div>
       ${models.length ? `<div class="popup-note">${countText(models.length, "model")}, ${countText(pieceCount(models), "piece")} in all. Tap a category to close or open it.</div>${modelGroupsHtml(models)}`
-        : `<div class="popup-note">Nothing here yet. The list is shared by all your campaigns, so you only enter it once.</div>`}
+        : `<div class="popup-note">Nothing here yet.</div>`}
     </div>
     <div class="popup-section">
       <h4>Your real grids</h4>

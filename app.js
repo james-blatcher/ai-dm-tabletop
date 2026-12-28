@@ -8079,7 +8079,7 @@ function openModelForm(modelId = "") {
       <div class="field"><label for="modelDepth">Squares deep</label><input id="modelDepth" type="number" min="1" max="30" inputmode="numeric" value="${m?.depth || 1}" /></div>
       <div class="field"><label for="modelCount">How many</label><input id="modelCount" type="number" min="1" max="200" inputmode="numeric" value="${m?.count || 1}" /></div>
     </div>
-    <div class="field"><label for="modelAbout">Description (optional)</label><textarea id="modelAbout" rows="2" maxlength="300" placeholder="What it looks like, so the DM knows what it could stand in for">${escapeHtml(m?.description || "")}</textarea></div>
+    <div class="field"><label for="modelAbout">Description (optional)</label><textarea id="modelAbout" rows="2" maxlength="300" placeholder="What it looks like, so the DM knows what it could stand in for. Add &quot;Stored in drawer 3&quot; and the build guide will say so">${escapeHtml(m?.description || "")}</textarea></div>
     <button class="primary" onclick="submitModel()">Save</button>
     <div class="row-wrap">
       <button onclick="openTableModels()">Back to the list</button>
@@ -8310,6 +8310,12 @@ function matchMinis(tokens, models) {
   });
 }
 
+// Where a model is kept, when its description says so, such as "Stored in drawer 28"
+function storedText(model) {
+  const place = (model?.description || "").match(/\b(?:stored|stores|kept)\s+in\s+([^.;\n]+)/i);
+  return place ? ` (stored in ${place[1].trim()})` : "";
+}
+
 function planSvg(grid, pieces, panels) {
   const cell = 60;
   const edge = 40;
@@ -8375,7 +8381,7 @@ function renderBuildGuide() {
     ${drawn.length ? `<div class="popup-section"><h4>Only in the app, unless you draw them</h4>${drawn.map(([name, squares]) =>
       `<div class="popup-small"><strong>${escapeHtml(name)}</strong>: ${escapeHtml(squares.join(", "))}</div>`).join("")}</div>` : ""}
     ${tokens.length ? `<div class="popup-section"><h4>Miniatures</h4>${minis.map(({ token, mini }) =>
-      `<div class="popup-small"><strong>${escapeHtml(token.coord)}</strong>: ${escapeHtml(token.name)}${mini ? `, use <strong>${escapeHtml(mini.name)}</strong>` : hasMinis ? ", use any spare miniature" : ""}${panelText([token.coord], grid, panels)}</div>`).join("")}</div>` : ""}
+      `<div class="popup-small"><strong>${escapeHtml(token.coord)}</strong>: ${escapeHtml(token.name)}${mini ? `, use <strong>${escapeHtml(mini.name)}</strong>${escapeHtml(storedText(mini))}` : hasMinis ? ", use any spare miniature" : ""}${panelText([token.coord], grid, panels)}</div>`).join("")}</div>` : ""}
     ${canAct ? `<div class="row-wrap">
       ${models.length ? `<button class="gold" onclick="fitModels()">✨ Fit my models</button><button onclick="openPlaceModel()">+ Place one</button>` : ""}
       <button onclick="openSaveLayout()">💾 Save this layout</button>

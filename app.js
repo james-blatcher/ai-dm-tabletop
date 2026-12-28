@@ -7850,6 +7850,26 @@ function noteModelGroup(el) {
   el.open ? closedModelKinds.delete(el.dataset.kind) : closedModelKinds.add(el.dataset.kind);
 }
 
+function modelsBackupHtml(b) {
+  if (!b) return "";
+  const when = b.saved_at ? new Date(b.saved_at).toLocaleString("en-GB", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
+  return `<div class="popup-section"><h4>Copy in Google Drive</h4>
+    <div class="popup-note">The app keeps your models and grids in one file you can read, ${escapeHtml(b.filename)}, in AI_DM_Vault, ${escapeHtml(b.folder)}. It updates by itself a few seconds after each change.</div>
+    <div class="popup-small">${when ? `Last saved ${when}.${b.up_to_date ? "" : " Your latest changes aren't in it yet."}` : "Not saved yet."}</div>
+    <div class="row-wrap">
+      ${b.file_id ? `<a style="color:var(--gold);align-self:center" href="https://drive.google.com/file/d/${encodeURIComponent(b.file_id)}/view" target="_blank" rel="noopener">Open it</a>` : ""}
+      <button onclick="backUpModels()">Save it now</button>
+    </div></div>`;
+}
+
+async function backUpModels() {
+  const res = await runTableAction(() => apiFetch("/table-models/backup", "POST"));
+  if (!res) return;
+  tableShelf = res;
+  showToast(res.backup.up_to_date ? "Saved to Google Drive." : "There's nothing to save yet.");
+  if (tablePopup?.kind === "models") renderTableModels();
+}
+
 function renderTableModels() {
   const camp = openCampaign();
   const { models, layouts, settings } = tableShelf;
@@ -7880,6 +7900,7 @@ function renderTableModels() {
       </div>
       <button onclick="saveTableSettings()">Save square size</button>
     </div>
+    ${modelsBackupHtml(tableShelf.backup)}
     ${layouts.length ? `<div class="popup-section"><h4>Saved layouts</h4>${layouts.map(x => `
       <div class="offer-row"><div class="offer-text"><strong>${escapeHtml(x.name)}</strong>
         <div class="popup-note">${x.width}×${x.height} squares • ${x.pieces} model${x.pieces === 1 ? "" : "s"}</div></div>

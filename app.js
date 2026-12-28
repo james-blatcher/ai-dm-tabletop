@@ -7668,6 +7668,7 @@ const TV_VIEWS = {
   grid: ["⚔ Battle grid", ""], map: ["🌍 World map", ""], street: ["🏘 Street map", ""], party: ["🛡 The party", ""], blank: ["🌑 Blank", ""]
 };
 let tvShown = ""; // what's on the TV now, so a sync doesn't redraw it for nothing
+let tvWordsShown = ""; // the DM's words on the TV now
 
 function openTvRemote() {
   if (!currentState) return showToast("Connect to a campaign first.");
@@ -7703,8 +7704,34 @@ function startTv() {
   keepTvAwake();
   document.addEventListener("visibilitychange", keepTvAwake);
   document.addEventListener("keydown", e => {
-    if (e.key === "Escape" && !document.querySelector(".modal-backdrop.open")) leaveTv();
+    if (document.querySelector(".modal-backdrop.open")) return;
+    if (e.key === "Escape") leaveTv();
+    else scrollTvWords(e);
   });
+  // The picture never scrolls, so a wheel or trackpad works with the pointer left anywhere on it
+  const words = document.getElementById("tvWords");
+  document.querySelector("#tvScreen main").addEventListener("wheel", e => {
+    if (!e.ctrlKey) words.scrollTop += e.deltaMode ? e.deltaY * 30 : e.deltaY;
+  }, { passive: true });
+  words.addEventListener("scroll", markTvMore, { passive: true });
+  if (window.ResizeObserver) new ResizeObserver(() => { markTvMore(); keepTvTurnInView(); }).observe(words);
+}
+
+/* The arrow keys, Page Up and Down, Home and End move the DM's words. */
+function scrollTvWords(e) {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.("input, textarea, select")) return;
+  const words = document.getElementById("tvWords");
+  const page = words.clientHeight * 0.85;
+  const by = { ArrowDown: 80, ArrowUp: -80, PageDown: page, PageUp: -page, Home: -words.scrollHeight, End: words.scrollHeight }[e.key];
+  if (!by) return;
+  e.preventDefault();
+  words.scrollBy({ top: by, behavior: e.repeat ? "auto" : "smooth" });
+}
+
+/* The words fade out at the bottom only while there are more to scroll to. */
+function markTvMore() {
+  const words = document.getElementById("tvWords");
+  words.classList.toggle("more", words.scrollHeight - words.scrollTop - words.clientHeight > 4);
 }
 
 function leaveTv() {
@@ -7787,10 +7814,18 @@ function renderTv() {
   const order = state.combat?.active ? state.combat.combatants || [] : [];
   document.getElementById("tvOrder").innerHTML = order.length ? `<h3>Round ${Number(state.combat.round)}</h3>` + order.map((c, i) =>
     `<div class="tv-turn${i === state.combat.turn_index ? " now" : ""}"><span>${Number(c.initiative ?? 0)}</span>${escapeHtml(c.name)}</div>`).join("") : "";
+  keepTvTurnInView();
   document.getElementById("tvBoss").innerHTML = (state.bosses || []).filter(b => b.status === "active").map(bossHtml).join("");
   document.getElementById("tvParty").innerHTML = (state.characters || []).map(c => tvBar(c.name, c.hp, c.max_hp,
     (c.conditions || []).length ? `<div class="meta-line">${escapeHtml(c.conditions.join(", "))}</div>` : "")).join("");
   renderTvStage(state);
+}
+
+/* A long turn order shrinks to leave room for the DM's words, so keep whoever is acting in the middle of it. */
+function keepTvTurnInView() {
+  const list = document.getElementById("tvOrder");
+  const now = list.querySelector(".now");
+  if (now) list.scrollTop += now.getBoundingClientRect().top - list.getBoundingClientRect().top - (list.clientHeight - now.offsetHeight) / 2;
 }
 
 function renderTvStage(state) {
@@ -7865,7 +7900,13 @@ function tvMapSvg(cache, map) {
 
 function renderTvWords(messages) {
   const last = [...(messages || [])].reverse().find(m => m.role === "model" && m.visibility !== "whisper");
-  document.getElementById("tvWords").innerHTML = last ? renderMarkdown(last.text.replace(/\*\*AVAILABLE[\s\S]*$/i, "")) : "";
+  const text = last ? last.text.replace(/\*\*AVAILABLE[\s\S]*$/i, "") : "";
+  if (text === tvWordsShown) return; // a sync mustn't move someone who's halfway down
+  tvWordsShown = text;
+  const words = document.getElementById("tvWords");
+  words.innerHTML = renderMarkdown(text);
+  words.scrollTop = 0;
+  markTvMore();
 }
 
 /* --------------------------------------------------------------------------

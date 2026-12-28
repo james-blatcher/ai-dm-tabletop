@@ -1710,12 +1710,13 @@ body.tv #tvScreen { display: grid; grid-template-columns: minmax(0, 1fr) clamp(2
 #tvBoss .meta-line { font-size: 0.9em; }
 #tvCaption { position: absolute; left: 0; right: 0; bottom: 0; padding: 30px 20px 14px; text-align: center; font-family: Georgia, "Times New Roman", serif; font-size: 1.7em; color: #ffd9a0; background: linear-gradient(transparent, rgba(0, 0, 0, 0.8)); }
 #tvCaption:empty { display: none; }
-#tvScreen aside { display: flex; flex-direction: column; gap: 1em; padding: calc(1.1em + env(safe-area-inset-top, 0px)) calc(1.1em + env(safe-area-inset-right, 0px)) calc(1em + env(safe-area-inset-bottom, 0px)) 1.1em; background: var(--surface); border-left: 1px solid var(--border); min-height: 0; overflow: hidden; }
-#tvScreen aside > div:empty { display: none; }
+#tvScreen aside { display: flex; flex-direction: column; gap: 1em; padding: calc(1.1em + env(safe-area-inset-top, 0px)) calc(1.1em + env(safe-area-inset-right, 0px)) calc(1em + env(safe-area-inset-bottom, 0px)) 1.1em; background: var(--surface); border-left: 1px solid var(--border); min-height: 0; overflow-x: hidden; overflow-y: auto; }
 #tvScreen aside > div { flex-shrink: 0; }
 #tvTitle { font-size: 1.4em; color: var(--gold); line-height: 1.2; }
 #tvWhere { color: var(--muted); }
-#tvOrder { display: flex; flex-direction: column; gap: 0.25em; }
+#tvScreen aside > #tvOrder { display: flex; flex-direction: column; gap: 0.25em; flex-shrink: 1; min-height: 9em; overflow-y: auto; scrollbar-width: none; }
+#tvOrder > * { flex-shrink: 0; }
+#tvScreen aside > div:empty { display: none !important; }
 #tvOrder h3 { color: var(--gold); font-size: 1em; }
 .tv-turn { display: flex; gap: 0.7em; padding: 0.2em 0.6em; border-radius: 8px; background: var(--surface-2); }
 .tv-turn span { color: var(--muted); min-width: 1.5em; }
@@ -1723,7 +1724,8 @@ body.tv #tvScreen { display: grid; grid-template-columns: minmax(0, 1fr) clamp(2
 #tvParty { display: grid; gap: 0.6em; }
 .tv-hero strong { overflow-wrap: anywhere; }
 #tvBusy { color: var(--gold); }
-#tvScreen aside > #tvWords { flex: 1 1 0; min-height: 0; overflow: hidden; -webkit-mask-image: linear-gradient(#000 82%, transparent); mask-image: linear-gradient(#000 82%, transparent); }
+#tvScreen aside > #tvWords { flex: 1 1 0; min-height: 9em; overflow-x: hidden; overflow-y: auto; padding-right: 0.5em; scrollbar-width: thin; scrollbar-color: var(--gold) transparent; }
+#tvScreen aside > #tvWords.more { -webkit-mask-image: linear-gradient(#000 82%, transparent); mask-image: linear-gradient(#000 82%, transparent); }
 #tvWords p + p { margin-top: 0.6em; }
 .tv-buttons { margin-top: auto; opacity: 0.55; }
 .tv-buttons:hover, .tv-buttons:focus-within { opacity: 1; }

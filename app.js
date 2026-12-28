@@ -7041,7 +7041,7 @@ function clearStage18() {
 const VOICE_PARTS = {
   tone: ["Voice", [["", "Either"], ["feminine", "Feminine"], ["masculine", "Masculine"]]],
   pitch: ["Pitch", [["", "Normal"], ["deep", "Deep"], ["high", "High"]]],
-  pace: ["Pace", [["", "Normal"], ["slow", "Slow"], ["quick", "Quick"]]]
+  pace: ["Pace (device voice)", [["", "Normal"], ["slow", "Slow"], ["quick", "Quick"]]]
 };
 // Devices don't say which of their voices are which, so this goes by the names Apple, Google and Microsoft use
 const FEMININE_VOICES = /female|kate|serena|martha|catherine|karen|moira|tessa|samantha|nicky|fiona|flo\b|sandy|shelley|grandma|kathy|stephanie|allison|ava\b|susan|victoria|zoe|hazel|libby|sonia|maisie|zira|aria|jenny|michelle|natasha|clara|emily|isha|veena|joelle|noelle/i;

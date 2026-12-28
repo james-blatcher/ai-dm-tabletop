@@ -157,7 +157,7 @@ function practiceHint() {
   if (turn?.id !== done.hero) return { text: "The DM plays the rats. If it stops, tap <strong>▶ Play</strong> at the top of the chat." };
   return {
     text: "<strong>Your turn.</strong> Move, and do one thing. <strong>⚔ Grid</strong> shows where everyone is.",
-    tryThis: `I go up to the nearest rat and attack it with my ${hero?.attacks?.[0]?.name || "weapon"}.`
+    tryThis: `I go for the nearest rat with my ${hero?.attacks?.[0]?.name || "weapon"}.`
   };
 }
 

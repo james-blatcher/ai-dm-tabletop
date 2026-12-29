@@ -1902,7 +1902,7 @@ function appendMessage(role, text, actions = [], extraClass = "", gridSnapshot =
   }
 
   let gridCardHtml = "";
-  const touchedGrid = (actions || []).some(a => a.tool === "set_combat_grid" || a.tool === "extend_combat_grid" || a.tool === "move_grid_token");
+  const touchedGrid = (actions || []).some(a => a.tool === "set_combat_grid" || a.tool === "extend_combat_grid" || a.tool === "add_grid_tokens" || a.tool === "move_grid_token");
   if (touchedGrid && gridSnapshot && gridSnapshot.width && gridSnapshot.height) {
     const thumbSvg = buildMiniGridSvg(gridSnapshot);
     gridCardHtml = `
@@ -1930,6 +1930,7 @@ function appendMessage(role, text, actions = [], extraClass = "", gridSnapshot =
     </div>
     ${recapImgHtml}
     <div class="msg-body">${withEffects(text, meta?.sounds)}</div>
+    ${arrivalsHtml(meta?.arrivals)}
     ${gridCardHtml}
     ${toolsHtml}
   `;
@@ -2236,7 +2237,7 @@ async function sendChat(overrideMsg = null, overrideSpeaker = null, overrideWhis
       appendBargainCards(w.bargains);
     });
     const dmCard = appendMessage(
-      "model", data.dm_reply, data.actions_taken || [], "", data.state?.active_grid || null, null, { ...turnMeta, msg_id: data.msg_id, sounds: data.sounds }
+      "model", data.dm_reply, data.actions_taken || [], "", data.state?.active_grid || null, null, { ...turnMeta, msg_id: data.msg_id, sounds: data.sounds, arrivals: data.arrivals }
     );
     rollsOnTheirWay = "";
     helperMessageSent(speaker, msg); // before the new state, while it's still the turn they acted on
@@ -3186,13 +3187,17 @@ async function nudgeToken(tokenId, amount) {
 }
 
 async function patchGridToken(tokenId, payload) {
+  const left = watchCampaign();
+  const before = currentState?.active_grid;
   try {
     await apiFetch(campaignPath("/grid/token"), "PATCH", {
       token_id: tokenId,
       ...payload
     });
     await refreshState(true);
-    showToast("Grid updated.");
+    if (left()) return;
+    const found = newlySeen(before, currentState?.active_grid);
+    showToast(found.length ? found.map(tk => `You notice ${tk.name} at ${tk.coord}. Use ${tk.mini || "any spare miniature"}.`).join(" ") : "Grid updated.", found.length ? 9000 : 3200);
   } catch (e) {
     showToast(`Grid error: ${e.message}`, 4000);
   }
@@ -8587,6 +8592,31 @@ function matchMinis(tokens, models) {
   });
 }
 
+// Creatures that have just come out of the fog, when they're using real models. The DM's next reply lists them for everyone else.
+function newlySeen(before, now) {
+  if (!currentState?.campaign?.use_table_models || !before || !now || before.made_at !== now.made_at) return [];
+  const known = new Set(fogView(before).tokens.map(tk => tk.token_id));
+  const models = currentState.table_models?.models || [];
+  return fogView(now).tokens.filter(tk => tk.kind !== "player" && !known.has(tk.token_id))
+    .map(tk => ({ ...tk, mini: models.find(m => m.model_id === tk.model_id)?.name }));
+}
+
+// Who the DM's reply brought onto the grid, and which miniature goes where. The server only sends these with real models on.
+function arrivalsHtml(arrivals) {
+  if (!arrivals?.length) return "";
+  const { models = [], settings = {} } = currentState?.table_models || {};
+  const grid = currentState?.active_grid;
+  const row = a => {
+    const mini = a.mini ? `<strong>${escapeHtml(a.mini)}</strong>${escapeHtml(storedText(models.find(m => m.model_id === a.model_id)))}` : "any spare miniature";
+    const real = grid?.width && grid.room_name === a.place ? panelText([a.coord], grid, panelPlan(grid, settings.grids || [])) : "";
+    const what = a.how === "here" ? `<strong>${escapeHtml(a.name)}</strong> is here.`
+      : a.how === "entered" ? `<strong>${escapeHtml(a.name)}</strong> has entered${a.place ? ` ${escapeHtml(a.place)}` : ""}.` : `You notice <strong>${escapeHtml(a.name)}</strong>.`;
+    return `<li class="${a.kind === "enemy" ? "enemy" : ""}">${what} Use ${mini} and place it at <strong>${escapeHtml(a.coord)}</strong>.${real}</li>`;
+  };
+  return `<div class="inline-grid-card arrivals"><strong>♟ Put on the table</strong><ul>${arrivals.map(row).join("")}</ul>
+    <button class="sm gold" onclick="openBuildGuide()">🏰 Build guide</button></div>`;
+}
+
 // Where a model is kept, when its description says so, such as "Stored in drawer 28"
 function storedText(model) {
   const place = (model?.description || "").match(/\b(?:stored|stores|kept)\s+in\s+([^.;\n]+)/i);
@@ -8642,6 +8672,11 @@ function renderBuildGuide() {
   const minis = matchMinis(tokens, models);
   const hasMinis = models.some(m => m.kind === "mini");
   const drawn = Object.entries(draw);
+  const miniRow = ({ token, mini }) =>
+    `<div class="popup-small mini-row"><strong>${escapeHtml(token.coord)}</strong>: ${escapeHtml(token.name)}${mini ? `, use <strong>${escapeHtml(mini.name)}</strong>${escapeHtml(storedText(mini))}` : hasMinis ? ", use any spare miniature" : ""}${panelText([token.coord], grid, panels)}</div>`;
+  const kindOf = tk => tk.kind === "player" || tk.kind === "enemy" ? tk.kind : "npc";
+  const groups = [["player", "🟢 Heroes"], ["npc", "🟡 NPCs"], ["enemy", "🔴 Enemies"]]
+    .map(([kind, title]) => [title, minis.filter(m => kindOf(m.token) === kind)]).filter(([, rows]) => rows.length);
   setTablePopupBody(`
     <div><strong>${escapeHtml(grid.room_name || "The grid")}</strong>: ${grid.width} squares across by ${grid.height} down${cm ? `, about ${Math.round(grid.width * cm)} × ${Math.round(grid.height * cm)} cm` : ""}. ${gridMiddleText(grid)} X goes from ${grid.min_x} to ${grid.max_x} (left to right) and Y from ${grid.min_y} to ${grid.max_y} (bottom to top). North is up.</div>
     <div class="plan-wrap">${planSvg(grid, pieces, panels)}</div>
@@ -8655,10 +8690,12 @@ function renderBuildGuide() {
         </div>`).join("") : `<div class="popup-note">${models.length ? "None of your models are on this grid, so play it in the app, or draw it on your real grid." : "Add your models in Settings, under Real-World Models."}</div>`}
       ${grid.fog_enabled ? `<div class="popup-note">🌫 More may appear here as you explore.</div>` : ""}
     </div>
+    <div class="popup-section"><h4>Miniatures</h4>
+      ${groups.map(([title, rows]) => `<div class="mini-group">${title}</div>${rows.map(miniRow).join("")}`).join("")}
+      ${tokens.some(tk => tk.kind !== "player") ? "" : `<div class="popup-note">No NPCs or enemies in sight. They're added here as you notice them.</div>`}
+    </div>
     ${drawn.length ? `<div class="popup-section"><h4>Only in the app, unless you draw them</h4>${drawn.map(([name, squares]) =>
       `<div class="popup-small"><strong>${escapeHtml(name)}</strong>: ${escapeHtml(squares.join(", "))}</div>`).join("")}</div>` : ""}
-    ${tokens.length ? `<div class="popup-section"><h4>Miniatures</h4>${minis.map(({ token, mini }) =>
-      `<div class="popup-small"><strong>${escapeHtml(token.coord)}</strong>: ${escapeHtml(token.name)}${mini ? `, use <strong>${escapeHtml(mini.name)}</strong>${escapeHtml(storedText(mini))}` : hasMinis ? ", use any spare miniature" : ""}${panelText([token.coord], grid, panels)}</div>`).join("")}</div>` : ""}
     ${canAct ? `<div class="row-wrap">
       ${models.length ? `<button class="gold" onclick="fitModels()">✨ Fit my models</button><button onclick="openPlaceModel()">+ Place one</button>` : ""}
       <button onclick="openSaveLayout()">💾 Save this layout</button>

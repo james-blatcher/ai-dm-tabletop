@@ -1123,12 +1123,28 @@ function applyState(state) {
   renderPracticeBar();
 }
 
+// The hero a token stands for. The server gives it their character id, but one put down before v30.1 may only have their name.
+function heroOfToken(token) {
+  const byId = findChar(token?.token_id);
+  if (byId || token?.kind !== "player") return byId;
+  const words = name => plainName(name).split(" ");
+  const within = (a, b) => a.every(w => b.includes(w));
+  const heroes = currentState?.characters || [];
+  const exact = heroes.filter(c => sameName(token.name, c.name));
+  const found = exact.length ? exact : heroes.filter(c => within(words(token.name), words(c.name)) || within(words(c.name), words(token.name)));
+  return found.length === 1 ? found[0] : undefined;
+}
+
+function tokenPortrait(token) {
+  return portraitCache[heroOfToken(token)?.char_id] || npcPortraitCache[token.token_id];
+}
+
 // The health of anyone in a fight, by their token or turn order id. Heroes, bosses and vehicles keep their own record.
 // Null when it isn't being tracked.
 function healthOf(id) {
   const token = (currentState?.active_grid?.tokens || []).find(t => t.token_id === id);
   const turn = currentState?.combat?.active ? (currentState.combat.combatants || []).find(c => c.id === id) : null;
-  const own = findChar(id) || (currentState?.bosses || []).find(b => b.boss_id === id) || findVehicle(id);
+  const own = findChar(id) || heroOfToken(token) || (currentState?.bosses || []).find(b => b.boss_id === id) || findVehicle(id);
   const hp = own?.hp ?? token?.hp ?? turn?.hp;
   if (hp == null) return null;
   const max = Math.max(1, hp, own?.max_hp || turn?.max_hp || token?.max_hp || 0);
@@ -2758,7 +2774,7 @@ function renderBattleGrid(grid) {
         ? `<div class="tile-tokens">` + tks.map(tk => {
             const kindCls = tk.kind === "enemy" ? "kind-enemy" : tk.kind === "player" ? "kind-player" : "kind-npc";
             const multiCls = tks.length > 1 ? "multi" : "";
-            const portrait = portraitCache[tk.token_id] || npcPortraitCache[tk.token_id];
+            const portrait = tokenPortrait(tk);
             const initials = escapeHtml((tk.name || "?").slice(0, 2).toUpperCase());
             const health = healthOf(tk.token_id);
             const bar = health ? `<div class="token-hp">${healthBarHtml(health)}<span>${health.hp}${multiCls ? "" : `/${health.max}`}</span></div>` : "";
@@ -3182,7 +3198,8 @@ function renderTileInspector(coord) {
 
 // A hero's HP lives on their sheet, so it changes there
 async function nudgeToken(tokenId, amount) {
-  if (findChar(tokenId)) await nudgeChar(tokenId, { hp_delta: amount });
+  const hero = heroOfToken((currentState?.active_grid?.tokens || []).find(t => t.token_id === tokenId));
+  if (hero) await nudgeChar(hero.char_id, { hp_delta: amount });
   else await patchGridToken(tokenId, { hp_delta: amount });
 }
 
@@ -6030,9 +6047,12 @@ function showMissingCampaign() {
 
 // Same rule as the server: capitals, extra spaces and curly apostrophes don't matter
 // Few keyboards have an Ä, so accents are left out of it, as the server does
+function plainName(s) {
+  return String(s || "").normalize("NFKD").replace(/\p{M}/gu, "").replace(/[‘’]/g, "'").trim().replace(/\s+/g, " ").toLowerCase();
+}
+
 function sameName(a, b) {
-  const plain = s => String(s || "").normalize("NFKD").replace(/\p{M}/gu, "").replace(/[‘’]/g, "'").trim().replace(/\s+/g, " ").toLowerCase();
-  return plain(a) !== "" && plain(a) === plain(b);
+  return plainName(a) !== "" && plainName(a) === plainName(b);
 }
 
 function confirmFieldHtml(name, buttonText, action) {
@@ -7963,7 +7983,7 @@ function bigGridSvg(grid, showHealth = true) {
     const nth = together[tk.coord] = (together[tk.coord] || 0) + 1;
     const x = p.x + cell / 2 + (nth - 1) * 9;
     const y = p.y + cell / 2 - 4 + (nth - 1) * 5;
-    const portrait = portraitCache[tk.token_id] || npcPortraitCache[tk.token_id];
+    const portrait = tokenPortrait(tk);
     const colour = tk.kind === "enemy" ? "#cf3d4e" : tk.kind === "player" ? "#34b378" : "#dfb052";
     const health = showHealth ? healthOf(tk.token_id) : null;
     const clip = `tk${_nameNumber(tk.token_id)}`;

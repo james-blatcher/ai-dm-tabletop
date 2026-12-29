@@ -4460,7 +4460,7 @@ let seenConcentrationChecks = new Set();
 function openTablePopup(title, popup, bodyHtml) {
   tablePopup = popup;
   document.getElementById("tablePopup").classList.remove("wide");
-  document.getElementById("tablePopup").classList.toggle("defeat", popup.kind === "defeat");
+  document.getElementById("tablePopup").classList.toggle("defeat", ["defeat", "return"].includes(popup.kind));
   document.getElementById("tablePopupTitle").textContent = title;
   const body = document.getElementById("tablePopupBody");
   body.innerHTML = bodyHtml;
@@ -6036,6 +6036,7 @@ function renderManageCampaign() {
   document.getElementById("manageCampArchived").style.display = camp.archived ? "" : "none";
   document.getElementById("btnArchiveCamp").textContent = camp.archived ? "↩ Restore" : "🗄 Archive";
   document.getElementById("btnResetCamp").style.display = camp.archived ? "none" : "";
+  document.getElementById("btnReturnToStart").style.display = camp.archived ? "none" : "";
   document.getElementById("btnFightDifficulty").style.display = camp.archived ? "none" : "";
 }
 

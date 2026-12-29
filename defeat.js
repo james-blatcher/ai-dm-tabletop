@@ -3,7 +3,7 @@
 
    The party is defeated once every hero is at 0 HP. The pop-up opens once for each defeat on each device, and a red bar
    above the message box stays until someone is up again. Only an admin can take everyone back. The server saves the start
-   of each session and does the work (`/session/return`). app.js calls maybeShowDefeat and renderDefeatBar.
+   of each session and does the work (`/session/return`). Settings has the same choice at any time. app.js calls maybeShowDefeat and renderDefeatBar.
    ========================================================================== */
 
 function partyDefeated() {
@@ -47,8 +47,10 @@ function defeatTime({ source, made_at: at }) {
 
 async function openReturnToStart() {
   const camp = openCampaign();
-  const popup = { kind: "defeat" };
-  const title = "💀 Return to start of session";
+  if (!camp) return;
+  closeSettings();
+  const popup = { kind: "return" };
+  const title = "↩ Return to start of session";
   openTablePopup(title, popup, `<div class="popup-note">Looking for the start of this session...</div>`);
   let found;
   try {

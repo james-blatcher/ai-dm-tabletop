@@ -440,7 +440,7 @@ async function extractTry(job, work) {
       return answer;
     } catch (e) {
       const aiReason = /\(Reason: (\w+)/.exec(e.message)?.[1];
-      if (e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429 && !aiReason) throw e;
+      if (e.status >= 400 && e.status < 500 && ![402, 408, 429].includes(e.status) && !aiReason) throw e;
       if (!e.status && !(await serverAnswers())) {
         for (let wait = 5; !(await serverAnswers()); wait = Math.min(60, wait * 2)) {
           extractWaiting("The connection to the server is lost. It carries on by itself when it's back.");
@@ -450,7 +450,7 @@ async function extractTry(job, work) {
         busySince = go = 0; // a lost connection doesn't use up any tries
         continue;
       }
-      const busy = e.status === 429 || e.status >= 500 || /ServerError|ClientError|Timeout|Connect|Protocol|ReadError/.test(aiReason || "");
+      const busy = e.status === 402 || e.status === 429 || e.status >= 500 || /ServerError|ClientError|Timeout|Connect|Protocol|ReadError/.test(aiReason || "");
       if (!busy) {
         if (go >= 3) throw e;
         await extractPause(job, go * 2000);
@@ -463,7 +463,7 @@ async function extractTry(job, work) {
         // Three in a row means it isn't about one page, so the book waits for the second round
         throw Object.assign(e, { giveUp: job.busyInARow >= 3 });
       }
-      extractWaiting("The AI or Google Drive is busy. Trying again shortly.");
+      extractWaiting(e.status === 402 ? "The Google AI credit has run out. Top it up and this carries on by itself." : "The AI or Google Drive is busy. Trying again shortly.");
       await extractPause(job, Math.min(120, 5 * 2 ** (go - 1)) * 1000);
     }
   }

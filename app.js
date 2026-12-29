@@ -124,12 +124,27 @@ function viewerQuery() {
   return `?viewer=${encodeURIComponent(getActiveSpeaker())}`;
 }
 
+// What the server says when Google's AI credit has run out. It must match OUT_OF_CREDIT in the backend's credit_engine.py.
+const OUT_OF_CREDIT = "The DM is out of credit.";
+
 function showToast(msg, ms = 3200) {
   const el = document.getElementById("toast");
-  el.textContent = msg;
+  const noCredit = String(msg).includes(OUT_OF_CREDIT);
+  el.classList.toggle("no-credit", noCredit);
+  if (noCredit) {
+    // Whatever was being done, this is all they need to know. It stays long enough to tap.
+    ms = 60000;
+    el.innerHTML = `<strong>🪙 ${OUT_OF_CREDIT}</strong>
+      <div>${isPlayer() ? "Ask whoever runs this game to top it up, then try again." : "Top up the Google AI credit, then try again."}</div>
+      <div class="toast-buttons">${isPlayer() ? "" : `<a href="https://aistudio.google.com/billing" target="_blank" rel="noopener">Top up</a>`}<button class="sm" onclick="hideToast()">Close</button></div>`;
+  } else el.textContent = msg;
   el.style.display = "block";
   clearTimeout(el._timer);
-  el._timer = setTimeout(() => { el.style.display = "none"; }, ms);
+  el._timer = setTimeout(hideToast, ms);
+}
+
+function hideToast() {
+  document.getElementById("toast").style.display = "none";
 }
 
 function escapeHtml(str) {

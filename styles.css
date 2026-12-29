@@ -1607,6 +1607,12 @@ details.tool-log ul { margin: 6px 0 2px 16px; }
 
 /* Longer messages, such as a rest summary: use the full width and never block a tap */
 #toast { width: max-content; border-radius: 18px; pointer-events: none; }
+/* Out of AI credit: this one has buttons */
+#toast.no-credit { pointer-events: auto; padding: 14px 18px; max-width: min(92vw, 380px); font-size: 0.9rem; }
+#toast.no-credit strong { display: block; color: var(--gold); font-size: 1rem; margin-bottom: 4px; }
+.toast-buttons { display: flex; justify-content: center; align-items: center; gap: 10px; margin-top: 12px; }
+.toast-buttons a, .toast-buttons button { min-height: 40px; padding: 0 18px; border-radius: 10px; }
+.toast-buttons a { display: flex; align-items: center; background: var(--gold); color: #17120a; font-weight: 700; text-decoration: none; }
 
 /* Stage 15: Archived campaigns, housekeeping & the chronicle */
 .archived-banner { display: none; align-items: center; justify-content: space-between; gap: 10px; font-size: 0.86rem; padding: 4px 2px; }

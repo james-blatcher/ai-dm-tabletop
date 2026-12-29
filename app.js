@@ -1074,6 +1074,12 @@ function applyState(state) {
     document.getElementById("chatFeed").innerHTML =
       `<div class="empty">This campaign was reset. Tap <strong>Start / Recap</strong> to begin again.</div>`;
   }
+  // An admin took the party back to the start of the session
+  if (currentState && (currentState.campaign?.returned_at || "") !== (camp.returned_at || "")) {
+    clearCampaignCaches();
+    document.getElementById("chatFeed").innerHTML =
+      `<div class="empty">You're back at the start of the session. Tap <strong>Start / Recap</strong> to begin again.</div>`;
+  }
   currentState = state;
   document.body.classList.toggle("archived", Boolean(camp.archived));
   document.getElementById("campTitle").textContent = camp.name || config.campaignId;
@@ -4437,6 +4443,7 @@ let seenConcentrationChecks = new Set();
 function openTablePopup(title, popup, bodyHtml) {
   tablePopup = popup;
   document.getElementById("tablePopup").classList.remove("wide");
+  document.getElementById("tablePopup").classList.toggle("defeat", popup.kind === "defeat");
   document.getElementById("tablePopupTitle").textContent = title;
   const body = document.getElementById("tablePopupBody");
   body.innerHTML = bodyHtml;
@@ -4503,6 +4510,7 @@ async function runTableAction(work) {
 
 // Called after every sync. Forms are left alone so nobody loses what they're typing.
 function refreshStage14(state) {
+  renderDefeatBar();
   renderOpenOffers(state.offers || []);
   document.querySelectorAll("#chatFeed .inline-offer-card").forEach(fillOfferCard);
   if (tablePopup?.kind === "offer") renderOfferPopup();
@@ -4856,6 +4864,7 @@ let rollsOnTheirWay = ""; // "public" or "whisper" while a message is with the D
 function askForRolls() {
   maybeAskConcentrationSave();
   if (tvMode || tablePopup || tourHolds() || currentState?.campaign?.archived) return;
+  if (maybeShowDefeat()) return;
   const next = myRolls().find(r => !laterRolls.has(r.roll_id));
   if (next) openRoll(next.roll_id);
 }

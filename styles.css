@@ -1552,6 +1552,15 @@ details.tool-log ul { margin: 6px 0 2px 16px; }
 .roll-bar:empty { display: none; }
 .roll-bar button { min-height: 40px; white-space: normal; text-align: left; }
 .archived .roll-bar { display: none; }
+/* The whole party is down. See defeat.js */
+.defeat-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--crimson); background: #3a141b; color: #ffd9de; font-size: 0.86rem; flex-shrink: 0; }
+.defeat-bar:empty { display: none; }
+.defeat-bar button { min-height: 40px; flex-shrink: 0; }
+.defeat-ask { font-size: 1.05rem; text-align: center; padding: 6px 0; }
+#tablePopup.defeat .table-popup { background: #2a0d13; border-color: var(--crimson); box-shadow: 0 0 40px rgba(207, 61, 78, 0.45); }
+#tablePopup.defeat .table-popup-head { background: #4a1620; border-color: var(--crimson); }
+#tablePopup.defeat .table-popup-head h2 { color: #ffd9de; }
+#tablePopup.defeat .popup-note, #tablePopup.defeat label { color: #e0b4bb; }
 /* Stage 20: the Helper's "Your turn" strip */
 .helper-bar { display: flex; flex-direction: column; gap: 6px; padding: 8px 12px; border-top: 1px solid var(--border); background: var(--surface); font-size: 0.82rem; flex-shrink: 0; }
 .helper-bar:empty { display: none; }

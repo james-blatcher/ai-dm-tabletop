@@ -28,6 +28,7 @@ Never open or repeat any file there that holds a password or key.
 - `party.js` is the heroes the AI plays: the switch, "How they fight", and the bar above the message box for taking one over and handing them back. It loads before `account.js`.
 - `heroes.js` is bringing heroes from other campaigns in at level 1, from the new campaign form and Add Character. It loads before `account.js`.
 - `backup.js` is backing up a campaign to Google Drive, starting a new one from a backup, and keeping the PDF a hero was imported from. It loads before `account.js`.
+- `defeat.js` is the red pop-up and bar when every hero is at 0 HP, and going back to the start of the session. It loads before `account.js`.
 - `account.js` is signing in with Google, joining by invite, picking a hero, and the admin's People and invites page. It loads last.
 - `narrator.js` is the AI narrator and NPC voices: fetching each part's sound, playing it, and its settings. It loads straight after `app.js`.
 - `sounds/` holds the sound effects. `CREDITS.md` there says where each came from.
@@ -40,8 +41,8 @@ Never open or repeat any file there that holds a password or key.
 - **This repository is public.** Never add PINs, keys, passwords, email addresses, Drive links or ids, or personal details.
 - The server decides what each person may do. Here, give anything only admins can use the class `admin-only`, and check `canPlay(charId)` before offering a button that changes a hero. Use `connected()` and `authHeaders()`, never the PIN directly.
 - Signing in must work when an iPhone's Home Screen app and Safari don't share storage. That's why the page Google returns to can show a code to type into the app. Don't use a Google pop-up.
-- When `styles.css`, `app.js`, `extractor.js`, `helper.js`, `tour.js`, `practice.js`, `party.js`, `backup.js`, `heroes.js`, `narrator.js` or `account.js` changes, raise its `?v=` number in `index.html`. Never rename the files.
-- Before committing, run `node --check` on `app.js`, `extractor.js`, `helper.js`, `tour.js`, `practice.js`, `party.js`, `backup.js`, `heroes.js`, `narrator.js` and `account.js`, and check the file wasn't cut short. A truncated upload has broken the live site before.
+- When `styles.css`, `app.js`, `extractor.js`, `helper.js`, `tour.js`, `practice.js`, `party.js`, `backup.js`, `heroes.js`, `narrator.js`, `defeat.js` or `account.js` changes, raise its `?v=` number in `index.html`. Never rename the files.
+- Before committing, run `node --check` on `app.js`, `extractor.js`, `helper.js`, `tour.js`, `practice.js`, `party.js`, `backup.js`, `heroes.js`, `narrator.js`, `defeat.js` and `account.js`, and check the file wasn't cut short. A truncated upload has broken the live site before.
 - Every pop-up must respect iPhone safe areas. Check phone and desktop widths.
 - New pop-ups should use the shared one: `openTablePopup(title, details, html)`. Its Close button stays in view, and sync never wipes a form in it.
 - Anything that deletes or resets asks for the name to be typed (`confirmFieldHtml`), and says what is kept.

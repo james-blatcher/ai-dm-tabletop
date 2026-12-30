@@ -17,8 +17,9 @@ const isPlayer = () => account.role === "player";
 const inHomeScreenApp = () => navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
 const isIphone = () => /iPhone|iPad|iPod/.test(navigator.userAgent);
 
-// Whether this person can speak for a hero. Admins can play anyone.
+// Whether this person can speak for a hero. Admins can play anyone, and the TV no one.
 function canPlay(charId) {
+  if (tvMode) return false;
   return !isPlayer() || account.mine.some(h => h.char_id === charId);
 }
 

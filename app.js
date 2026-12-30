@@ -1757,7 +1757,7 @@ function renderNpcDossier(n) {
     ? (n.known_facts || []).map((f, idx) => `
         <div class="fact-row">
           <span>• ${escapeHtml(f)}</span>
-          <button class="xs" onclick="removeNpcFact('${escapeHtml(id)}', ${idx})" title="Remove">✕</button>
+          <button class="xs sheet-actions" onclick="removeNpcFact('${escapeHtml(id)}', ${idx})" title="Remove">✕</button>
         </div>
       `).join("")
     : `<div class="meta-line">No clues recorded yet.</div>`;
@@ -1766,11 +1766,12 @@ function renderNpcDossier(n) {
     ? `<div class="row-wrap">` + (n.associated_quests || []).map((q, idx) => `
         <span class="badge gold" style="display:inline-flex; align-items:center; gap:5px;">
           📜 ${escapeHtml(q)}
-          <span style="cursor:pointer; opacity:0.8;" onclick="removeNpcQuest('${escapeHtml(id)}', ${idx})" title="Unlink">✕</span>
+          <span class="sheet-actions" style="cursor:pointer; opacity:0.8;" onclick="removeNpcQuest('${escapeHtml(id)}', ${idx})" title="Unlink">✕</span>
         </span>
       `).join("") + `</div>`
     : `<div class="meta-line">No quests linked yet.</div>`;
 
+  document.getElementById("npcModalContent").classList.toggle("read-only", tvMode);
   document.getElementById("npcModalContent").innerHTML = `
     <div class="sheet-hero">
       <div class="sheet-portrait ${painting ? "shimmer-box" : ""}">
@@ -1790,10 +1791,10 @@ function renderNpcDossier(n) {
           <span class="badge ${dispCls}">${escapeHtml(n.friendliness_label || "Neutral")}</span>
           <span class="badge">${escapeHtml(n.status || "Alive")}</span>
           ${privateBadge(n.is_private || n.has_secrets, n.is_private ? "Only you know them" : "You know more than the others")}
-          <button class="xs" onclick="promptNpcStatus('${escapeHtml(id)}')">Edit Status</button>
+          <button class="xs sheet-actions" onclick="promptNpcStatus('${escapeHtml(id)}')">Edit Status</button>
         </div>
         <div class="row-wrap" style="margin-top:8px;">
-          <button class="sm gold" onclick="paintNpcPortrait('${escapeHtml(id)}', ${Boolean(img)})">${img ? "🎨 Repaint Portrait" : "🎨 Paint Portrait"}</button>
+          <button class="sm gold sheet-actions" onclick="paintNpcPortrait('${escapeHtml(id)}', ${Boolean(img)})">${img ? "🎨 Repaint Portrait" : "🎨 Paint Portrait"}</button>
           ${img ? `<button class="sm" onclick="openLightbox(npcPortraitCache['${escapeHtml(id)}'], document.querySelector('#npcModalContent h2').textContent)">🔍 Fullscreen</button>` : ""}
         </div>
       </div>
@@ -1802,7 +1803,7 @@ function renderNpcDossier(n) {
     <div class="sheet-section">
       <div class="row-wrap between">
         <h4 style="border:none; padding:0;">Friendliness: ${escapeHtml(n.friendliness_label || "Neutral")} (${score >= 0 ? "+" : ""}${score})</h4>
-        <div class="row-wrap">
+        <div class="row-wrap sheet-actions">
           <button class="xs" onclick="nudgeNpcFriendliness('${escapeHtml(id)}', -1)" ${score <= -2 ? "disabled" : ""}>− More Hostile</button>
           <button class="xs emerald" onclick="nudgeNpcFriendliness('${escapeHtml(id)}', 1)" ${score >= 3 ? "disabled" : ""}>+ More Friendly</button>
         </div>
@@ -1813,7 +1814,7 @@ function renderNpcDossier(n) {
       </div>
     </div>
 
-    ${npcVoiceHtml(n)}
+    ${tvMode ? "" : npcVoiceHtml(n)}
 
     <div class="sheet-section">
       <h4>Short Description</h4>
@@ -1823,7 +1824,7 @@ function renderNpcDossier(n) {
     <div class="sheet-section">
       <div class="row-wrap between">
         <h4 style="border:none; padding:0;">What We Know So Far</h4>
-        <button class="xs gold" onclick="promptNpcAddFact('${escapeHtml(id)}')">+ Add Fact</button>
+        <button class="xs gold sheet-actions" onclick="promptNpcAddFact('${escapeHtml(id)}')">+ Add Fact</button>
       </div>
       ${factsHtml}
     </div>
@@ -1831,7 +1832,7 @@ function renderNpcDossier(n) {
     <div class="sheet-section">
       <div class="row-wrap between">
         <h4 style="border:none; padding:0;">Associated Quests</h4>
-        <button class="xs gold" onclick="promptNpcAddQuest('${escapeHtml(id)}')">+ Link Quest</button>
+        <button class="xs gold sheet-actions" onclick="promptNpcAddQuest('${escapeHtml(id)}')">+ Link Quest</button>
       </div>
       ${questsHtml}
     </div>
@@ -4739,7 +4740,7 @@ async function openCondition(name, charId) {
     : `<div class="popup-note">This isn't one of the standard conditions, so ask the DM what it does.</div>`;
   openTablePopup(name, { kind: "condition" }, `
     ${text}
-    ${c ? `<button class="${active ? "" : "primary"}" data-cond="${escapeHtml(name)}" data-char="${escapeHtml(charId)}" onclick="setCondition(this.dataset.char, this.dataset.cond, ${!active})">${active ? "Remove from" : "Add to"} ${escapeHtml(charLabel(c))}</button>` : ""}
+    ${c && !tvMode ? `<button class="${active ? "" : "primary"}" data-cond="${escapeHtml(name)}" data-char="${escapeHtml(charId)}" onclick="setCondition(this.dataset.char, this.dataset.cond, ${!active})">${active ? "Remove from" : "Add to"} ${escapeHtml(charLabel(c))}</button>` : ""}
     <div class="popup-small">${escapeHtml(conditionRules.attribution)}</div>
   `);
 }
@@ -4769,6 +4770,7 @@ function findConcentrationCheck(charId, checkId) {
 }
 
 function concentrationBadges(c) {
+  if (tvMode) return c.concentration ? `<span class="badge conc">🧠 ${escapeHtml(c.concentration.spell)}</span>` : "";
   const id = escapeHtml(c.char_id);
   const spell = c.concentration
     ? `<button class="badge conc tap" data-char="${id}" onclick="event.stopPropagation(); openConcentration(this.dataset.char)">🧠 ${escapeHtml(c.concentration.spell)}</button>` : "";
@@ -7084,6 +7086,7 @@ function clearStage18() {
   updateAmbienceUi();
   tvShown = "";
   tvJump = null;
+  if (tvMode) closeTvDetails();
 }
 
 /* ---- NPC voices ---- */
@@ -7773,7 +7776,7 @@ function startTv() {
   keepTvAwake();
   document.addEventListener("visibilitychange", keepTvAwake);
   document.addEventListener("keydown", e => {
-    if (document.querySelector(".modal-backdrop.open")) return;
+    if (document.querySelector(".modal-backdrop.open")) return tvDetailsKey(e);
     if (e.key === "Escape") leaveTv();
     else if (!e.ctrlKey && !e.metaKey && !e.altKey && "+=-0".includes(e.key)) zoomTv({ "-": 1 / 1.4, 0: 0 }[e.key] ?? 1.4);
     else scrollTvWords(e);
@@ -7784,10 +7787,9 @@ function startTv() {
   if (window.ResizeObserver) new ResizeObserver(() => { markTvMore(); keepTvTurnInView(); }).observe(words);
 }
 
-/* The arrow keys, Page Up and Down, Home and End move the DM's words. */
-function scrollTvWords(e) {
+/* The arrow keys, Page Up and Down, Home and End move the DM's words, or the sheet that's open over them. */
+function scrollTvWords(e, words = document.getElementById("tvWords")) {
   if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.("input, textarea, select")) return;
-  const words = document.getElementById("tvWords");
   const page = words.clientHeight * 0.85;
   const by = { ArrowDown: 80, ArrowUp: -80, PageDown: page, PageUp: -page, Home: -words.scrollHeight, End: words.scrollHeight }[e.key];
   if (!by) return;
@@ -7846,6 +7848,41 @@ function renderTvJumps(state, showing) {
   if (bar.dataset.html === html) return; // so a sync can't take a button away mid-tap
   bar.innerHTML = html;
   bar.dataset.html = html;
+}
+
+/* ---- Looking closer at a hero or an NPC ----
+   These are the app's own sheet and dossier, with nothing to change on them. Like a jump, they give way when there's something new. */
+
+let tvSeen = ""; // the TV's stamp when it was last drawn
+
+function openTvDetails(card) {
+  if (card.dataset.hero) openCharacterSheet(card.dataset.hero);
+  else openNpcDossier(card.dataset.npc);
+}
+
+function openTvPortrait(event, button) {
+  event.stopPropagation(); // or its card would open too
+  openLightboxFromImg(button.querySelector("img"));
+}
+
+function closeTvDetails() {
+  closeLightbox();
+  if (["about", "condition"].includes(tablePopup?.kind)) closeTablePopup();
+  closeCharacterSheet();
+  closeNpcDossier();
+}
+
+function tvDetailsKey(e) {
+  const open = id => document.getElementById(id).classList.contains("open");
+  if (e.key === "Escape") {
+    if (open("lightboxModal")) closeLightbox();
+    else if (open("tablePopup")) dismissTablePopup();
+    else if (open("npcModal")) closeNpcDossier();
+    else if (open("sheetModal")) closeCharacterSheet();
+  } else if (!open("lightboxModal") && !open("tablePopup")) {
+    if (open("npcModal")) scrollTvWords(e, document.getElementById("npcModalContent"));
+    else if (open("sheetModal")) scrollTvWords(e, document.getElementById("sheetContent"));
+  }
 }
 
 /* ---- Zooming the TV's picture ---- */
@@ -7912,13 +7949,16 @@ function setupTvZoom(words) {
   const stage = document.getElementById("tvStage");
   const main = document.querySelector("#tvScreen main");
   const spot = e => { const box = stage.getBoundingClientRect(); return [e.clientX - box.left, e.clientY - box.top]; };
-  // Over a picture the wheel zooms. Over a list of NPCs it scrolls the list, and over anything else the DM's words.
+  // Over a picture the wheel zooms. Over the heroes or NPCs it scrolls the list, and over anything else the DM's words.
   main.addEventListener("wheel", e => {
     const by = e.deltaMode ? e.deltaY * 30 : e.deltaY;
     if (tvPicture()) {
       e.preventDefault();
       zoomTv(Math.exp(-Math.max(-150, Math.min(150, by)) * (e.ctrlKey ? 0.01 : 0.002)), ...spot(e)); // a trackpad's pinch arrives with ctrlKey
-    } else if (!e.ctrlKey && !e.target.closest(".tv-npcs")) words.scrollTop += by;
+    } else if (!e.ctrlKey) {
+      const list = e.target.closest(".tv-npcs");
+      if (!list || list.scrollHeight <= list.clientHeight) words.scrollTop += by; // a list that all fits has nothing to scroll
+    }
   }, { passive: false });
   const held = new Map(); // fingers, or the mouse, on the picture
   const spread = () => { const [a, b] = [...held.values()]; return { px: (a[0] + b[0]) / 2, py: (a[1] + b[1]) / 2, far: Math.hypot(a[0] - b[0], a[1] - b[1]) }; };
@@ -7948,15 +7988,35 @@ function setupTvZoom(words) {
   if (window.ResizeObserver) new ResizeObserver(applyTvZoom).observe(stage);
 }
 
+// One card on the TV. Its portrait opens large, and the rest of it opens the details.
+function tvCard(attrs, name, img, details) {
+  const face = img
+    ? `<button class="tv-npc-face" onclick="openTvPortrait(event, this)" aria-label="${escapeHtml(name)}'s portrait"><img src="${img}" alt="" data-title="${escapeHtml(name)}" /></button>`
+    : `<div class="tv-npc-face">${escapeHtml((name || "?").slice(0, 2).toUpperCase())}</div>`;
+  return `<div class="tv-npc" ${attrs} onclick="openTvDetails(this)">${face}<div><button class="tv-name">${escapeHtml(name)}</button>${details}</div></div>`;
+}
+
 function tvNpcsHtml(npcs) {
   return `<div class="tv-npcs">${npcs.map(n => {
-    const img = npcPortraitCache[n.npc_id || n.entity_id];
+    const id = n.npc_id || n.entity_id;
     const [quests, clues] = [(n.associated_quests || []).length, (n.known_facts || []).length];
-    return `<div class="tv-npc"><div class="tv-npc-face">${img ? `<img src="${img}" alt="" />` : escapeHtml((n.name || "?").slice(0, 2).toUpperCase())}</div>
-      <div><strong>${escapeHtml(n.name)}</strong><div class="meta-line">${escapeHtml([n.role, n.location].filter(Boolean).join(" • "))}</div>
+    return tvCard(`data-npc="${escapeHtml(id)}"`, n.name, npcPortraitCache[id], `<div class="meta-line">${escapeHtml([n.role, n.location].filter(Boolean).join(" • "))}</div>
         <div class="row-wrap"><span class="badge ${friendlinessBadgeClass(n.friendliness_score)}">${escapeHtml(n.friendliness_label || "Neutral")}</span><span class="badge">${escapeHtml(n.status || "Alive")}</span>
           ${quests ? `<span class="badge gold">📜 ${quests} Quest${quests > 1 ? "s" : ""}</span>` : ""}${clues ? `<span class="badge">📝 ${clues} Clue${clues > 1 ? "s" : ""}</span>` : ""}</div>
-        ${n.short_description ? `<p>${escapeHtml(n.short_description)}</p>` : ""}</div></div>`;
+        ${n.short_description ? `<p>${escapeHtml(n.short_description)}</p>` : ""}`);
+  }).join("")}</div>`;
+}
+
+function tvHeroesHtml(chars) {
+  return `<div class="tv-npcs tv-heroes">${chars.map(c => {
+    const pct = Math.max(0, Math.min(100, Math.round((c.hp / Math.max(1, c.max_hp)) * 100)));
+    const slots = Object.entries(c.spell_slots || {}).sort(([a], [b]) => Number(a) - Number(b))
+      .map(([lvl, s]) => `<span class="badge">L${Number(lvl)}: ${Number(s.current)}/${Number(s.max)}</span>`).join("");
+    const how = [concentrationBadges(c), condBadges(c), c.hp <= 0 ? `<span class="badge cond">${escapeHtml(deathText(c))}</span>` : "", c.ai_played ? controlBadge(c) : ""].filter(Boolean).join("");
+    return tvCard(`data-hero="${escapeHtml(c.char_id)}"`, c.name, portraitCache[c.char_id], `<div class="meta-line">${escapeHtml([`Level ${c.level || 1}`, c.race, c.char_class, c.subclass].filter(Boolean).join(" • "))}</div>
+        <div class="row-wrap tv-numbers"><span><strong>HP</strong> ${c.hp}/${c.max_hp}</span>${c.temp_hp ? `<span class="badge gold">+${c.temp_hp} temp</span>` : ""}<span><strong>AC</strong> ${c.ac || 10}</span><span><strong>Gold</strong> ${c.gold || 0}</span></div>
+        <div class="hp-bar-wrap"><div class="hp-bar-fill ${pct <= 25 ? "low" : pct <= 55 ? "mid" : ""}" style="width:${pct}%"></div></div>
+        ${slots ? `<div class="row-wrap">${slots}</div>` : ""}${how ? `<div class="row-wrap">${how}</div>` : ""}`);
   }).join("")}</div>`;
 }
 
@@ -8055,7 +8115,10 @@ function keepTvTurnInView() {
 }
 
 function renderTvStage(state) {
-  if (tvJump && tvJump.stamp !== tvStamp(state)) tvJump = null; // something new, so it takes over again
+  const stamp = tvStamp(state);
+  if (tvJump && tvJump.stamp !== stamp) tvJump = null; // something new, so it takes over again
+  if (tvSeen !== stamp) closeTvDetails();
+  tvSeen = stamp;
   const choice = tvJump || tvChoice(state);
   renderTvJumps(state, choice.view);
   const stage = document.getElementById("tvStage");
@@ -8112,9 +8175,9 @@ function renderTvStage(state) {
     const html = tvNpcsHtml(state.npcs || []);
     return state.npcs?.length ? show(`npcs:${html}`, html) : waiting("No one worth remembering yet");
   }
-  const faces = (state.characters || []).map(c => `<div class="tv-face">${portraitCache[c.char_id] ? `<img src="${portraitCache[c.char_id]}" alt="" />` : `<span>${escapeHtml(c.name.slice(0, 2).toUpperCase())}</span>`}
-    <strong>${escapeHtml(c.name)}</strong><div>${escapeHtml(`Level ${c.level} ${c.char_class}`)}</div></div>`).join("");
-  show(`party:${faces}`, `<div class="tv-faces">${faces || `<div class="tv-wait">Waiting for heroes</div>`}</div>`);
+  if (!state.characters?.length) return waiting("Waiting for heroes");
+  const html = tvHeroesHtml(state.characters);
+  show(`party:${html}`, html);
 }
 
 async function loadTvMap(scale, fileId) {

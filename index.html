@@ -540,7 +540,6 @@
         <button type="button" class="sm admin-only" onclick="openExtractor()">📥 Book Extractor</button>
         <button type="button" class="sm" onclick="openTvRemote()">📺 TV Screen</button>
         <button type="button" class="sm admin-only" onclick="openTableModels()">🏰 Real-World Models</button>
-        <button type="button" class="sm admin-only" id="btnFightDifficulty" onclick="openFightDifficulty()">⚔ Fight Difficulty</button>
         <button type="button" class="sm admin-only" id="btnArchiveCamp" onclick="openArchiveCampaign()"></button>
         <button type="button" class="sm danger admin-only" id="btnReturnToStart" onclick="openReturnToStart()">↩ Return to start of session</button>
         <button type="button" class="sm danger admin-only" id="btnResetCamp" onclick="openResetCampaign()">♻ Reset</button>
@@ -568,13 +567,10 @@
       </div>
     </div>
 
-    <!-- TABLETOP OPTIONS, CO-OP SYNC, ART & DM READ-ALOUD -->
-    <div class="settings-section">
-      <h3>Co-Op Sync, Visual Art &amp; DM Read-Aloud</h3>
-      <label class="toggle-row">
-        <span><strong>Live Co-Op Sync</strong> (auto-updates every 3s for remote players)</span>
-        <input id="cfgCoopSync" type="checkbox" checked />
-      </label>
+    <!-- THE SAME ON EVERY DEVICE. SAVED WITH THE CAMPAIGN: SEE PARTY_SETTINGS IN app.js -->
+    <div class="settings-section not-practice" id="partySettings" style="display:none;">
+      <h3>For the Whole Party</h3>
+      <div class="popup-note" id="partySettingsNote"></div>
       <label class="toggle-row">
         <span><strong>Auto-Paint NPC Portraits</strong> (paints notable NPCs as you meet them)</span>
         <input id="cfgAutoPaintNpc" type="checkbox" checked />
@@ -588,18 +584,14 @@
         <input id="cfgAutoPaintPlaces" type="checkbox" checked />
       </label>
       <label class="toggle-row">
-        <span><strong>Auto-Read DM Replies Aloud</strong></span>
-        <input id="cfgAutoRead" type="checkbox" />
-      </label>
-      <label class="toggle-row">
         <span><strong>Give NPCs Their Own Voices</strong> (so each character sounds different)</span>
         <input id="cfgNpcVoices" type="checkbox" checked />
       </label>
-      <label class="toggle-row not-practice">
+      <label class="toggle-row">
         <span><strong>AI Narrator &amp; NPC Voices</strong> (natural voices that act each part and play the sound effects as they read. Needs the internet, and costs a little to use)</span>
         <input id="cfgAiVoices" type="checkbox" onchange="showNarratorSettings()" />
       </label>
-      <div class="field not-practice" id="narratorSettings" style="display:none;">
+      <div class="field" id="narratorSettings" style="display:none;">
         <label for="cfgNarrator">AI Narrator</label>
         <div class="row-wrap" style="flex-wrap:nowrap;">
           <select id="cfgNarrator" style="padding:8px; font-size:0.86rem; min-width:0; flex:1;"></select>
@@ -607,6 +599,22 @@
         </div>
         <span class="meta-line" style="white-space:normal;">No sound on iPhone? Check the silent switch. If the AI voices can't be reached, this device's own voice below reads instead.</span>
       </div>
+      <div class="row-wrap">
+        <button type="button" class="sm admin-only" id="btnFightDifficulty" onclick="openFightDifficulty()">⚔ Fight Difficulty</button>
+      </div>
+    </div>
+
+    <!-- THIS DEVICE'S OWN: SYNC AND READ-ALOUD -->
+    <div class="settings-section">
+      <h3>This Device Only</h3>
+      <label class="toggle-row">
+        <span><strong>Live Co-Op Sync</strong> (auto-updates every 3s for remote players)</span>
+        <input id="cfgCoopSync" type="checkbox" checked />
+      </label>
+      <label class="toggle-row">
+        <span><strong>Auto-Read DM Replies Aloud</strong></span>
+        <input id="cfgAutoRead" type="checkbox" />
+      </label>
       <div class="field">
         <label for="cfgVoice">This Device's Own Voice</label>
         <select id="cfgVoice" style="padding:8px; font-size:0.86rem;"></select>
@@ -633,7 +641,7 @@
 
     <div class="row-wrap" style="justify-content:flex-end; margin-top:4px;">
       <button type="button" onclick="closeSettings()">Cancel</button>
-      <button type="submit" class="primary">Save</button>
+      <button type="submit" class="primary" id="btnSaveSettings">Save</button>
     </div>
   </form>
 </div>
@@ -649,8 +657,8 @@
 <div id="gate" role="dialog" aria-modal="true" aria-label="Sign in"><div id="gateBody"></div></div>
 
 <div id="toast"></div>
-<script src="./app.js?v=31.4"></script>
-<script src="./narrator.js?v=29.0"></script>
+<script src="./app.js?v=31.5"></script>
+<script src="./narrator.js?v=31.5"></script>
 <script src="./extractor.js?v=31.1"></script>
 <script src="./helper.js?v=28.1"></script>
 <script src="./tour.js?v=28.1"></script>

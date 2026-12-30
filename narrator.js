@@ -1,6 +1,6 @@
 /* --------------------------------------------------------------------------
    Stage 24: the AI narrator. Reads a DM message with Google's voices, one for the narrator and one for each NPC, and plays the
-   sound effects as it reaches them. Off by default, and saved on each device. It plays only on the device that was tapped.
+   sound effects as it reaches them. Off by default, and the same for the whole party (PARTY_SETTINGS in app.js). It plays only on the device that was tapped.
 
    The server makes each part once and sends the sound as it's made. If anything goes wrong, the device's own voice reads
    the rest. It loads after app.js, and uses its openAudio.
@@ -261,6 +261,7 @@ async function loadNarrators() {
       || `<option value="">The usual narrator</option>`;
     sel.value = prefs.narrator;
     if (sel.selectedIndex < 0) sel.value = "";
+    if (partyShown) partyShown.narrator = sel.value; // so Save knows if it was changed
   };
   draw();
   if (narratorChoices || !connected()) return;

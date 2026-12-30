@@ -94,7 +94,14 @@ function loadPrefs() {
 }
 
 function savePrefs() {
-  if (tvMode) return restartSyncLoop(); // the TV's own choices aren't this device's usual ones
+  if (!tvMode) { // the TV's own choices aren't this device's usual ones
+    storePrefs();
+    refreshHelper();
+  }
+  restartSyncLoop();
+}
+
+function storePrefs() {
   localStorage.setItem("aidm_helper", String(prefs.helper));
   localStorage.setItem("aidm_autoread", String(prefs.autoReadDm));
   localStorage.setItem("aidm_autopaint_npc", String(prefs.autoPaintNpc));
@@ -106,8 +113,78 @@ function savePrefs() {
   localStorage.setItem("aidm_narrator", prefs.narrator);
   localStorage.setItem("aidm_voice", prefs.ttsVoiceName);
   localStorage.setItem("aidm_rate", String(prefs.ttsRate));
-  refreshHelper();
-  restartSyncLoop();
+}
+
+/* ---- What the whole party shares: painting and which voices read. Saved with the campaign, by admins only ---- */
+
+// The server's name for each: the one in prefs, its switch in Settings, and what it is until someone chooses
+const PARTY_SETTINGS = {
+  paint_npcs: ["autoPaintNpc", "cfgAutoPaintNpc", true],
+  paint_finds: ["autoPaintDiscoveries", "cfgAutoPaintVis", true],
+  paint_places: ["autoPaintPlaces", "cfgAutoPaintPlaces", true],
+  npc_voices: ["npcVoices", "cfgNpcVoices", true],
+  ai_voices: ["aiVoices", "cfgAiVoices", false],
+  narrator: ["narrator", "cfgNarrator", ""]
+};
+const handedOver = new Set(); // campaigns this device has given its old settings to
+let partyShown = null; // what Settings showed when it opened, so Save only sends what was changed
+
+// The TV never paints or reads, and the practice adventure does neither
+const sharesSettings = () => Boolean(currentState?.campaign) && !tvMode && !practising();
+
+// Every device keeps a copy, so an admin's next campaign starts out the same way
+function applyPartySettings() {
+  if (!sharesSettings()) return;
+  const camp = currentState.campaign;
+  const settings = camp.party_settings || handOverSettings();
+  Object.entries(PARTY_SETTINGS).forEach(([key, [pref, , usual]]) => { prefs[pref] = settings?.[key] ?? usual; });
+  if (camp.party_settings) storePrefs();
+  if (!partyShown && document.getElementById("settingsModal").classList.contains("open")) showPartySettings();
+}
+
+// These used to be saved on each device. If a campaign has none, the first admin's device to open it that had changed any passes them on.
+function handOverSettings() {
+  const campaignId = config.campaignId;
+  const mine = loadPrefs();
+  const all = Object.entries(PARTY_SETTINGS);
+  if (isPlayer() || handedOver.has(campaignId) || all.every(([, [pref, , usual]]) => mine[pref] === usual)) return null;
+  handedOver.add(campaignId);
+  const settings = Object.fromEntries(all.map(([key, [pref]]) => [key, mine[pref]]));
+  apiFetch(campaignPath(), "PATCH", { party_settings: settings, party_settings_first: true })
+    .then(() => pollCoopSync(true))
+    .catch(() => handedOver.delete(campaignId)); // the next sync tries again
+  return settings;
+}
+
+function showPartySettings() {
+  const section = document.getElementById("partySettings");
+  section.style.display = sharesSettings() ? "" : "none";
+  partyShown = null;
+  if (!sharesSettings()) return;
+  partyShown = {};
+  Object.entries(PARTY_SETTINGS).forEach(([key, [pref, id]]) => {
+    const input = document.getElementById(id);
+    input.disabled = isPlayer();
+    partyShown[key] = prefs[pref];
+    if (key !== "narrator") input.checked = prefs[pref]; // loadNarrators fills that one in
+  });
+  document.getElementById("partySettingsNote").textContent = isPlayer()
+    ? "The same for everyone in this campaign. An admin chooses these."
+    : "The same for everyone in this campaign, on every device.";
+  showNarratorSettings();
+}
+
+// What an admin changed in Settings since it opened, or null
+function changedPartySettings() {
+  if (!partyShown || isPlayer()) return null;
+  const changed = {};
+  Object.entries(PARTY_SETTINGS).forEach(([key, [, id]]) => {
+    const input = document.getElementById(id);
+    if (key === "narrator" && !(narratorChoices && document.getElementById("cfgAiVoices").checked)) return;
+    const now = key === "narrator" ? input.value : input.checked;
+    if (now !== partyShown[key]) changed[key] = now;
+  });
+  return Object.keys(changed).length ? changed : null;
 }
 
 function _speakerStorageKey() {
@@ -693,12 +770,7 @@ async function openSettings() {
   document.getElementById("cfgCoopSync").checked = prefs.liveCoopSync;
   document.getElementById("cfgHelper").checked = prefs.helper;
   document.getElementById("cfgAutoRead").checked = prefs.autoReadDm;
-  document.getElementById("cfgNpcVoices").checked = prefs.npcVoices;
-  document.getElementById("cfgAiVoices").checked = prefs.aiVoices;
-  showNarratorSettings();
-  document.getElementById("cfgAutoPaintNpc").checked = prefs.autoPaintNpc;
-  document.getElementById("cfgAutoPaintVis").checked = prefs.autoPaintDiscoveries;
-  document.getElementById("cfgAutoPaintPlaces").checked = prefs.autoPaintPlaces;
+  showPartySettings();
   document.getElementById("cfgRate").value = String(prefs.ttsRate);
   document.getElementById("cfgRateVal").textContent = `${prefs.ttsRate.toFixed(2)}×`;
   populateVoiceSelect();
@@ -839,6 +911,7 @@ function clearCampaignCaches() {
 
 function leaveOldCampaign() {
   currentState = null;
+  showPartySettings(); // Settings may still be open, showing the old campaign's
   forgetPractice();
   clearCampaignCaches();
   lastSyncVersion = 0;
@@ -863,6 +936,19 @@ async function switchCampaign(campaignId) {
 async function saveSettings(event) {
   if (event) event.preventDefault();
   const prevCamp = config.campaignId;
+  const partyChanges = changedPartySettings();
+  if (partyChanges) {
+    const btn = document.getElementById("btnSaveSettings");
+    btn.disabled = true;
+    try {
+      await apiFetch(campaignPath(), "PATCH", { party_settings: partyChanges }); // before another campaign opens
+    } catch (e) {
+      return showToast(`Nothing was saved: ${e.message}`, 5000);
+    } finally {
+      btn.disabled = false;
+    }
+    if (config.campaignId !== prevCamp) return;
+  }
   config = {
     ...config,
     apiUrl: document.getElementById("cfgUrl").value.trim().replace(/\/+$/, ""),
@@ -874,12 +960,6 @@ async function saveSettings(event) {
   prefs.liveCoopSync = document.getElementById("cfgCoopSync").checked;
   prefs.helper = document.getElementById("cfgHelper").checked;
   prefs.autoReadDm = document.getElementById("cfgAutoRead").checked;
-  prefs.npcVoices = document.getElementById("cfgNpcVoices").checked;
-  prefs.aiVoices = document.getElementById("cfgAiVoices").checked;
-  if (prefs.aiVoices && narratorChoices) prefs.narrator = document.getElementById("cfgNarrator").value;
-  prefs.autoPaintNpc = document.getElementById("cfgAutoPaintNpc").checked;
-  prefs.autoPaintDiscoveries = document.getElementById("cfgAutoPaintVis").checked;
-  prefs.autoPaintPlaces = document.getElementById("cfgAutoPaintPlaces").checked;
   prefs.ttsVoiceName = document.getElementById("cfgVoice").value;
   prefs.ttsRate = parseFloat(document.getElementById("cfgRate").value || "1.0");
   savePrefs();
@@ -1100,6 +1180,7 @@ function applyState(state) {
       `<div class="empty">You're back at the start of the session. Tap <strong>Start / Recap</strong> to begin again.</div>`;
   }
   currentState = state;
+  applyPartySettings();
   document.body.classList.toggle("archived", Boolean(camp.archived));
   document.getElementById("campTitle").textContent = camp.name || config.campaignId;
   document.getElementById("campMeta").textContent =

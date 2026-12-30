@@ -805,7 +805,7 @@ async function extractPicture(job, file) {
 // Google doubles the price on 01/01/2027. The figures are a guess until some have been made.
 const gridCostText = () => `The AI reads each map in small pieces and checks them, so this costs more than the rest: a guess is ${Date.now() < Date.UTC(2027, 0, 1) ? "10p to 80p for each map, and double that from 01/01/2027" : "20p to £1.60 for each map"}. Big dungeons cost the most.`;
 const dollars = n => n < 0.01 ? "less than 1 cent" : `about $${n.toFixed(2)}`;
-const GRID_STAGES = { read: "reading the map", check: "comparing it with the book", recheck: "checking what changed" };
+const GRID_STAGES = { read: "reading the map", furnish: "finding the furniture", check: "comparing it with the book", recheck: "checking what changed" };
 
 async function makeGrids(job) {
   extractStep(job, "Finding the maps", 0, 0);
@@ -853,6 +853,7 @@ function gridStateText(m) {
   if (m.state === "none") return "Not made yet";
   if (m.state === "making") return "Started, but not finished";
   if (m.state === "unsuitable") return "No floor plan with squares was found";
+  if (m.improvable) return "Ready, but made before furniture was added and doors were put right";
   return m.checked_by ? `✓ Ready, and checked by ${m.checked_by}` : m.state === "look" ? "⚠ Ready, but worth comparing with the book" : "Ready";
 }
 
@@ -873,6 +874,7 @@ async function openBookGrids(bookId) {
   popup.maps = maps;
   const left = maps.filter(m => ["none", "making"].includes(m.state)).length;
   const made = maps.filter(m => ["good", "look"].includes(m.state));
+  const older = made.filter(m => m.improvable).length;
   const spent = made.map(m => m.dollars).filter(Boolean);
   // Two maps on one page are told apart by a letter
   const label = m => {
@@ -889,11 +891,13 @@ async function openBookGrids(bookId) {
     ${left ? `
     <div class="popup-note">${gridCostText()}${spent.length ? ` The ${spent.length} made so far cost ${dollars(spent.reduce((a, b) => a + b, 0) / spent.length)} each.` : " Try one first, to see what it really costs."}</div>
     <button class="gold" onclick="startGrids()">Make ${left === 1 ? "the last one" : `all ${left}`}</button>` : ""}
+    ${older ? `<div class="popup-note"><strong>Improve</strong> puts an earlier grid's doors, windows and walls right, and adds its furniture. It doesn't read the walls again, so it costs much less than making one: a guess is under 10p for a small map.</div>` : ""}
     <div class="popup-section">
       <h4>By page, so nothing is given away</h4>
       ${maps.map(m => `
         <div class="offer-row">
           <div class="offer-text"><strong>${label(m)}</strong><div class="popup-note">${escapeHtml(gridStateText(m))}${m.dollars ? ` • ${dollars(m.dollars)}` : ""}</div></div>
+          ${m.improvable ? `<button class="gold" data-map="${escapeHtml(m.map_id)}" onclick="startGrids(this.dataset.map)">Improve</button>` : ""}
           ${["good", "look"].includes(m.state) ? `<button data-map="${escapeHtml(m.map_id)}" data-label="${label(m)}" onclick="askCompareGrid(this.dataset.map, this.dataset.label)">Compare</button>`
             : `<button data-map="${escapeHtml(m.map_id)}" onclick="startGrids(this.dataset.map)">${m.state === "none" ? "Make it" : m.state === "making" ? "Carry on" : "Try again"}</button>`}
         </div>`).join("")}
@@ -931,7 +935,7 @@ async function compareGrid() {
     <div><strong>${escapeHtml(data.title)}</strong></div>
     ${data.why ? `<div class="popup-warning">What didn't quite add up: ${escapeHtml(data.why)}.</div>` : ""}
     ${data.checked_by ? `<div class="popup-note">✓ Checked by ${escapeHtml(data.checked_by)}.</div>` : ""}
-    <div class="popup-note">Tap a picture to make it bigger. Look for rooms, corridors and doors that are missing or in the wrong place. Furniture and drawings don't have to match.</div>
+    <div class="popup-note">Tap a picture to make it bigger. Look for rooms, corridors and doors that are missing or in the wrong place. Beds, tables, bars and other big furniture should be there too, to the nearest square. Loose chairs are left out.</div>
     ${data.parts.map(p => `
     <div class="popup-section">
       ${data.parts.length > 1 ? `<h4>${escapeHtml(p.name)}</h4>` : ""}

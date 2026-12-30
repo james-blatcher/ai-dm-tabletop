@@ -2746,6 +2746,7 @@ function renderBattleGrid(grid) {
   if (!grid || !grid.width || !grid.height) {
     titleEl.textContent = "Battle Grid";
     subEl.textContent = "No active encounter map yet.";
+    document.getElementById("gridKey").innerHTML = "";
     vp.innerHTML = `<div class="empty" style="padding:20px; text-align:center;">No active battle grid yet. Ask the DM to set up a grid when exploring a room or starting combat.</div>`;
     closeTileInspector();
     clearGridOverlay(false);
@@ -2791,7 +2792,7 @@ function renderBattleGrid(grid) {
       const terCls = ter ? terrainClass(ter.type) : "";
       const selCls = selectedTileCoord === coord ? "selected" : "";
       const hidden = fog.isHidden(coord);
-      const veilHtml = hidden && !tks.length ? `<span class="fog-veil-icon">🌫</span>` : "";
+      const veilHtml = hidden && !tks.length ? `<span class="fog-veil-icon">?</span>` : "";
 
       const terHtml = ter && !tks.length
         ? `<span class="tile-ter-lbl">${escapeHtml(ter.label || ter.type)}</span>`
@@ -2822,6 +2823,7 @@ function renderBattleGrid(grid) {
   stage.innerHTML = html;
   vp.innerHTML = "";
   vp.appendChild(stage);
+  document.getElementById("gridKey").innerHTML = gridKeyHtml(grid);
   if (selectedTileCoord) renderTileInspector(selectedTileCoord);
   renderGridTools();
 }
@@ -2851,6 +2853,18 @@ function fogView(grid) {
     terrain: terrain.filter(t => !isHidden(t.coord)),
     tokens: tokens.filter(tk => tk.kind === "player" || !isHidden(tk.coord))
   };
+}
+
+// What the drawing on the grid means. Walls and squares nobody has seen are both dark, and players mixed them up.
+function gridKeyHtml(grid) {
+  const fog = fogView(grid);
+  const has = cls => fog.terrain.some(t => terrainClass(t.type) === cls);
+  const parts = [
+    has("ter-wall") ? `<span><i class="key-wall"></i>Wall</span>` : "",
+    has("ter-door") ? `<span><i class="key-door"></i>Door</span>` : "",
+    fog.hiddenCells.length ? `<span><i class="key-fog">?</i>Not explored yet, so it could be anything</span>` : ""
+  ].join("");
+  return parts && `<div class="grid-key">${parts}</div>`;
 }
 
 function handleTileTap(coord) {
@@ -3210,7 +3224,7 @@ function renderTileInspector(coord) {
       `;
     }).join("");
   } else {
-    body += `<div class="meta-line">${hidden ? "Hidden by Fog of War." : `No miniatures on ${escapeHtml(coord)}.`}</div>`;
+    body += `<div class="meta-line">${hidden ? "Nobody has seen this square yet. It could be a wall, a room or anything else." : `No miniatures on ${escapeHtml(coord)}.`}</div>`;
   }
 
   if (allTokens.length) {
@@ -3313,9 +3327,12 @@ function downloadGridPng() {
   }
 
   const fog = fogView(grid);
-  ctx.fillStyle = "#07060a";
   fog.hiddenCells.forEach(({ c, r }) => {
+    ctx.fillStyle = "#07060a";
     ctx.fillRect(padL + c * cell + 1, padT + r * cell + 1, cell - 2, cell - 2);
+    ctx.fillStyle = "#6f6480";
+    ctx.font = "bold 20px sans-serif";
+    ctx.fillText("?", padL + (c + 0.5) * cell, padT + (r + 0.5) * cell);
   });
 
   fog.terrain.forEach(t => {
@@ -8152,7 +8169,7 @@ function bigGridSvg(grid, showHealth = true) {
     out += `<rect x="${p.x + 2}" y="${p.y + 2}" width="${cell - 4}" height="${cell - 4}" rx="5" fill="${terrainColorHex(t.type)}"/>
       <text class="ter" x="${p.x + cell / 2}" y="${p.y + cell / 2 + 4}">${escapeHtml(label.length > 10 ? `${label.slice(0, 9)}…` : label)}</text>`;
   });
-  fog.hiddenCells.forEach(({ c, r }) => { out += `<rect x="${edge + c * cell}" y="${edge + r * cell}" width="${cell}" height="${cell}" fill="#050407"/>`; });
+  fog.hiddenCells.forEach(({ c, r }) => { out += `<rect x="${edge + c * cell}" y="${edge + r * cell}" width="${cell}" height="${cell}" fill="#050407"/><text class="unseen" x="${edge + (c + 0.5) * cell}" y="${edge + (r + 0.5) * cell + 8}">?</text>`; });
   const origin = originSquare(grid);
   if (origin) out += `<rect class="origin" x="${edge + origin.c * cell + 3}" y="${edge + origin.r * cell + 3}" width="${cell - 6}" height="${cell - 6}" rx="4"/>`;
   const together = {};
@@ -8239,7 +8256,8 @@ function renderTvStage(state) {
     return show(`chase:${JSON.stringify(state.chase)}`, `<div class="tv-chase"><h2>${escapeHtml(state.chase.title)}</h2>${chaseLanesHtml(state.chase)}</div>`);
   }
   if (choice.view === "grid") {
-    caption(state.active_grid?.room_name);
+    const unseen = fogView(state.active_grid).hiddenCells.length;
+    caption([state.active_grid?.room_name, unseen ? "? means not explored yet" : ""].filter(Boolean).join(" • "));
     if (!state.active_grid?.width) return waiting("No battle grid yet");
     const svg = bigGridSvg(state.active_grid);
     return show(`grid:${svg}`, svg);

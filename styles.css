@@ -926,7 +926,8 @@ details.tool-log ul { margin: 6px 0 2px 16px; }
 .grid-hdr.hdr-top { top: -14px; min-height: 18px; }
 .grid-hdr.hdr-left { left: -14px; } /* cancels the padding of .map-viewport */
 .grid-hdr.hdr-top.hdr-left { z-index: 6; }
-.tiny-tiles .tile-coord, .tiny-tiles .tile-ter-lbl, .tiny-tiles .fog-veil-icon, .tiny-tiles .token-hp { display: none; }
+.tiny-tiles .tile-coord, .tiny-tiles .tile-ter-lbl, .tiny-tiles .token-hp { display: none; }
+.tiny-tiles .grid-tile .fog-veil-icon { font-size: 0.6rem; line-height: 1; }
 .tiny-tiles .grid-tile { padding: 0; }
 .tiny-tiles .mini-token { min-width: 0; min-height: 0; border-width: 1.5px; font-size: 0.5rem; }
 /* Names don't fit over narrow squares, so only every fifth is shown */
@@ -980,9 +981,17 @@ details.tool-log ul { margin: 6px 0 2px 16px; }
 .grid-tile.fog-hidden .tile-coord {
   color: rgba(166, 154, 176, 0.22);
 }
+.grid-key { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 6px 2px; font-size: 0.78rem; color: var(--muted); }
+.grid-key span { display: inline-flex; align-items: center; gap: 6px; }
+.grid-key i { width: 16px; height: 16px; flex: none; border: 1px solid #6f6480; border-radius: 3px; font: 700 0.7rem/14px sans-serif; text-align: center; }
+.key-wall { background: #504a59; }
+.key-door { background: #9e6b37; }
+.key-fog { background: #07060a; }
 .fog-veil-icon {
-  font-size: 0.72rem;
-  opacity: 0.26;
+  font-size: 1rem;
+  font-weight: 700;
+  color: #8d80a0;
+  opacity: 0.6;
   pointer-events: none;
   user-select: none;
 }
@@ -1819,6 +1828,7 @@ body.tv .lightbox-img { flex: 1; min-height: 0; max-height: none; }
 .big-grid .origin { fill: rgba(255, 209, 102, 0.1); stroke: #ffd166; stroke-width: 2.5; stroke-dasharray: 7 5; }
 .big-grid .hdr { fill: #a69ab0; font-size: 15px; font-weight: 700; }
 .big-grid .ter { fill: #fff; font-size: 10px; opacity: 0.85; }
+.big-grid .unseen { fill: #6f6480; font-size: 22px; font-weight: 700; }
 .big-grid .ini { fill: #fff; font-size: 15px; font-weight: 700; }
 .big-grid .nam { fill: #fff; font-size: 9.5px; font-weight: 700; stroke: #000; stroke-width: 2.5px; paint-order: stroke; }
 @media (orientation: portrait) {

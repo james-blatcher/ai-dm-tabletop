@@ -1747,6 +1747,13 @@ body.tv #tvScreen { display: grid; grid-template-columns: minmax(0, 1fr) clamp(2
 #tvZoom button { min-width: 2.6em; }
 #tvZoomReset { min-width: 4.4em; }
 #tvJumps .showing { border-color: var(--gold); }
+#tvTools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 0 10px 8px calc(10px + env(safe-area-inset-left, 0px)); }
+#tvTools[hidden] { display: none; }
+#tvTools > div { margin: 0; }
+#tvTools #gridToolsBar, #tvTools #gridToolReadout { width: 100%; }
+#tvTools button, #tvTools select, #tvTools #gridToolReadout { font-size: max(0.78rem, 0.8em) !important; }
+#tvTools .badge { font-size: 0.9em; }
+.big-grid .aoe { fill: rgba(235, 92, 52, 0.32); stroke: rgba(255, 160, 90, 0.8); stroke-width: 1.5; }
 #tvPicture { position: relative; flex: 1; min-height: 0; }
 #tvStage.can-zoom { touch-action: none; }
 #tvStage.zoomed { cursor: grab; }

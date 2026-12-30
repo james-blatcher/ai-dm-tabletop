@@ -2987,6 +2987,7 @@ function renderGridTools() {
   });
   renderGridReadout(grid, coords);
   renderGridSvgOverlay();
+  if (tvMode) renderTvTools();
 }
 
 function renderGridReadout(grid, aoeSet) {
@@ -3066,6 +3067,7 @@ function patchGridFog(payload) {
       if (currentState && config.campaignId === campaignId) {
         currentState.active_grid = grid;
         renderBattleGrid(grid);
+        if (tvMode) renderTv();
       }
     } catch (e) {
       showToast(`Fog error: ${e.message}`, 4000);
@@ -3082,6 +3084,7 @@ function _hasGridForFog() {
 
 function toggleGridFogEnabled() {
   if (!_hasGridForFog()) return;
+  if (tvMode && currentState.active_grid.fog_enabled) return askTvReveal("off");
   patchGridFog({ fog_enabled: !currentState.active_grid.fog_enabled });
 }
 
@@ -3144,6 +3147,7 @@ async function submitExtendGrid() {
 
 function fogRevealOrHideAll(reveal) {
   if (!_hasGridForFog()) return;
+  if (tvMode && reveal) return askTvReveal("all");
   patchGridFog(reveal ? { reveal_all: true } : { fog_enabled: true, hide_all: true });
 }
 
@@ -7777,12 +7781,14 @@ function startTv() {
   document.addEventListener("visibilitychange", keepTvAwake);
   document.addEventListener("keydown", e => {
     if (document.querySelector(".modal-backdrop.open")) return tvDetailsKey(e);
-    if (e.key === "Escape") leaveTv();
+    if (e.key === "Escape") gridToolMode === "inspect" ? leaveTv() : setGridToolMode("inspect");
     else if (!e.ctrlKey && !e.metaKey && !e.altKey && "+=-0".includes(e.key)) zoomTv({ "-": 1 / 1.4, 0: 0 }[e.key] ?? 1.4);
     else scrollTvWords(e);
   });
   const words = document.getElementById("tvWords");
   setupTvZoom(words);
+  // The app's own grid tools, which work the same here
+  ["gridToolsBar", "aoeControlsBar", "fogControlsBar", "gridToolReadout"].forEach(id => document.getElementById("tvTools").append(document.getElementById(id)));
   words.addEventListener("scroll", markTvMore, { passive: true });
   if (window.ResizeObserver) new ResizeObserver(() => { markTvMore(); keepTvTurnInView(); }).observe(words);
 }
@@ -7879,10 +7885,84 @@ function tvDetailsKey(e) {
     else if (open("tablePopup")) dismissTablePopup();
     else if (open("npcModal")) closeNpcDossier();
     else if (open("sheetModal")) closeCharacterSheet();
-  } else if (!open("lightboxModal") && !open("tablePopup")) {
+  } else if (open("tablePopup") && !open("lightboxModal")) {
+    scrollTvWords(e, document.getElementById("tablePopupBody"));
+  } else if (!open("lightboxModal")) {
     if (open("npcModal")) scrollTvWords(e, document.getElementById("npcModalContent"));
     else if (open("sheetModal")) scrollTvWords(e, document.getElementById("sheetContent"));
   }
+}
+
+/* ---- Planning on the TV's grid ----
+   The ruler and spell areas are only drawn on this screen. Fog is the whole table's, so it's the one thing the TV can change. */
+
+const tvGrid = () => document.querySelector("#tvStage > svg.big-grid");
+
+// The square at a point on the stage, or "" if there isn't one
+function tvSquareAt([px, py]) {
+  const svg = tvGrid();
+  const grid = currentState?.active_grid;
+  if (!svg || !grid) return "";
+  const { width, height } = svg.viewBox.baseVal;
+  const fit = Math.min(svg.clientWidth / width, svg.clientHeight / height);
+  const c = Math.floor((((px - tvZoom.x) / tvZoom.z - (svg.clientWidth - width * fit) / 2) / fit - 40) / 60);
+  const r = Math.floor((((py - tvZoom.y) / tvZoom.z - (svg.clientHeight - height * fit) / 2) / fit - 40) / 60);
+  return c >= 0 && r >= 0 && c < grid.width && r < grid.height ? squareName(grid, c, r) : "";
+}
+
+function tapTvSquare(coord) {
+  if (gridToolMode !== "inspect") return handleTileTap(coord);
+  const here = fogView(currentState.active_grid).tokens.filter(tk => String(tk.coord).toUpperCase() === coord);
+  if (!here.length) return;
+  const hero = here.map(heroOfToken).find(Boolean);
+  const npc = here.map(tk => findNpc(tk.token_id)).find(Boolean);
+  if (hero) openCharacterSheet(hero.char_id);
+  else if (npc) openNpcDossier(npc.npc_id || npc.entity_id);
+  else showToast(`${here.map(tk => tk.name).join(", ")} at ${coord}`);
+}
+
+function renderTvTools() {
+  const svg = tvGrid();
+  const grid = currentState?.active_grid;
+  document.getElementById("tvTools").hidden = !svg;
+  if (!svg || !grid) return;
+  svg.querySelector(".tools")?.remove();
+  const corner = coord => { const pos = parseCoord(coord, grid); return pos && [40 + pos.c * 60, 40 + pos.r * 60]; };
+  const ruling = gridToolMode === "ruler";
+  const aiming = gridToolMode === "aoe";
+  if (!ruling && !aiming) return;
+  const from = corner(ruling ? rulerState.from : aoeState.origin);
+  if (!from) return;
+  const to = corner(ruling ? rulerState.to : aoeNeedsDirection() ? aoeState.target : null);
+  const ends = [from, to].filter(Boolean);
+  const colour = ruling ? "#5098e6" : "#ffd166";
+  let out = aiming ? aoeCoords(grid).map(coord => { const [x, y] = corner(coord); return `<rect class="aoe" x="${x}" y="${y}" width="60" height="60"/>`; }).join("") : "";
+  out += ends.map(([x, y]) => `<rect x="${x + 2}" y="${y + 2}" width="56" height="56" rx="4" fill="none" stroke="${colour}" stroke-width="4"/>`).join("");
+  if (to) {
+    const [x1, y1, x2, y2] = [from[0] + 30, from[1] + 30, to[0] + 30, to[1] + 30];
+    out += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${colour}" stroke-width="5" stroke-dasharray="12 8" stroke-linecap="round"/>`;
+    if (ruling) {
+      const size = Math.max(22, grid.width * 0.9);
+      const [mx, my] = [(x1 + x2) / 2, (y1 + y2) / 2];
+      out += `<rect x="${mx - size * 2}" y="${my - size * 0.9}" width="${size * 4}" height="${size * 1.8}" rx="${size / 2}" fill="#0d0b10" stroke="${colour}" stroke-width="2"/>
+        <text x="${mx}" y="${my + size * 0.36}" font-size="${size}" font-weight="700" fill="#fff">${gridDistances(rulerState.from, rulerState.to).gridFt} ft</text>`;
+    }
+  }
+  svg.querySelector(".names-x").insertAdjacentHTML("beforebegin", `<g class="tools">${out}</g>`);
+}
+
+// Everyone's looking at this screen, so one stray click mustn't give away what's hidden
+function askTvReveal(how) {
+  openTablePopup(how === "off" ? "Turn the fog off?" : "Reveal the whole grid?", { kind: "tv-fog" }, `
+    <div>Everyone will see the whole grid, here and on their own devices, with any creatures and rooms you haven't found yet.</div>
+    <button class="gold" onclick="tvReveal('${how}')">${how === "off" ? "Turn it off" : "Reveal it all"}</button>
+    <button onclick="closeTablePopup()">Keep it hidden</button>
+    ${how === "off" ? `<div class="popup-note">Turning it back on hides those parts again.</div>` : ""}`);
+}
+
+function tvReveal(how) {
+  closeTablePopup();
+  patchGridFog(how === "off" ? { fog_enabled: false } : { reveal_all: true });
 }
 
 /* ---- Zooming the TV's picture ---- */
@@ -7961,17 +8041,21 @@ function setupTvZoom(words) {
     }
   }, { passive: false });
   const held = new Map(); // fingers, or the mouse, on the picture
+  let tap = null; // where a press began, until it turns into a drag or a pinch
   const spread = () => { const [a, b] = [...held.values()]; return { px: (a[0] + b[0]) / 2, py: (a[1] + b[1]) / 2, far: Math.hypot(a[0] - b[0], a[1] - b[1]) }; };
   stage.addEventListener("pointerdown", e => {
     if (!tvPicture() || e.button || held.size > 1) return;
     e.preventDefault();
     held.set(e.pointerId, spot(e));
+    tap = held.size === 1 && !e.target.closest(".names-x, .names-y") ? spot(e) : null;
     stage.setPointerCapture(e.pointerId);
   });
   stage.addEventListener("pointermove", e => {
     if (!held.has(e.pointerId)) return;
     const before = held.size === 2 ? spread() : null;
     const [was, now] = [held.get(e.pointerId), spot(e)];
+    if (tap && Math.hypot(now[0] - tap[0], now[1] - tap[1]) < 7) return; // a hand isn't perfectly still
+    tap = null;
     held.set(e.pointerId, now);
     if (before) {
       const after = spread();
@@ -7984,7 +8068,12 @@ function setupTvZoom(words) {
       applyTvZoom();
     }
   });
-  ["pointerup", "pointercancel"].forEach(kind => stage.addEventListener(kind, e => held.delete(e.pointerId)));
+  ["pointerup", "pointercancel"].forEach(kind => stage.addEventListener(kind, e => {
+    const coord = kind === "pointerup" && held.has(e.pointerId) && tap && tvSquareAt(tap);
+    held.delete(e.pointerId);
+    tap = null;
+    if (coord) tapTvSquare(coord);
+  }));
   if (window.ResizeObserver) new ResizeObserver(applyTvZoom).observe(stage);
 }
 
@@ -8134,6 +8223,7 @@ function renderTvStage(state) {
     tvShown = key;
     const list = stage.querySelector(".tv-npcs");
     if (list) list.scrollTop = scrolled;
+    renderTvTools();
     applyTvZoom();
   };
   const waiting = text => show(`wait:${text}`, `<div class="tv-wait">${escapeHtml(text)}</div>`);
@@ -8773,7 +8863,7 @@ function renderBuildGuide() {
   if (!grid?.width) return closeTablePopup();
   const { models, settings } = currentState.table_models || { models: [], settings: {} };
   const { pieces, draw, tokens } = buildPlan(grid);
-  const canAct = !currentState.campaign?.archived && !isPlayer();
+  const canAct = !currentState.campaign?.archived && !isPlayer() && !tvMode;
   const cm = settings.square_cm;
   const ownGrids = settings.grids || [];
   const panels = panelPlan(grid, ownGrids);

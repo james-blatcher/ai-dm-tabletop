@@ -810,17 +810,18 @@ const GRID_STAGES = { read: "reading the map", furnish: "finding the furniture",
 async function makeGrids(job) {
   extractStep(job, "Finding the maps", 0, 0);
   const { maps } = await extractTry(job, () => apiFetch(bookPath(job.bookId, "/grids")));
-  const todo = maps.filter(m => job.only ? job.only === m.map_id && !job.counts.grids
+  const todo = maps.filter(m => job.improve ? m.improvable && !m.improve_costs : job.only ? job.only === m.map_id && !job.counts.grids
     : ["none", "making"].includes(m.state) && (!job.pages.length || job.pages.includes(m.page)));
   for (const [i, m] of todo.entries()) {
     const name = `Battle grid ${i + 1} of ${todo.length} (page ${m.page})`;
     let restart = Boolean(job.restart);
+    const free = !restart && m.improvable && !m.improve_costs;
     extractStep(job, `${name}: measuring the squares`, 0, 0);
     try {
       for (;;) {
         const res = await extractTry(job, () => apiFetch(bookPath(job.bookId, `/maps/${encodeURIComponent(m.map_id)}/grid`), "POST", { restart, note: job.note || "" }));
         restart = job.restart = false;
-        job.gridCosts[m.map_id] = res.dollars;
+        job.gridCosts[m.map_id] = free ? 0 : res.dollars;
         if (!res.finished) {
           extractStep(job, `${name}: ${GRID_STAGES[res.stage] || "working on it"}`, res.done, res.of);
           continue;
@@ -843,7 +844,7 @@ function gridResult(job) {
   const spent = Object.values(job.gridCosts).reduce((a, b) => a + b, 0);
   if (!Object.keys(job.gridCosts).length) return "";
   return `
-    <div class="popup-note">The battle grids cost ${dollars(spent)}. The AI compared each one with its map as it went.</div>
+    <div class="popup-note">${!spent ? "That used no AI credit." : `The battle grids cost ${dollars(spent)}. The AI compared each one with its map as it went.`}</div>
     ${job.gridsToSee.size ? `<div class="popup-warning">Worth comparing yourselves, because something didn't quite add up: ${pageList(job.gridsToSee)}.</div>` : ""}
     ${job.noGrid.size ? `<div class="popup-note">No floor plan with squares was found on ${pageList(job.noGrid)}, so the DM copies that by eye, as before.</div>` : ""}
     <button data-book="${escapeHtml(job.bookId)}" onclick="openBookGrids(this.dataset.book)">⚔ See or check the battle grids</button>`;
@@ -853,7 +854,7 @@ function gridStateText(m) {
   if (m.state === "none") return "Not made yet";
   if (m.state === "making") return "Started, but not finished";
   if (m.state === "unsuitable") return "No floor plan with squares was found";
-  if (m.improvable) return "Ready, but made before furniture was added and doors were put right";
+  if (m.improvable) return m.improve_costs ? "Ready, but made before furniture was added and doors were put right" : "Ready, but it can be made more exact for free";
   return m.checked_by ? `✓ Ready, and checked by ${m.checked_by}` : m.state === "look" ? "⚠ Ready, but worth comparing with the book" : "Ready";
 }
 
@@ -874,7 +875,8 @@ async function openBookGrids(bookId) {
   popup.maps = maps;
   const left = maps.filter(m => ["none", "making"].includes(m.state)).length;
   const made = maps.filter(m => ["good", "look"].includes(m.state));
-  const older = made.filter(m => m.improvable).length;
+  const older = made.filter(m => m.improve_costs).length;
+  const free = made.filter(m => m.improvable && !m.improve_costs).length;
   const spent = made.map(m => m.dollars).filter(Boolean);
   // Two maps on one page are told apart by a letter
   const label = m => {
@@ -891,6 +893,8 @@ async function openBookGrids(bookId) {
     ${left ? `
     <div class="popup-note">${gridCostText()}${spent.length ? ` The ${spent.length} made so far cost ${dollars(spent.reduce((a, b) => a + b, 0) / spent.length)} each.` : " Try one first, to see what it really costs."}</div>
     <button class="gold" onclick="startGrids()">Make ${left === 1 ? "the last one" : `all ${left}`}</button>` : ""}
+    ${free ? `<div class="popup-note"><strong>Improving is free.</strong> The app measures the map again, without the AI. In dungeons with hatched rock, that puts right the shape of the corridors, the water, the doors, and squares cut in half by a slanting wall.</div>
+    <button class="gold" onclick="improveGrids()">Improve ${free === 1 ? "the one made earlier" : `the ${free} made earlier`}</button>` : ""}
     ${older ? `<div class="popup-note"><strong>Improve</strong> puts an earlier grid's doors, windows and walls right, and adds its furniture. It doesn't read the walls again, so it costs much less than making one: a guess is under 10p for a small map.</div>` : ""}
     <div class="popup-section">
       <h4>By page, so nothing is given away</h4>
@@ -909,6 +913,12 @@ function startGrids(mapId = "", restart = false, note = "") {
   const { bookId, title, maps } = tablePopup;
   const again = restart || maps.find(m => m.map_id === mapId)?.state === "unsuitable";
   runQueue([newJob({ bookId, title, want: { grids: true }, only: mapId, restart: again, note })]);
+}
+
+function improveGrids() {
+  if (extraction?.running) return renderExtraction();
+  const { bookId, title } = tablePopup;
+  runQueue([Object.assign(newJob({ bookId, title, want: { grids: true } }), { improve: true })]);
 }
 
 function askCompareGrid(mapId, label) {

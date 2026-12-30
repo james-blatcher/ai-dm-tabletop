@@ -2984,6 +2984,23 @@ const LINE_LOOKS = { // colour, thickness (in squares) and dashes
   wall: ["#b7abc9", 0.13], door: ["#d08f47", 0.3], window: ["#74b9e8", 0.1], bars: ["#b7abc9", 0.12, "0.08 0.1"], curtain: ["#b46fc0", 0.12], other: ["#d08f47", 0.09, "0.2 0.1"]
 };
 
+// Squares with a corner cut off by a slanting wall, as far as anyone has seen: [{ c, r, corner: "NE" }]. They count as whole squares.
+function cutSquares(grid, fog) {
+  return (grid.cuts || []).flatMap(({ coord, corner }) => {
+    const pos = parseCoord(coord, grid);
+    const filled = fog.terrain.some(t => t.type === "solid" && String(t.coord).toUpperCase() === coord);
+    return pos && !filled && !fog.isHidden(coord) && pos.c >= 0 && pos.r >= 0 && pos.c < grid.width && pos.r < grid.height ? [{ ...pos, corner }] : [];
+  });
+}
+
+// The three points of the corner that's rock. The slanting wall runs from the first to the last.
+function cutPoints({ c, r, corner }) {
+  const at = { NW: [c, r], NE: [c + 1, r], SE: [c + 1, r + 1], SW: [c, r + 1] };
+  return { NE: ["NW", "NE", "SE"], SE: ["NE", "SE", "SW"], SW: ["SE", "SW", "NW"], NW: ["SW", "NW", "NE"] }[corner].map(k => at[k]);
+}
+
+const CORNER_NAMES = { NE: "top right", SE: "bottom right", SW: "bottom left", NW: "top left" };
+
 // The walls and doors on the lines between squares, as far as anyone has seen. A square is `c` across and `r` down, and the line is on
 // its right ("E") or above it ("N"). There's also a wall wherever open floor meets solid rock.
 function gridLines(grid, fog = fogView(grid)) {
@@ -3002,6 +3019,12 @@ function gridLines(grid, fog = fogView(grid)) {
   const ground = {};
   fog.terrain.forEach(t => { ground[String(t.coord).toUpperCase()] = terrainClass(t.type); });
   if (!Object.values(ground).includes("ter-solid")) return out;
+  // Where a slanting wall cuts off a corner, there's no wall along the two sides of that corner
+  for (const { c, r, corner } of cutSquares(grid, fog)) {
+    taken.add(corner.includes("E") ? `${c},${r},E` : `${c - 1},${r},E`);
+    taken.add(corner.includes("N") ? `${c},${r},N` : `${c},${r + 1},N`);
+    out.push({ c, r, side: corner, kind: "wall", label: "Slanting wall" });
+  }
   const state = (c, r) => {
     if (!inside(c, r)) return "";
     const name = squareName(grid, c, r);
@@ -3021,6 +3044,7 @@ function gridLines(grid, fog = fogView(grid)) {
 function lineStrokes(lines) {
   const out = {};
   for (const { c, r, side, kind } of lines) {
+    if (side.length === 2) { const [from, , to] = cutPoints({ c, r, corner: side }); (out.wall ||= []).push([...from, ...to]); continue; }
     const add = (look, from, to) => (out[look] ||= []).push(side === "E" ? [c + 1, r + from, c + 1, r + to] : [c + from, r, c + to, r]);
     if (["wall", "bars", "window", "curtain", "other"].includes(kind)) { add(kind, 0, 1); continue; }
     add("wall", 0, 0.16);
@@ -3036,7 +3060,8 @@ function lineStrokes(lines) {
 const lineLook = look => look === "leaf" ? [LINE_LOOKS.door[0], 0.13] : LINE_LOOKS[look];
 
 function linesSvg(grid, fog) {
-  return Object.entries(lineStrokes(gridLines(grid, fog))).map(([look, strokes]) => {
+  const corners = cutSquares(grid, fog).map(cut => `M${cutPoints(cut).map(p => p.join(" ")).join("L")}Z`).join("");
+  return (corners && `<path d="${corners}" fill="${terrainColorHex("solid")}"/>`) + Object.entries(lineStrokes(gridLines(grid, fog))).map(([look, strokes]) => {
     const [colour, thick, dashes] = lineLook(look);
     const d = strokes.map(([x1, y1, x2, y2]) => `M${+x1.toFixed(2)} ${+y1.toFixed(2)}L${+x2.toFixed(2)} ${+y2.toFixed(2)}`).join("");
     return `<path d="${d}" fill="none" stroke="${colour}" stroke-width="${thick}" stroke-linecap="${look === "wall" ? "square" : "butt"}"${dashes ? ` stroke-dasharray="${dashes}"` : ""}/>`;
@@ -3077,6 +3102,7 @@ function gridKeyHtml(grid) {
     has("ter-wall") ? `<span><i class="key-wall"></i>Wall</span>` : "",
     kinds.has("wall") ? `<span><i class="key-line"></i>Wall, on the line between squares</span>` : "",
     has("ter-solid") ? `<span><i class="key-solid"></i>Solid rock or wall</span>` : "",
+    cutSquares(grid, fog).length ? `<span><i class="key-cut"></i>Half rock, but you can still stand there</span>` : "",
     kinds.has("door") || kinds.has("double") ? `<span><i class="key-line shut"></i>Door, shut</span>` : "",
     kinds.has("open") || kinds.has("gap") ? `<span><i class="key-line open"></i>Open door or archway</span>` : "",
     kinds.has("bars") ? `<span><i class="key-line bars"></i>Bars</span>` : "",
@@ -3410,8 +3436,9 @@ function closeTileInspector() {
 function sidesOf(grid, coord, fog) {
   const pos = parseCoord(coord, grid);
   if (!pos || fog.terrain.some(t => t.type === "solid" && String(t.coord).toUpperCase() === coord)) return [];
-  return gridLines(grid, fog).flatMap(({ c, r, side, label }) =>
-    c === pos.c && r === pos.r ? [`${side === "E" ? "Right" : "Top"}: ${label}`]
+  return gridLines(grid, fog).flatMap(({ c, r, side, label }) => side.length === 2
+    ? (c === pos.c && r === pos.r ? [`A slanting wall cuts off the ${CORNER_NAMES[side]} corner. There's still room to stand here, so it counts as a whole square.`] : [])
+    : c === pos.c && r === pos.r ? [`${side === "E" ? "Right" : "Top"}: ${label}`]
       : side === "E" && c === pos.c - 1 && r === pos.r ? [`Left: ${label}`]
         : side === "N" && c === pos.c && r === pos.r + 1 ? [`Bottom: ${label}`] : []);
 }
@@ -3580,6 +3607,13 @@ function downloadGridPng() {
     ctx.fillStyle = "#f5efe6";
     ctx.font = "bold 11px sans-serif";
     ctx.fillText((t.label || t.type || "").slice(0, 11), x + (cell - 6) / 2, y + (cell - 6) / 2);
+  });
+
+  cutSquares(grid, fog).forEach(cut => {
+    ctx.fillStyle = terrainColorHex("solid");
+    ctx.beginPath();
+    cutPoints(cut).forEach(([x, y]) => ctx.lineTo(padL + x * cell, padT + y * cell));
+    ctx.fill();
   });
 
   Object.entries(lineStrokes(gridLines(grid, fog))).forEach(([look, strokes]) => {

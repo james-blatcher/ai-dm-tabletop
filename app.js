@@ -2026,7 +2026,7 @@ function appendMessage(role, text, actions = [], extraClass = "", gridSnapshot =
   }
 
   let gridCardHtml = "";
-  const touchedGrid = (actions || []).some(a => a.tool === "set_combat_grid" || a.tool === "extend_combat_grid" || a.tool === "add_grid_tokens" || a.tool === "move_grid_token");
+  const touchedGrid = (actions || []).some(a => a.tool === "set_combat_grid" || a.tool === "extend_combat_grid" || a.tool === "update_combat_grid" || a.tool === "add_grid_tokens" || a.tool === "move_grid_token");
   if (touchedGrid && gridSnapshot && gridSnapshot.width && gridSnapshot.height) {
     const thumbSvg = buildMiniGridSvg(gridSnapshot);
     gridCardHtml = `
@@ -2772,7 +2772,7 @@ function originSquare(grid) {
 function terrainClass(type) {
   const t = String(type || "").toLowerCase();
   if (t.includes("wall")) return "ter-wall";
-  if (t.includes("door")) return "ter-door";
+  if (/door|\barch|gate/.test(t)) return "ter-door";
   if (t.includes("bar") || t.includes("counter")) return "ter-bar";
   if (t.includes("table") || t.includes("chair") || t.includes("furniture")) return "ter-table";
   if (t.includes("pillar") || t.includes("column")) return "ter-pillar";

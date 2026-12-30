@@ -893,9 +893,9 @@ async function openBookGrids(bookId) {
     ${left ? `
     <div class="popup-note">${gridCostText()}${spent.length ? ` The ${spent.length} made so far cost ${dollars(spent.reduce((a, b) => a + b, 0) / spent.length)} each.` : " Try one first, to see what it really costs."}</div>
     <button class="gold" onclick="startGrids()">Make ${left === 1 ? "the last one" : `all ${left}`}</button>` : ""}
-    ${free ? `<div class="popup-note"><strong>Improving is free.</strong> The app measures the map again, without the AI. In dungeons with hatched rock, that puts right the shape of the corridors, the water, the doors, and squares cut in half by a slanting wall.</div>
+    ${free ? `<div class="popup-note"><strong>Improving is free.</strong> The app measures the map again, without the AI. In dungeons with hatched rock, that puts right the shape of the corridors, the water, the doors, and squares cut in half by a slanting wall. It also takes out windows, and works out which squares belong to each numbered area.</div>
     <button class="gold" onclick="improveGrids()">Improve ${free === 1 ? "the one made earlier" : `the ${free} made earlier`}</button>` : ""}
-    ${older ? `<div class="popup-note"><strong>Improve</strong> puts an earlier grid's doors, windows and walls right, and adds its furniture. It doesn't read the walls again, so it costs much less than making one: a guess is under 10p for a small map.</div>` : ""}
+    ${older ? `<div class="popup-note"><strong>Improve</strong> puts an earlier grid's doors and walls right, takes out its windows, adds its furniture and works out which squares belong to each numbered area. It doesn't read the walls again, so it costs much less than making one: a guess is under 10p for a small map.</div>` : ""}
     <div class="popup-section">
       <h4>By page, so nothing is given away</h4>
       ${maps.map(m => `
@@ -945,7 +945,7 @@ async function compareGrid() {
     <div><strong>${escapeHtml(data.title)}</strong></div>
     ${data.why ? `<div class="popup-warning">What didn't quite add up: ${escapeHtml(data.why)}.</div>` : ""}
     ${data.checked_by ? `<div class="popup-note">✓ Checked by ${escapeHtml(data.checked_by)}.</div>` : ""}
-    <div class="popup-note">Tap a picture to make it bigger. Look for rooms, corridors and doors that are missing or in the wrong place. Beds, tables, bars and other big furniture should be there too, to the nearest square. Sofas, benches and chairs are left out on purpose.</div>
+    <div class="popup-note">Tap a picture to make it bigger. Look for rooms, corridors and doors that are missing or in the wrong place. Beds, tables, bars and other big furniture should be there too, to the nearest square. Sofas, benches, chairs and windows are left out on purpose. Each numbered area has its own colour and its number, so check those match the book too. Corridors with no number stay plain.</div>
     ${data.parts.map(p => `
     <div class="popup-section">
       ${data.parts.length > 1 ? `<h4>${escapeHtml(p.name)}</h4>` : ""}

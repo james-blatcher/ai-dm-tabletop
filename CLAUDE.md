@@ -57,6 +57,7 @@ Never open or repeat any file there that holds a password or key.
 - While a message waits for its answer, Send is Stop (`pressSend`, `stopDm`). A 410 means it was stopped, and `giveWordsBack` puts the words in the box. Pass `keepWords` to `sendChat` for anything a person typed. A whisper only goes back to the hero who wrote it.
 - The words on the DM's waiting line come from the server (`dm_step`), which decides what may be shown. Don't make steps up here. `shimmerHtml` is for waits on the AI with no known length; use a real progress bar when the number of steps is known.
 - When Google's AI credit runs out, the server sends a 402 saying `OUT_OF_CREDIT`. `showToast` spots those words in any message and shows the short notice instead, with a top-up link for admins only. So show a failure's `e.message` in a toast, and don't reword it.
+- A `visual_requests` entry with `arrival` is a new place the party has just reached. It paints by itself on the device that sent the message, unless "Auto-Paint New Places" (`autoPaintPlaces`) is off there.
 - Undo's reply has `put_back`: false means only the messages went, so the toast must say to check HP, gold and slots.
 - Death saves only show at 0 HP. The server counts them, and tapping a circle sends `death_successes` or `death_failures`.
 - A portrait that doesn't load is tried again by `retryPortrait`, less and less often.

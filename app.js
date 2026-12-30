@@ -81,6 +81,7 @@ function loadPrefs() {
     autoReadDm: localStorage.getItem("aidm_autoread") === "true",
     autoPaintNpc: localStorage.getItem("aidm_autopaint_npc") !== "false",
     autoPaintDiscoveries: localStorage.getItem("aidm_autopaint_vis") !== "false",
+    autoPaintPlaces: localStorage.getItem("aidm_autopaint_places") !== "false",
     liveCoopSync: localStorage.getItem("aidm_coop_sync") !== "false",
     npcVoices: localStorage.getItem("aidm_npc_voices") !== "false",
     aiVoices: localStorage.getItem("aidm_ai_voices") === "true", // narrator.js
@@ -98,6 +99,7 @@ function savePrefs() {
   localStorage.setItem("aidm_autoread", String(prefs.autoReadDm));
   localStorage.setItem("aidm_autopaint_npc", String(prefs.autoPaintNpc));
   localStorage.setItem("aidm_autopaint_vis", String(prefs.autoPaintDiscoveries));
+  localStorage.setItem("aidm_autopaint_places", String(prefs.autoPaintPlaces));
   localStorage.setItem("aidm_coop_sync", String(prefs.liveCoopSync));
   localStorage.setItem("aidm_npc_voices", String(prefs.npcVoices));
   localStorage.setItem("aidm_ai_voices", String(prefs.aiVoices));
@@ -696,6 +698,7 @@ async function openSettings() {
   showNarratorSettings();
   document.getElementById("cfgAutoPaintNpc").checked = prefs.autoPaintNpc;
   document.getElementById("cfgAutoPaintVis").checked = prefs.autoPaintDiscoveries;
+  document.getElementById("cfgAutoPaintPlaces").checked = prefs.autoPaintPlaces;
   document.getElementById("cfgRate").value = String(prefs.ttsRate);
   document.getElementById("cfgRateVal").textContent = `${prefs.ttsRate.toFixed(2)}×`;
   populateVoiceSelect();
@@ -876,6 +879,7 @@ async function saveSettings(event) {
   if (prefs.aiVoices && narratorChoices) prefs.narrator = document.getElementById("cfgNarrator").value;
   prefs.autoPaintNpc = document.getElementById("cfgAutoPaintNpc").checked;
   prefs.autoPaintDiscoveries = document.getElementById("cfgAutoPaintVis").checked;
+  prefs.autoPaintPlaces = document.getElementById("cfgAutoPaintPlaces").checked;
   prefs.ttsVoiceName = document.getElementById("cfgVoice").value;
   prefs.ttsRate = parseFloat(document.getElementById("cfgRate").value || "1.0");
   savePrefs();
@@ -1401,13 +1405,14 @@ function appendInlineVisualCard(req, allowAutoPaint = true, isPrivate = false) {
   if (!artId) return;
 
   const cat = String(req.category || req.kind || "item").toLowerCase();
-  const meta = visualCategoryMeta(cat);
+  // arrival: the server queued this because the party has just reached a new place
+  const meta = req.arrival ? { ...visualCategoryMeta(cat), label: "New Place" } : visualCategoryMeta(cat);
   const title = req.title || meta.label;
   const cachedImg = galleryImageCache[artId];
   const recentMeta = (currentState?.recent_art || []).find(a => a.art_id === artId);
   const alreadyReady = Boolean(recentMeta && recentMeta.status === "ready" && recentMeta.drive_file_id);
   const shouldAutoPaint = Boolean(
-    allowAutoPaint && !cachedImg && !alreadyReady && (req.is_user_request || prefs.autoPaintDiscoveries)
+    allowAutoPaint && !cachedImg && !alreadyReady && (req.is_user_request || (req.arrival ? prefs.autoPaintPlaces : prefs.autoPaintDiscoveries))
   );
 
   const card = document.createElement("div");
@@ -1449,7 +1454,7 @@ function appendInlineVisualCard(req, allowAutoPaint = true, isPrivate = false) {
     `;
   } else {
     mediaInner = `
-      <span class="meta-line">${meta.icon} Auto-paint for discoveries is turned OFF in Settings.</span>
+      <span class="meta-line">${meta.icon} Auto-paint for ${req.arrival ? "new places" : "discoveries"} is turned OFF in Settings.</span>
       <button class="sm gold" onclick="triggerVisualArtifactGeneration('${escapeHtml(artId)}', '', false)">🎨 Paint ${escapeHtml(meta.label)}</button>
     `;
     footerHtml = `<span class="meta-line">Saves to Drive/${escapeHtml(meta.folder)}</span>`;
@@ -7776,7 +7781,7 @@ function setTv(view, artId = "") {
 function startTv() {
   document.body.classList.add("tv");
   document.title = "AI DM: TV";
-  Object.assign(prefs, { autoReadDm: false, autoPaintNpc: false, autoPaintDiscoveries: false, liveCoopSync: true });
+  Object.assign(prefs, { autoReadDm: false, autoPaintNpc: false, autoPaintDiscoveries: false, autoPaintPlaces: false, liveCoopSync: true });
   keepTvAwake();
   document.addEventListener("visibilitychange", keepTvAwake);
   document.addEventListener("keydown", e => {

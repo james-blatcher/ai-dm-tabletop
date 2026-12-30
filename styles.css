@@ -966,10 +966,12 @@ details.tool-log ul { margin: 6px 0 2px 16px; }
 .grid-tile.ter-bar { background: #4d3320; border-color: #a87544; }
 .grid-tile.ter-table { background: #3d2c21; border-color: #8a6443; }
 .grid-tile.ter-pillar { background: #484654; border-color: #8d8a9c; }
-.grid-tile.ter-water { background: #183652; border-color: #3f84bd; }
+.grid-tile.ter-water { background: #1d5283; border-color: #4a95d2; }
+.key-water { background: #1d5283; border: 1px solid #4a95d2; }
 .grid-tile.ter-fire, .grid-tile.ter-lava { background: #592019; border-color: #e66135; }
 .grid-tile.ter-stairs { background: #2f2a3f; border-color: #7c719c; }
 .grid-tile.ter-other { background: #372b45; border-color: #a58bc4; } /* bodies, chests and so on, which players look for */
+.grid-tile.in-water { background: linear-gradient(135deg, #372b45 55%, #1d5283 55%); border-color: #4a95d2; } /* a thing standing in water, so after the rest */
 
 /* Stage 13: Fog of War & Tactical Overlays */
 .grid-tile.fog-hidden {

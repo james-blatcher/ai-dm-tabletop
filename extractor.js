@@ -945,7 +945,7 @@ async function compareGrid() {
     <div><strong>${escapeHtml(data.title)}</strong></div>
     ${data.why ? `<div class="popup-warning">What didn't quite add up: ${escapeHtml(data.why)}.</div>` : ""}
     ${data.checked_by ? `<div class="popup-note">✓ Checked by ${escapeHtml(data.checked_by)}.</div>` : ""}
-    <div class="popup-note">Tap a picture to make it bigger. Look for rooms, corridors and doors that are missing or in the wrong place. Beds, tables, bars and other big furniture should be there too, to the nearest square. Sofas, benches, chairs and windows are left out on purpose. Each numbered area has its own colour and its number, so check those match the book too. Corridors with no number stay plain.</div>
+    <div class="popup-note">Tap a picture to make it bigger. Look for rooms, corridors and doors that are missing or in the wrong place. Beds, tables, bars and other big furniture should be there too, to the nearest square. Sofas, benches, chairs and windows are left out on purpose. Each numbered area has its own colour and its number, so check those match the book too. Water is always blue, with the area's colour round the edge. Corridors with no number stay plain.</div>
     ${data.parts.map(p => `
     <div class="popup-section">
       ${data.parts.length > 1 ? `<h4>${escapeHtml(p.name)}</h4>` : ""}

@@ -2901,7 +2901,7 @@ function renderBattleGrid(whole) {
         : "";
 
       html += `
-        <div class="grid-tile ${terCls} ${selCls} ${hidden ? "fog-hidden" : ""}${coord === "X0 Y0" ? " origin" : ""}" data-coord="${coord}" onclick="handleTileTap('${coord}')">
+        <div class="grid-tile ${terCls}${ter?.in_water ? " in-water" : ""} ${selCls} ${hidden ? "fog-hidden" : ""}${coord === "X0 Y0" ? " origin" : ""}" data-coord="${coord}" onclick="handleTileTap('${coord}')">
           <span class="tile-coord">${coord}</span>
           ${tkHtml || terHtml || veilHtml}${areas[coord] || ""}
         </div>
@@ -3102,6 +3102,7 @@ function gridKeyHtml(grid) {
     has("ter-wall") ? `<span><i class="key-wall"></i>Wall</span>` : "",
     kinds.has("wall") ? `<span><i class="key-line"></i>Wall, on the line between squares</span>` : "",
     has("ter-solid") ? `<span><i class="key-solid"></i>Solid rock or wall</span>` : "",
+    has("ter-water") || fog.terrain.some(t => t.in_water) ? `<span><i class="key-water"></i>Water</span>` : "",
     cutSquares(grid, fog).length ? `<span><i class="key-cut"></i>Half rock, but you can still stand there</span>` : "",
     kinds.has("door") || kinds.has("double") ? `<span><i class="key-line shut"></i>Door, shut</span>` : "",
     kinds.has("open") || kinds.has("gap") ? `<span><i class="key-line open"></i>Open door or archway</span>` : "",
@@ -3457,7 +3458,7 @@ function renderTileInspector(coord) {
 
   let body = `
     <div class="row-wrap between">
-      <strong style="color:var(--gold);">Square ${escapeHtml(coord)} ${ter ? `• ${escapeHtml(ter.label || ter.type)}` : hidden ? "• 🌫 Unexplored" : "• Open Floor"}</strong>
+      <strong style="color:var(--gold);">Square ${escapeHtml(coord)} ${ter ? `• ${escapeHtml(ter.label || ter.type)}${ter.in_water ? ", in water" : ""}` : hidden ? "• 🌫 Unexplored" : "• Open Floor"}</strong>
       <button class="sm" onclick="closeTileInspector()">✕</button>
     </div>
   `;

@@ -965,7 +965,7 @@ details.tool-log ul { margin: 6px 0 2px 16px; }
 .grid-tile.ter-water { background: #183652; border-color: #3f84bd; }
 .grid-tile.ter-fire, .grid-tile.ter-lava { background: #592019; border-color: #e66135; }
 .grid-tile.ter-stairs { background: #2f2a3f; border-color: #7c719c; }
-.grid-tile.ter-other { background: #272230; border-color: #4f465e; }
+.grid-tile.ter-other { background: #372b45; border-color: #a58bc4; } /* bodies, chests and so on, which players look for */
 
 /* Stage 13: Fog of War & Tactical Overlays */
 .grid-tile.fog-hidden {
@@ -986,6 +986,24 @@ details.tool-log ul { margin: 6px 0 2px 16px; }
 .grid-key i { width: 16px; height: 16px; flex: none; border: 1px solid #6f6480; border-radius: 3px; font: 700 0.7rem/14px sans-serif; text-align: center; }
 .key-wall { background: #504a59; }
 .key-door { background: #9e6b37; }
+.key-area { border: 1px dashed rgba(143, 211, 200, 0.8) !important; }
+/* Areas the DM names, such as D7 */
+.area-edge { position: absolute; inset: 0; pointer-events: none; border: 0 dashed rgba(143, 211, 200, 0.5); }
+.area-edge.t { border-top-width: 2px; }
+.area-edge.r { border-right-width: 2px; }
+.area-edge.b { border-bottom-width: 2px; }
+.area-edge.l { border-left-width: 2px; }
+.area-name {
+  position: absolute; right: 3px; bottom: 2px; z-index: 3; max-width: 100%; overflow: hidden; white-space: nowrap;
+  font-size: 0.66rem; line-height: 1.1; color: rgba(168, 226, 216, 0.85); pointer-events: none;
+}
+.tiny-tiles .area-edge { border-style: solid; }
+.tiny-tiles .area-edge.t { border-top-width: 1px; }
+.tiny-tiles .area-edge.r { border-right-width: 1px; }
+.tiny-tiles .area-edge.b { border-bottom-width: 1px; }
+.tiny-tiles .area-edge.l { border-left-width: 1px; }
+.tiny-tiles .grid-tile:has(.area-name) { overflow: visible; z-index: 1; }
+.tiny-tiles .area-name { left: 2px; right: auto; bottom: auto; top: 1px; max-width: none; font-size: 0.56rem; }
 .key-fog { background: #07060a; }
 .fog-veil-icon {
   font-size: 1rem;

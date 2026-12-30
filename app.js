@@ -2795,9 +2795,9 @@ function terrainColorHex(type) {
     "ter-fire": "#c94b28",
     "ter-lava": "#d64524",
     "ter-stairs": "#554c73",
-    "ter-other": "#453e52"
+    "ter-other": "#6b5785"
   };
-  return map[cls] || "#453e52";
+  return map[cls] || "#6b5785";
 }
 
 function setBattleZoom(newSize) {
@@ -2855,6 +2855,8 @@ function renderBattleGrid(grid) {
     tokenMap[key].push(tk);
   });
 
+  const areas = areaMarks(grid, fog, tokenMap);
+
   const stage = document.createElement("div");
   stage.className = "battle-stage";
   stage.style.gridTemplateColumns = `36px repeat(${grid.width}, var(--tile-size))`;
@@ -2895,7 +2897,7 @@ function renderBattleGrid(grid) {
       html += `
         <div class="grid-tile ${terCls} ${selCls} ${hidden ? "fog-hidden" : ""}${coord === "X0 Y0" ? " origin" : ""}" data-coord="${coord}" onclick="handleTileTap('${coord}')">
           <span class="tile-coord">${coord}</span>
-          ${tkHtml || terHtml || veilHtml}
+          ${tkHtml || terHtml || veilHtml}${areas[coord] || ""}
         </div>
       `;
     }
@@ -2936,13 +2938,39 @@ function fogView(grid) {
   };
 }
 
+// A faint line round each area the DM names, such as D7. The server only sends squares they've explored.
+// Where an area carries on under the fog there's no line, because nobody knows where it ends.
+function areaMarks(grid, fog, tokenMap) {
+  const owner = {};
+  (currentState?.grid_areas || []).forEach((a, i) => a.squares.forEach(sq => { owner[sq] = i; }));
+  const marks = {};
+  for (const sq in owner) {
+    const pos = parseCoord(sq, grid);
+    if (!pos || fog.isHidden(sq)) continue;
+    const sides = [["t", 0, -1], ["r", 1, 0], ["b", 0, 1], ["l", -1, 0]].filter(([, dc, dr]) => {
+      const c = pos.c + dc, r = pos.r + dr;
+      if (c < 0 || r < 0 || c >= grid.width || r >= grid.height) return true;
+      const next = squareName(grid, c, r);
+      return owner[next] !== owner[sq] && !fog.isHidden(next);
+    }).map(([side]) => side);
+    if (sides.length) marks[sq] = `<i class="area-edge ${sides.join(" ")}"></i>`;
+  }
+  (currentState?.grid_areas || []).forEach(a => {
+    const open = a.squares.filter(sq => !fog.isHidden(sq));
+    const at = open.find(sq => !tokenMap[sq]) || open[0];
+    if (at) marks[at] = `${marks[at] || ""}<b class="area-name">${escapeHtml(a.name)}</b>`;
+  });
+  return marks;
+}
+
 // What the drawing on the grid means. Walls and squares nobody has seen are both dark, and players mixed them up.
 function gridKeyHtml(grid) {
   const fog = fogView(grid);
   const has = cls => fog.terrain.some(t => terrainClass(t.type) === cls);
   const parts = [
     has("ter-wall") ? `<span><i class="key-wall"></i>Wall</span>` : "",
-    has("ter-door") ? `<span><i class="key-door"></i>Door</span>` : "",
+    has("ter-door") ? `<span><i class="key-door"></i>Door or archway</span>` : "",
+    currentState?.grid_areas?.length ? `<span><i class="key-area"></i>Explored area, with its name</span>` : "",
     fog.hiddenCells.length ? `<span><i class="key-fog">?</i>Not explored yet, so it could be anything</span>` : ""
   ].join("");
   return parts && `<div class="grid-key">${parts}</div>`;

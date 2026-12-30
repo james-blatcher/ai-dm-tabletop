@@ -2070,7 +2070,8 @@ function speakMessageCard(btn) {
   speakText(card.dataset.rawText || card.textContent, btn);
 }
 
-function buildMiniGridSvg(grid) {
+function buildMiniGridSvg(whole) {
+  const grid = shownPart(whole);
   const cell = 24;
   const w = grid.width * cell;
   const h = grid.height * cell;
@@ -2089,6 +2090,7 @@ function buildMiniGridSvg(grid) {
     if (!pos) return;
     rects += `<rect x="${pos.c * cell + 2}" y="${pos.r * cell + 2}" width="${cell - 4}" height="${cell - 4}" rx="3" fill="${terrainColorHex(t.type)}"/>`;
   });
+  rects += `<g transform="scale(${cell})">${linesSvg(grid, fog)}</g>`;
   fog.tokens.forEach(tk => {
     const pos = parseCoord(tk.coord, grid);
     if (!pos) return;
@@ -2771,6 +2773,7 @@ function originSquare(grid) {
 
 function terrainClass(type) {
   const t = String(type || "").toLowerCase();
+  if (t === "solid") return "ter-solid"; // rock, or the thickness of a wall, on a grid copied from the book
   if (t.includes("wall")) return "ter-wall";
   if (/door|\barch|gate/.test(t)) return "ter-door";
   if (t.includes("bar") || t.includes("counter")) return "ter-bar";
@@ -2786,6 +2789,7 @@ function terrainClass(type) {
 function terrainColorHex(type) {
   const cls = terrainClass(type);
   const map = {
+    "ter-solid": "#35303f",
     "ter-wall": "#504a59",
     "ter-door": "#9e6b37",
     "ter-bar": "#855834",
@@ -2812,14 +2816,15 @@ function setBattleZoom(newSize) {
 }
 
 function fitBattleGrid() {
-  const grid = currentState?.active_grid;
+  const grid = shownPart(currentState?.active_grid);
   const vp = document.getElementById("battleViewport");
   if (!grid || !vp) return;
   // The row names and edges take 80px, and there's a 2px gap beside each square
   setBattleZoom(Math.min(96, Math.floor((vp.clientWidth - 80) / grid.width) - 2));
 }
 
-function renderBattleGrid(grid) {
+function renderBattleGrid(whole) {
+  const grid = shownPart(whole);
   const vp = document.getElementById("battleViewport");
   const titleEl = document.getElementById("gridTitle");
   const subEl = document.getElementById("gridSub");
@@ -2837,10 +2842,10 @@ function renderBattleGrid(grid) {
   }
 
   titleEl.textContent = `${grid.room_name || "Active Encounter"}`;
-  subEl.textContent = `${grid.width}×${grid.height} squares (${grid.width * 5}ft × ${grid.height * 5}ft) • N↑${grid.fog_enabled ? " • 🌫 Fog of War" : ""}`;
+  subEl.textContent = `${grid.width}×${grid.height} squares (${grid.width * 5}ft × ${grid.height * 5}ft) • N↑${grid.fog_enabled ? " • 🌫 Fog of War" : ""}${grid.book_layout ? " • 📖 From the book" : ""}`;
 
   // A ruler or spell template from the last room means nothing in a new one
-  const roomKey = `${grid.room_name}|${grid.width}|${grid.height}`;
+  const roomKey = `${whole.room_name}|${whole.width}|${whole.height}`;
   if (gridOverlayRoomKey && gridOverlayRoomKey !== roomKey) clearGridOverlay(false);
   gridOverlayRoomKey = roomKey;
   updateGridToolsUi();
@@ -2860,6 +2865,7 @@ function renderBattleGrid(grid) {
   const stage = document.createElement("div");
   stage.className = "battle-stage";
   stage.style.gridTemplateColumns = `36px repeat(${grid.width}, var(--tile-size))`;
+  stage.style.gridTemplateRows = `auto repeat(${grid.height}, var(--tile-size))`;
 
   let html = `<div class="grid-hdr hdr-top hdr-left" title="North is Up">N↑</div>`;
   for (let c = 0; c < grid.width; c++) {
@@ -2877,7 +2883,7 @@ function renderBattleGrid(grid) {
       const hidden = fog.isHidden(coord);
       const veilHtml = hidden && !tks.length ? `<span class="fog-veil-icon">?</span>` : "";
 
-      const terHtml = ter && !tks.length
+      const terHtml = ter && !tks.length && terCls !== "ter-solid"
         ? `<span class="tile-ter-lbl">${escapeHtml(ter.label || ter.type)}</span>`
         : "";
 
@@ -2903,6 +2909,8 @@ function renderBattleGrid(grid) {
     }
   }
 
+  const lines = linesSvg(grid, fog);
+  if (lines) html += `<svg class="grid-lines" viewBox="0 0 ${grid.width} ${grid.height}" preserveAspectRatio="none" aria-hidden="true">${lines}</svg>`;
   stage.innerHTML = html;
   vp.innerHTML = "";
   vp.appendChild(stage);
@@ -2938,6 +2946,103 @@ function fogView(grid) {
   };
 }
 
+// A grid copied from the book can be the whole dungeon, so only the part they've explored is drawn, with a few squares round it.
+// The names of the squares stay the same. The build guide needs the whole grid, or their real grids would move about.
+function shownPart(grid) {
+  if (!grid?.book_layout || !grid.fog_enabled || Math.max(grid.width, grid.height) <= 20) return grid;
+  const seen = [...(grid.revealed_coords || []), ...(grid.tokens || []).filter(tk => tk.kind === "player").map(tk => tk.coord)]
+    .map(coord => parseCoord(coord, grid)).filter(Boolean);
+  if (!seen.length) return grid;
+  const span = (key, size) => {
+    const all = seen.map(pos => pos[key]);
+    let [from, to] = [all.reduce((a, b) => Math.min(a, b)) - 3, all.reduce((a, b) => Math.max(a, b)) + 3];
+    const short = Math.max(0, 16 - (to - from + 1)); // never a sliver
+    from = Math.max(0, from - Math.floor(short / 2));
+    to = Math.min(size - 1, to + Math.ceil(short / 2));
+    return [from, to];
+  };
+  const [left, right] = span("c", grid.width);
+  const [top, bottom] = span("r", grid.height);
+  return {
+    ...grid, width: right - left + 1, height: bottom - top + 1,
+    min_x: grid.min_x + left, max_x: grid.min_x + right, max_y: grid.max_y - top, min_y: grid.max_y - bottom
+  };
+}
+
+// How each thing on a line between two squares is drawn. Anything open is drawn with a gap.
+function lineKind(edge) {
+  const words = `${edge.type} ${edge.label}`.toLowerCase();
+  if (/window/.test(words)) return "window";
+  if (/bars|portcullis|grate/.test(words)) return "bars";
+  if (/curtain/.test(words)) return "curtain";
+  if (/door|gate/.test(words)) return /\b(open|opened|ajar|broken|smashed|destroyed)\b/.test(words) ? "open" : /double/.test(words) ? "double" : "door";
+  if (/\barch|gap|breach|hole/.test(words)) return "gap";
+  return /wall|rock|stone/.test(words) ? "wall" : "other";
+}
+
+const LINE_LOOKS = { // colour, thickness (in squares) and dashes
+  wall: ["#b7abc9", 0.13], door: ["#d08f47", 0.3], window: ["#74b9e8", 0.1], bars: ["#b7abc9", 0.12, "0.08 0.1"], curtain: ["#b46fc0", 0.12], other: ["#d08f47", 0.09, "0.2 0.1"]
+};
+
+// The walls and doors on the lines between squares, as far as anyone has seen. A square is `c` across and `r` down, and the line is on
+// its right ("E") or above it ("N"). There's also a wall wherever open floor meets solid rock.
+function gridLines(grid, fog = fogView(grid)) {
+  const out = [];
+  const inside = (c, r) => c >= 0 && r >= 0 && c < grid.width && r < grid.height;
+  const taken = new Set();
+  for (const e of grid.edges || []) {
+    const pos = parseCoord(e.coord, grid);
+    if (!pos) continue;
+    const beside = e.side === "E" ? [pos.c + 1, pos.r] : [pos.c, pos.r - 1];
+    const seen = [[pos.c, pos.r], beside].some(([c, r]) => inside(c, r) && !fog.isHidden(squareName(grid, c, r)));
+    if (!seen) continue;
+    taken.add(`${pos.c},${pos.r},${e.side}`);
+    out.push({ ...pos, side: e.side, kind: lineKind(e), label: e.label || e.type });
+  }
+  const ground = {};
+  fog.terrain.forEach(t => { ground[String(t.coord).toUpperCase()] = terrainClass(t.type); });
+  if (!Object.values(ground).includes("ter-solid")) return out;
+  const state = (c, r) => {
+    if (!inside(c, r)) return "";
+    const name = squareName(grid, c, r);
+    return fog.isHidden(name) ? "" : ground[name] === "ter-solid" ? "solid" : ground[name] === "ter-wall" ? "" : "open";
+  };
+  for (let r = 0; r < grid.height; r++) for (let c = 0; c < grid.width; c++) {
+    const here = state(c, r);
+    if (!here) continue;
+    for (const [side, next] of [["E", state(c + 1, r)], ["N", state(c, r - 1)]]) {
+      if (next && next !== here && !taken.has(`${c},${r},${side}`)) out.push({ c, r, side, kind: "wall", label: "Wall" });
+    }
+  }
+  return out;
+}
+
+// The strokes that draw them, one list for each look, with a square as 1: { wall: [[x1, y1, x2, y2], ...] }
+function lineStrokes(lines) {
+  const out = {};
+  for (const { c, r, side, kind } of lines) {
+    const add = (look, from, to) => (out[look] ||= []).push(side === "E" ? [c + 1, r + from, c + 1, r + to] : [c + from, r, c + to, r]);
+    if (["wall", "bars", "window", "curtain", "other"].includes(kind)) { add(kind, 0, 1); continue; }
+    add("wall", 0, 0.16);
+    add("wall", 0.84, 1);
+    if (kind === "door") add("door", 0.18, 0.82);
+    if (kind === "double") { add("door", 0.16, 0.47); add("door", 0.53, 0.84); }
+    // An open door stands at right angles to its wall
+    if (kind === "open") (out.leaf ||= []).push(side === "E" ? [c + 1, r + 0.18, c + 1.5, r + 0.18] : [c + 0.18, r, c + 0.18, r + 0.5]);
+  }
+  return out;
+}
+
+const lineLook = look => look === "leaf" ? [LINE_LOOKS.door[0], 0.13] : LINE_LOOKS[look];
+
+function linesSvg(grid, fog) {
+  return Object.entries(lineStrokes(gridLines(grid, fog))).map(([look, strokes]) => {
+    const [colour, thick, dashes] = lineLook(look);
+    const d = strokes.map(([x1, y1, x2, y2]) => `M${+x1.toFixed(2)} ${+y1.toFixed(2)}L${+x2.toFixed(2)} ${+y2.toFixed(2)}`).join("");
+    return `<path d="${d}" fill="none" stroke="${colour}" stroke-width="${thick}" stroke-linecap="${look === "wall" ? "square" : "butt"}"${dashes ? ` stroke-dasharray="${dashes}"` : ""}/>`;
+  }).join("");
+}
+
 // A faint line round each area the DM names, such as D7. The server only sends squares they've explored.
 // Where an area carries on under the fog there's no line, because nobody knows where it ends.
 function areaMarks(grid, fog, tokenMap) {
@@ -2967,8 +3072,15 @@ function areaMarks(grid, fog, tokenMap) {
 function gridKeyHtml(grid) {
   const fog = fogView(grid);
   const has = cls => fog.terrain.some(t => terrainClass(t.type) === cls);
+  const kinds = new Set(gridLines(grid, fog).map(l => l.kind));
   const parts = [
     has("ter-wall") ? `<span><i class="key-wall"></i>Wall</span>` : "",
+    kinds.has("wall") ? `<span><i class="key-line"></i>Wall, on the line between squares</span>` : "",
+    has("ter-solid") ? `<span><i class="key-solid"></i>Solid rock or wall</span>` : "",
+    kinds.has("door") || kinds.has("double") ? `<span><i class="key-line shut"></i>Door, shut</span>` : "",
+    kinds.has("open") || kinds.has("gap") ? `<span><i class="key-line open"></i>Open door or archway</span>` : "",
+    kinds.has("bars") ? `<span><i class="key-line bars"></i>Bars</span>` : "",
+    kinds.has("window") ? `<span><i class="key-line window"></i>Window</span>` : "",
     has("ter-door") ? `<span><i class="key-door"></i>Door or archway</span>` : "",
     currentState?.grid_areas?.length ? `<span><i class="key-area"></i>Explored area, with its name</span>` : "",
     fog.hiddenCells.length ? `<span><i class="key-fog">?</i>Not explored yet, so it could be anything</span>` : ""
@@ -3244,6 +3356,7 @@ function openExtendGrid() {
   const grid = currentState?.active_grid;
   if (!grid?.width) return showToast("There's no battle grid yet. Ask the DM to set one up.");
   if (currentState.campaign?.archived) return showToast("This campaign is archived, so its grid can't change.");
+  if (grid.book_layout) return showToast("This grid is the book's whole map already, so there's nothing to add. More of it shows as you explore.", 5000);
   openTablePopup("Extend the grid", { kind: "grid-extend" }, `
     <div>Adds squares to the edges for everyone. Every square there now keeps its name, so you only need to add to your real table.${grid.fog_enabled ? " The new squares start hidden by the fog." : ""}</div>
     <div class="number-grid">${Object.entries(GRID_SIDES).map(([side, name]) => `
@@ -3293,6 +3406,16 @@ function closeTileInspector() {
   document.querySelectorAll(".grid-tile.selected").forEach(el => el.classList.remove("selected"));
 }
 
+// What's on the edges of a square, such as "Right: Oak door". Solid rock has walls all round, so it says nothing.
+function sidesOf(grid, coord, fog) {
+  const pos = parseCoord(coord, grid);
+  if (!pos || fog.terrain.some(t => t.type === "solid" && String(t.coord).toUpperCase() === coord)) return [];
+  return gridLines(grid, fog).flatMap(({ c, r, side, label }) =>
+    c === pos.c && r === pos.r ? [`${side === "E" ? "Right" : "Top"}: ${label}`]
+      : side === "E" && c === pos.c - 1 && r === pos.r ? [`Left: ${label}`]
+        : side === "N" && c === pos.c && r === pos.r + 1 ? [`Bottom: ${label}`] : []);
+}
+
 function renderTileInspector(coord) {
   const grid = currentState?.active_grid;
   const box = document.getElementById("tileInspector");
@@ -3335,6 +3458,8 @@ function renderTileInspector(coord) {
   } else {
     body += `<div class="meta-line">${hidden ? "Nobody has seen this square yet. It could be a wall, a room or anything else." : `No miniatures on ${escapeHtml(coord)}.`}</div>`;
   }
+  const sides = sidesOf(grid, coord, fog);
+  if (sides.length && !hidden) body += `<div class="meta-line">${escapeHtml(sides.join(" • "))}</div>`;
 
   if (allTokens.length) {
     const opts = allTokens.map(tk => `<option value="${escapeHtml(tk.token_id)}">${escapeHtml(tk.name)} (${escapeHtml(tk.coord)})</option>`).join("");
@@ -3396,7 +3521,7 @@ async function removeGridToken(tokenId, name) {
 }
 
 function downloadGridPng() {
-  const grid = currentState?.active_grid;
+  const grid = shownPart(currentState?.active_grid);
   if (!grid || !grid.width || !grid.height) return showToast("No active grid to export.");
 
   const cell = Math.min(76, Math.floor(3900 / Math.max(grid.width, grid.height))); // iPhones can't save a bigger picture
@@ -3451,9 +3576,26 @@ function downloadGridPng() {
     const y = padT + pos.r * cell + 3;
     ctx.fillStyle = terrainColorHex(t.type);
     ctx.fillRect(x, y, cell - 6, cell - 6);
+    if (t.type === "solid") return;
     ctx.fillStyle = "#f5efe6";
     ctx.font = "bold 11px sans-serif";
     ctx.fillText((t.label || t.type || "").slice(0, 11), x + (cell - 6) / 2, y + (cell - 6) / 2);
+  });
+
+  Object.entries(lineStrokes(gridLines(grid, fog))).forEach(([look, strokes]) => {
+    const [colour, thick, dashes] = lineLook(look);
+    ctx.save();
+    ctx.strokeStyle = colour;
+    ctx.lineWidth = thick * cell;
+    ctx.lineCap = look === "wall" ? "square" : "butt";
+    if (dashes) ctx.setLineDash(dashes.split(" ").map(n => n * cell));
+    ctx.beginPath();
+    strokes.forEach(([x1, y1, x2, y2]) => {
+      ctx.moveTo(padL + x1 * cell, padT + y1 * cell);
+      ctx.lineTo(padL + x2 * cell, padT + y2 * cell);
+    });
+    ctx.stroke();
+    ctx.restore();
   });
 
   const origin = originSquare(grid);
@@ -8032,7 +8174,7 @@ const tvGrid = () => document.querySelector("#tvStage > svg.big-grid");
 // The square at a point on the stage, or "" if there isn't one
 function tvSquareAt([px, py]) {
   const svg = tvGrid();
-  const grid = currentState?.active_grid;
+  const grid = shownPart(currentState?.active_grid);
   if (!svg || !grid) return "";
   const { width, height } = svg.viewBox.baseVal;
   const fit = Math.min(svg.clientWidth / width, svg.clientHeight / height);
@@ -8054,7 +8196,7 @@ function tapTvSquare(coord) {
 
 function renderTvTools() {
   const svg = tvGrid();
-  const grid = currentState?.active_grid;
+  const grid = shownPart(currentState?.active_grid);
   document.getElementById("tvTools").hidden = !svg;
   if (!svg || !grid) return;
   svg.querySelector(".tools")?.remove();
@@ -8274,11 +8416,12 @@ function bigGridSvg(grid, showHealth = true) {
   fog.terrain.forEach(t => {
     const p = at(t.coord);
     if (!p) return;
-    const label = String(t.label || t.type || "");
+    const label = t.type === "solid" ? "" : String(t.label || t.type || "");
     out += `<rect x="${p.x + 2}" y="${p.y + 2}" width="${cell - 4}" height="${cell - 4}" rx="5" fill="${terrainColorHex(t.type)}"/>
       <text class="ter" x="${p.x + cell / 2}" y="${p.y + cell / 2 + 4}">${escapeHtml(label.length > 10 ? `${label.slice(0, 9)}…` : label)}</text>`;
   });
   fog.hiddenCells.forEach(({ c, r }) => { out += `<rect x="${edge + c * cell}" y="${edge + r * cell}" width="${cell}" height="${cell}" fill="#050407"/><text class="unseen" x="${edge + (c + 0.5) * cell}" y="${edge + (r + 0.5) * cell + 8}">?</text>`; });
+  out += `<g transform="translate(${edge} ${edge}) scale(${cell})">${linesSvg(grid, fog)}</g>`;
   const origin = originSquare(grid);
   if (origin) out += `<rect class="origin" x="${edge + origin.c * cell + 3}" y="${edge + origin.r * cell + 3}" width="${cell - 6}" height="${cell - 6}" rx="4"/>`;
   const together = {};
@@ -8368,7 +8511,7 @@ function renderTvStage(state) {
     const unseen = fogView(state.active_grid).hiddenCells.length;
     caption([state.active_grid?.room_name, unseen ? "? means not explored yet" : ""].filter(Boolean).join(" • "));
     if (!state.active_grid?.width) return waiting("No battle grid yet");
-    const svg = bigGridSvg(state.active_grid);
+    const svg = bigGridSvg(shownPart(state.active_grid));
     return show(`grid:${svg}`, svg);
   }
   if (choice.view === "art" && choice.art_id) {
@@ -8767,7 +8910,7 @@ function buildPlan(grid) {
   pieces.sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind) || parseCoord(a.coord).r - parseCoord(b.coord).r || parseCoord(a.coord).c - parseCoord(b.coord).c);
   const covered = new Set(pieces.flatMap(p => p.squares));
   const draw = {};
-  fog.terrain.filter(t => !covered.has(String(t.coord).toUpperCase())).forEach(t => {
+  fog.terrain.filter(t => t.type !== "solid" && !covered.has(String(t.coord).toUpperCase())).forEach(t => {
     const name = t.label || t.type;
     (draw[name] = draw[name] || []).push(t.coord);
   });
@@ -9024,6 +9167,7 @@ function renderBuildGuide() {
       ${groups.map(([title, rows]) => `<div class="mini-group">${title}</div>${rows.map(miniRow).join("")}`).join("")}
       ${tokens.some(tk => tk.kind !== "player") ? "" : `<div class="popup-note">No NPCs or enemies in sight. They're added here as you notice them.</div>`}
     </div>
+    ${gridLines(grid).length ? `<div class="popup-note">The pale lines are walls, on the lines between squares. Orange boxes on them are doors.</div>` : ""}
     ${drawn.length ? `<div class="popup-section"><h4>Only in the app, unless you draw them</h4>${drawn.map(([name, squares]) =>
       `<div class="popup-small"><strong>${escapeHtml(name)}</strong>: ${escapeHtml(squares.join(", "))}</div>`).join("")}</div>` : ""}
     ${canAct ? `<div class="row-wrap">

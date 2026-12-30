@@ -71,6 +71,8 @@ function openExtractor(again = false) {
       <label class="toggle-row"><span id="exTextLabel">Text, for the DM to search</span><input id="exText" type="checkbox" checked /></label>
       <label class="toggle-row"><span>Maps</span><input id="exMaps" type="checkbox" checked /></label>
       <label class="toggle-row"><span>Characters and objects</span><input id="exPeople" type="checkbox" checked /></label>
+      <label class="toggle-row"><span>Battle grids, copied from the maps of insides</span><input id="exGrids" type="checkbox" checked /></label>
+      <div class="popup-small">${gridCostText()}</div>
     </div>
     <div class="popup-section" id="exRedo" style="display:none;">
       <h4>To redo or add pictures</h4>
@@ -80,6 +82,7 @@ function openExtractor(again = false) {
         <div class="popup-small">Any pictures saved from them are replaced. Count from the PDF's first page. If the AI finds nothing on one of them, the whole page is saved as a map.</div>
       </div>
       <label class="toggle-row"><span>Or redo every page in the book</span><input id="exAgain" type="checkbox" onchange="labelExtractStart()" /></label>
+      <button onclick="openBookGrids(document.getElementById('exBook').value)">⚔ Battle grids: make, check or redo them</button>
       <button onclick="openTidyBook(document.getElementById('exBook').value)">✏️ Fix its name, or remove bad pictures</button>
     </div>
     <button class="gold" id="btnExtract" onclick="startExtraction()">Start</button>
@@ -243,9 +246,9 @@ function startExtraction() {
   const files = extractFiles();
   const many = queueing();
   const loaded = new Set([...sel.options].map(o => o.value));
-  const want = { text: document.getElementById("exText").checked, maps: document.getElementById("exMaps").checked, people: document.getElementById("exPeople").checked };
+  const want = { text: document.getElementById("exText").checked, maps: document.getElementById("exMaps").checked, people: document.getElementById("exPeople").checked, grids: document.getElementById("exGrids").checked };
   if (!files.length) return showToast("Choose the book's PDF first.");
-  if (!want.text && !want.maps && !want.people) return showToast("Tick at least one thing to take out.");
+  if (!want.text && !want.maps && !want.people && !want.grids) return showToast("Tick at least one thing to take out.");
   if (many && !files.every(isPdf)) return showToast("Choose map pictures by themselves, so it's clear which book they're from.", 5000);
   const read = (select, title, theirFiles) => ({
     bookId: select.value || newBookId(title), title: select.value ? select.selectedOptions[0].textContent : title.trim(), isNew: !select.value, files: theirFiles
@@ -260,11 +263,13 @@ function startExtraction() {
   if (!pages) return showToast("Write the pages like 12, 45-47.");
   if (pages.length) want.text = false;
   const again = !many && document.getElementById("exAgain").checked;
-  runQueue(books.map(b => ({
-    bookId: b.bookId, title: b.title, files: b.files, want: { ...want }, pages, again, state: "waiting", stage: "Opening the book", done: 0, total: 0,
-    counts: { text: 0, maps: 0, people: 0 }, problems: [], savedNow: new Set(), looked: new Set(), noCopy: new Set(), gaps: new Map(), stop: false
-  })));
+  runQueue(books.map(b => newJob({ bookId: b.bookId, title: b.title, files: b.files, want: { ...want }, pages, again })));
 }
+
+const newJob = job => ({
+  files: [], pages: [], again: false, state: "waiting", stage: "Opening the book", done: 0, total: 0, counts: { text: 0, maps: 0, people: 0, grids: 0 },
+  problems: [], savedNow: new Set(), looked: new Set(), noCopy: new Set(), gaps: new Map(), gridCosts: {}, gridsToSee: new Set(), noGrid: new Set(), stop: false, ...job
+});
 
 /* ---- Putting a book right ---- */
 
@@ -327,7 +332,8 @@ const needsRetry = job => job.state !== "done" || job.problems.length > 0;
 function gotFrom({ counts }) {
   return [
     counts.text ? `${plural(counts.text, "page")} of text` : "", counts.maps ? plural(counts.maps, "map") : "",
-    counts.people ? plural(counts.people, "picture") + " of characters and objects" : ""
+    counts.people ? plural(counts.people, "picture") + " of characters and objects" : "",
+    counts.grids ? plural(counts.grids, "battle grid") : ""
   ].filter(Boolean).join(", ");
 }
 
@@ -344,7 +350,8 @@ function bookResult(job, many) {
     ${problems.length ? `<div class="popup-warning">${plural(problems.length, "part")} couldn't be saved.<br />${problems.slice(0, 5).map(escapeHtml).join("<br />")}</div>` : ""}
     ${gaps.length ? `<div class="popup-warning">Going by the numbers printed in the book, ${gaps.length === 1 ? "this map wasn't" : "these maps weren't"} found: ${gaps.map(escapeHtml).join(", ")}. If you can see one in the PDF, put its page in "Redo only these pages".</div>` : ""}
     ${job.noCopy.size ? `<div class="popup-note">${plural(job.noCopy.size, "map")} couldn't be cleaned of the DM's secrets, so ${job.noCopy.size === 1 ? "it stays" : "they stay"} hidden from players.</div>` : ""}
-    <div class="popup-note">Put the PDF in this Google Drive folder if it isn't there already, and make the folder if you can't see it: <strong>${escapeHtml(bookFolder(job.bookId))}</strong></div>`;
+    ${gridResult(job)}
+    ${!job.files.length ? "" : `<div class="popup-note">Put the PDF in this Google Drive folder if it isn't there already, and make the folder if you can't see it: <strong>${escapeHtml(bookFolder(job.bookId))}</strong></div>`}`;
 }
 
 function renderExtraction() {
@@ -362,14 +369,14 @@ function renderExtraction() {
     <progress ${job.total ? `value="${job.done}" max="${job.total}"` : ""} aria-label="${escapeHtml(job.stage)}"></progress>
     ${extraction.waiting ? `<div class="popup-warning">${escapeHtml(extraction.waiting)}</div>` : ""}
     <div class="popup-note">${got ? `Saved so far: ${got}.` : "Nothing saved yet."}</div>
-    <div class="popup-note"><strong>Leave this page on the screen, with the laptop plugged in and its lid open.</strong> That keeps the laptop awake. In the background the work goes on, but the laptop may fall asleep and pause it. You can close this pop-up. If the page is closed or reloaded, choose the same PDFs again and it carries on from what was saved.</div>
+    <div class="popup-note"><strong>Leave this page on the screen, with the laptop plugged in and its lid open.</strong> That keeps the laptop awake. In the background the work goes on, but the laptop may fall asleep and pause it. You can close this pop-up. If the page is closed or reloaded, ${job.files.length ? "choose the same PDFs again" : "press the same button again"} and it carries on from what was saved.</div>
     <button ${stop ? "disabled" : ""} onclick="stopExtraction()">${stop ? "Stopping..." : many ? "Stop all" : "Stop"}</button>`);
   }
   extraction.unseen = false;
   const missing = jobs.filter(j => needsRetry(j) && !j.hopeless);
   setTablePopupBody(`
     ${jobs.map(j => many ? `<div class="popup-section">${bookResult(j, true)}</div>` : bookResult(j, false)).join("")}
-    <div class="popup-note">The DM uses what was saved from now on. Maps stay hidden until your party reaches them. For a new campaign, choose ${many ? "one of these" : `<strong>${escapeHtml(jobs[0].title)}</strong>`} as its adventure book.</div>
+    ${jobs.some(j => j.files.length) ? `<div class="popup-note">The DM uses what was saved from now on. Maps stay hidden until your party reaches them. For a new campaign, choose ${many ? "one of these" : `<strong>${escapeHtml(jobs[0].title)}</strong>`} as its adventure book.</div>` : ""}
     ${missing.length ? `<button class="gold" onclick="retryExtraction()">Retry only what's missing</button>` : ""}
     <button class="${missing.length ? "" : "gold"}" onclick="openExtractor(true)">Do another</button>
     <button onclick="closeTablePopup()">Close</button>
@@ -575,6 +582,7 @@ async function extractBook(job) {
         await task.destroy().catch(() => {}); // gives back the memory before the next book
       }
     }
+    if (job.want.grids) await makeGrids(job);
     job.state = "done";
     job.hopeless = job.textLocked && job.problems.length === 1;
   } catch (e) {
@@ -790,6 +798,166 @@ async function extractPicture(job, file) {
   }
 }
 
+/* ---- Battle grids copied from the book's maps ----
+   The server does one step for each request, and remembers where it got to. Pages are named here, never places, because the people pressing
+   the buttons are playing the campaign. Only comparing one with the map shows it, for someone who has said yes to that. */
+
+// Google doubles the price on 01/01/2027. The figures are a guess until some have been made.
+const gridCostText = () => `The AI reads each map in small pieces and checks them, so this costs more than the rest: a guess is ${Date.now() < Date.UTC(2027, 0, 1) ? "10p to 80p for each map, and double that from 01/01/2027" : "20p to £1.60 for each map"}. Big dungeons cost the most.`;
+const dollars = n => n < 0.01 ? "less than 1 cent" : `about $${n.toFixed(2)}`;
+const GRID_STAGES = { read: "reading the map", check: "comparing it with the book", recheck: "checking what changed" };
+
+async function makeGrids(job) {
+  extractStep(job, "Finding the maps", 0, 0);
+  const { maps } = await extractTry(job, () => apiFetch(bookPath(job.bookId, "/grids")));
+  const todo = maps.filter(m => job.only ? job.only === m.map_id && !job.counts.grids
+    : ["none", "making"].includes(m.state) && (!job.pages.length || job.pages.includes(m.page)));
+  for (const [i, m] of todo.entries()) {
+    const name = `Battle grid ${i + 1} of ${todo.length} (page ${m.page})`;
+    let restart = Boolean(job.restart);
+    extractStep(job, `${name}: measuring the squares`, 0, 0);
+    try {
+      for (;;) {
+        const res = await extractTry(job, () => apiFetch(bookPath(job.bookId, `/maps/${encodeURIComponent(m.map_id)}/grid`), "POST", { restart, note: job.note || "" }));
+        restart = job.restart = false;
+        job.gridCosts[m.map_id] = res.dollars;
+        if (!res.finished) {
+          extractStep(job, `${name}: ${GRID_STAGES[res.stage] || "working on it"}`, res.done, res.of);
+          continue;
+        }
+        if (res.state === "unsuitable") job.noGrid.add(m.page);
+        else job.counts.grids++;
+        if (res.state === "look") job.gridsToSee.add(m.page);
+        break;
+      }
+    } catch (e) {
+      if (endsBook(e)) throw e;
+      job.problems.push(`Battle grid for page ${m.page}: ${e.message}`);
+    }
+  }
+}
+
+const pageList = pages => `${pages.size === 1 ? "page" : "pages"} ${[...pages].sort((a, b) => a - b).join(", ")}`;
+
+function gridResult(job) {
+  const spent = Object.values(job.gridCosts).reduce((a, b) => a + b, 0);
+  if (!Object.keys(job.gridCosts).length) return "";
+  return `
+    <div class="popup-note">The battle grids cost ${dollars(spent)}. The AI compared each one with its map as it went.</div>
+    ${job.gridsToSee.size ? `<div class="popup-warning">Worth comparing yourselves, because something didn't quite add up: ${pageList(job.gridsToSee)}.</div>` : ""}
+    ${job.noGrid.size ? `<div class="popup-note">No floor plan with squares was found on ${pageList(job.noGrid)}, so the DM copies that by eye, as before.</div>` : ""}
+    <button data-book="${escapeHtml(job.bookId)}" onclick="openBookGrids(this.dataset.book)">⚔ See or check the battle grids</button>`;
+}
+
+function gridStateText(m) {
+  if (m.state === "none") return "Not made yet";
+  if (m.state === "making") return "Started, but not finished";
+  if (m.state === "unsuitable") return "No floor plan with squares was found";
+  return m.checked_by ? `✓ Ready, and checked by ${m.checked_by}` : m.state === "look" ? "⚠ Ready, but worth comparing with the book" : "Ready";
+}
+
+async function openBookGrids(bookId) {
+  if (extraction?.running) return renderExtraction();
+  openTablePopup("⚔ Battle Grids from the Book", { kind: "book-grids", bookId }, `<div class="popup-note">Opening the book...</div>`);
+  const popup = tablePopup;
+  let data;
+  try {
+    data = await apiFetch(bookPath(bookId, "/grids"));
+  } catch (e) {
+    if (tablePopup === popup) setTablePopupBody(`<div class="popup-note">${escapeHtml(e.message)}</div>`);
+    return;
+  }
+  if (tablePopup !== popup) return;
+  const { maps, title } = data;
+  popup.title = title;
+  popup.maps = maps;
+  const left = maps.filter(m => ["none", "making"].includes(m.state)).length;
+  const made = maps.filter(m => ["good", "look"].includes(m.state));
+  const spent = made.map(m => m.dollars).filter(Boolean);
+  // Two maps on one page are told apart by a letter
+  const label = m => {
+    const same = maps.filter(x => x.page === m.page);
+    return `Page ${m.page}${same.length > 1 ? ` (${String.fromCharCode(97 + same.indexOf(m))})` : ""}`;
+  };
+  if (!maps.length) {
+    return setTablePopupBody(`<div>No maps of the insides of places have been taken out of ${escapeHtml(title)} yet.</div>
+      <button class="gold" onclick="openExtractor(true)">📥 Open the Book Extractor</button>`);
+  }
+  setTablePopupBody(`
+    <div>Copies each indoor map in <strong>${escapeHtml(title)}</strong> square by square, once. When your party gets there, the DM puts that grid up as it is, under the fog, instead of drawing its own.</div>
+    <div role="status"><strong>${made.length} of ${maps.length} ready.</strong></div>
+    ${left ? `
+    <div class="popup-note">${gridCostText()}${spent.length ? ` The ${spent.length} made so far cost ${dollars(spent.reduce((a, b) => a + b, 0) / spent.length)} each.` : " Try one first, to see what it really costs."}</div>
+    <button class="gold" onclick="startGrids()">Make ${left === 1 ? "the last one" : `all ${left}`}</button>` : ""}
+    <div class="popup-section">
+      <h4>By page, so nothing is given away</h4>
+      ${maps.map(m => `
+        <div class="offer-row">
+          <div class="offer-text"><strong>${label(m)}</strong><div class="popup-note">${escapeHtml(gridStateText(m))}${m.dollars ? ` • ${dollars(m.dollars)}` : ""}</div></div>
+          ${["good", "look"].includes(m.state) ? `<button data-map="${escapeHtml(m.map_id)}" data-label="${label(m)}" onclick="askCompareGrid(this.dataset.map, this.dataset.label)">Compare</button>`
+            : `<button data-map="${escapeHtml(m.map_id)}" onclick="startGrids(this.dataset.map)">${m.state === "none" ? "Make it" : m.state === "making" ? "Carry on" : "Try again"}</button>`}
+        </div>`).join("")}
+    </div>`);
+}
+
+function startGrids(mapId = "", restart = false, note = "") {
+  if (extraction?.running) return renderExtraction();
+  const { bookId, title, maps } = tablePopup;
+  const again = restart || maps.find(m => m.map_id === mapId)?.state === "unsuitable";
+  runQueue([newJob({ bookId, title, want: { grids: true }, only: mapId, restart: again, note })]);
+}
+
+function askCompareGrid(mapId, label) {
+  const { bookId, title, maps } = tablePopup;
+  openTablePopup(`Compare ${label}`, { kind: "compare-grid", bookId, title, maps, mapId, label }, `
+    <div class="popup-warning">This shows the whole map from the book beside its grid, with every room, secret door and name on it. If you're playing this campaign, you may want someone else to look.</div>
+    <button class="gold" onclick="compareGrid()">Show me anyway</button>
+    <button data-book="${escapeHtml(bookId)}" onclick="openBookGrids(this.dataset.book)">Back</button>`);
+}
+
+async function compareGrid() {
+  const popup = tablePopup;
+  const { bookId, mapId } = popup;
+  setTablePopupBody(`<div class="popup-note">Laying them side by side...</div>`);
+  let data;
+  try {
+    data = await apiFetch(bookPath(bookId, `/maps/${encodeURIComponent(mapId)}/grid`));
+  } catch (e) {
+    if (tablePopup === popup) setTablePopupBody(`<div class="popup-note">${escapeHtml(e.message)}</div>`);
+    return;
+  }
+  if (tablePopup !== popup) return;
+  setTablePopupBody(`
+    <div><strong>${escapeHtml(data.title)}</strong></div>
+    ${data.why ? `<div class="popup-warning">What didn't quite add up: ${escapeHtml(data.why)}.</div>` : ""}
+    ${data.checked_by ? `<div class="popup-note">✓ Checked by ${escapeHtml(data.checked_by)}.</div>` : ""}
+    <div class="popup-note">Tap a picture to make it bigger. Look for rooms, corridors and doors that are missing or in the wrong place. Furniture and drawings don't have to match.</div>
+    ${data.parts.map(p => `
+    <div class="popup-section">
+      ${data.parts.length > 1 ? `<h4>${escapeHtml(p.name)}</h4>` : ""}
+      <div class="compare-grids">
+        <figure><img src="${p.map}" alt="The book's map" data-title="The book's map" onclick="openLightboxFromImg(this)" /><figcaption>The book</figcaption></figure>
+        <figure><img src="${p.grid}" alt="The battle grid" data-title="The battle grid" onclick="openLightboxFromImg(this)" /><figcaption>The app's grid</figcaption></figure>
+      </div>
+    </div>`).join("")}
+    <button class="gold" onclick="approveGrid()">✓ It's right</button>
+    <div class="popup-section">
+      <h4>It's wrong</h4>
+      <div class="field"><label for="gridNote">What's wrong with it? This helps the AI.</label>
+        <input id="gridNote" maxlength="400" autocomplete="off" placeholder="e.g. The bottom left room is missing" /></div>
+      <button onclick="startGrids(tablePopup.mapId, true, fieldValue('gridNote').trim())">Make it again</button>
+      <div class="popup-small">The one there now is used until the new one is finished. It costs about the same as the first time.</div>
+    </div>
+    <button data-book="${escapeHtml(bookId)}" onclick="openBookGrids(this.dataset.book)">Back</button>`);
+}
+
+async function approveGrid() {
+  const { bookId, mapId } = tablePopup;
+  if (!await runTableAction(() => apiFetch(bookPath(bookId, `/maps/${encodeURIComponent(mapId)}/grid/approve`), "POST"))) return;
+  showToast("Marked as checked.");
+  openBookGrids(bookId);
+}
+
 /* ---- The maps in this campaign's book ---- */
 
 const BOOK_MAP_KINDS = { macro: "World or city", local: "Streets", battle: "Inside a place (battle grid)" };
@@ -815,7 +983,7 @@ async function openBookMaps(spoilers = false) {
   const { macro, local, battle } = data.by_scale;
   setTablePopupBody(`
     <div>${plural(data.count, "map")} loaded: ${macro} of worlds and cities, ${local} of streets, and ${battle} of the insides of places.</div>
-    <div class="popup-note">The DM unrolls each one when your party gets there, and copies the insides of places onto the battle grid.</div>
+    <div class="popup-note">The DM unrolls each one when your party gets there, and puts the insides of places on the battle grid.</div>
     <div class="popup-section">
       <h4>Your party has seen</h4>
       ${data.shown.length ? data.shown.map(m => `
@@ -837,6 +1005,7 @@ async function openBookMaps(spoilers = false) {
         </div>`).join("")}
     </div>` : `
     <button class="admin-only" onclick="openBookMaps(true)">👁 List every map (spoilers)</button>`}
+    ${battle && data.book_id ? `<button class="gold admin-only" data-book="${escapeHtml(data.book_id)}" onclick="openBookGrids(this.dataset.book)">⚔ Turn them into battle grids</button>` : ""}
     <button class="admin-only" onclick="openExtractor()">📥 Load more from a book</button>
   `);
 }

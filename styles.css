@@ -958,6 +958,10 @@ details.tool-log ul { margin: 6px 0 2px 16px; }
 }
 
 .grid-tile.ter-wall { background: #3b3742; border-color: #5b5566; }
+.grid-tile.ter-solid { background: #35303f; border-color: #3f394b; }
+/* Walls and doors on the lines between squares. It covers the squares but not their names, and half of each 2px gap round them. */
+#gridSub { white-space: normal; }
+.grid-lines { position: absolute; grid-column: 2 / -1; grid-row: 2 / -1; inset: -1px; width: calc(100% + 2px); height: calc(100% + 2px); z-index: 2; overflow: visible; pointer-events: none; }
 .grid-tile.ter-door { background: #5a3c22; border-color: #c58c4d; }
 .grid-tile.ter-bar { background: #4d3320; border-color: #a87544; }
 .grid-tile.ter-table { background: #3d2c21; border-color: #8a6443; }
@@ -985,6 +989,12 @@ details.tool-log ul { margin: 6px 0 2px 16px; }
 .grid-key span { display: inline-flex; align-items: center; gap: 6px; }
 .grid-key i { width: 16px; height: 16px; flex: none; border: 1px solid #6f6480; border-radius: 3px; font: 700 0.7rem/14px sans-serif; text-align: center; }
 .key-wall { background: #504a59; }
+.key-solid { background: #35303f; }
+.grid-key i.key-line { width: 20px; height: 6px; border: none; border-radius: 0; background: #b7abc9; }
+.grid-key i.key-line.shut { height: 9px; background: linear-gradient(90deg, #b7abc9 0 20%, #d08f47 20% 80%, #b7abc9 80%); }
+.grid-key i.key-line.open { background: linear-gradient(90deg, #b7abc9 0 25%, transparent 25% 75%, #b7abc9 75%); }
+.grid-key i.key-line.bars { background: repeating-linear-gradient(90deg, #b7abc9 0 3px, transparent 3px 6px); }
+.grid-key i.key-line.window { background: #74b9e8; }
 .key-door { background: #9e6b37; }
 .key-area { border: 1px dashed rgba(143, 211, 200, 0.8) !important; }
 /* Areas the DM names, such as D7 */
@@ -1983,3 +1993,10 @@ body.practice nav.bottom-nav { grid-template-columns: repeat(3, 1fr); }
 .hero-picker legend { color: var(--gold); font-size: 0.82rem; padding: 0 6px; }
 .hero-picker .toggle-row { min-height: 44px; cursor: pointer; }
 .hero-picker .toggle-row span { min-width: 0; overflow-wrap: anywhere; }
+
+/* A book's map beside the battle grid made from it */
+.compare-grids { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: start; }
+.compare-grids figure { margin: 0; min-width: 0; }
+.compare-grids img { width: 100%; display: block; border-radius: 6px; cursor: zoom-in; }
+.compare-grids figcaption { text-align: center; font-size: 0.82rem; color: var(--muted); padding-top: 4px; }
+@media (max-width: 640px) { .compare-grids { grid-template-columns: 1fr; } }

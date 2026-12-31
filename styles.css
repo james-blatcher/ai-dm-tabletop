@@ -2003,3 +2003,8 @@ body.practice nav.bottom-nav { grid-template-columns: repeat(3, 1fr); }
 .compare-grids img { width: 100%; display: block; border-radius: 6px; cursor: zoom-in; }
 .compare-grids figcaption { text-align: center; font-size: 0.82rem; color: var(--muted); padding-top: 4px; }
 @media (max-width: 640px) { .compare-grids { grid-template-columns: 1fr; } }
+
+/* Voices: a character's own, and the shared speed */
+.voice-about { font-size: 0.87rem; }
+.voice-box select { width: 100%; min-width: 0; margin-top: 4px; }
+.speed-marks { display: flex; justify-content: space-between; font-size: 0.7rem; color: var(--muted); }

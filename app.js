@@ -89,7 +89,7 @@ function loadPrefs() {
     followSound: localStorage.getItem("aidm_follow_sound") === "true",
     effects: localStorage.getItem("aidm_effects") !== "false",
     ttsVoiceName: localStorage.getItem("aidm_voice") || "",
-    ttsRate: parseFloat(localStorage.getItem("aidm_rate") || "1.0")
+    speechSpeed: localStorage.getItem("aidm_speed") || "normal"
   };
 }
 
@@ -112,7 +112,7 @@ function storePrefs() {
   localStorage.setItem("aidm_ai_voices", String(prefs.aiVoices));
   localStorage.setItem("aidm_narrator", prefs.narrator);
   localStorage.setItem("aidm_voice", prefs.ttsVoiceName);
-  localStorage.setItem("aidm_rate", String(prefs.ttsRate));
+  localStorage.setItem("aidm_speed", prefs.speechSpeed);
 }
 
 /* ---- What the whole party shares: painting and which voices read. Saved with the campaign, by admins only ---- */
@@ -124,8 +124,20 @@ const PARTY_SETTINGS = {
   paint_places: ["autoPaintPlaces", "cfgAutoPaintPlaces", true],
   npc_voices: ["npcVoices", "cfgNpcVoices", true],
   ai_voices: ["aiVoices", "cfgAiVoices", false],
-  narrator: ["narrator", "cfgNarrator", ""]
+  narrator: ["narrator", "cfgNarrator", ""],
+  speech_speed: ["speechSpeed", "cfgSpeed", "normal"]
 };
+// How fast every voice reads, AI or not. The names must match PartySettings in the backend's main.py
+const SPEECH_SPEEDS = [["slow", "Slow", 0.85], ["normal", "Normal", 1], ["quick", "Quick", 1.15], ["fast", "Fast", 1.3]];
+const speechRate = (speed = prefs.speechSpeed) => (SPEECH_SPEEDS.find(([id]) => id === speed) || SPEECH_SPEEDS[1])[2];
+const chosenSpeed = () => SPEECH_SPEEDS[Number(document.getElementById("cfgSpeed").value)][0];
+
+function showSpeechSpeed() {
+  const label = SPEECH_SPEEDS.find(([id]) => id === chosenSpeed())[1];
+  document.getElementById("cfgSpeedVal").textContent = label;
+  document.getElementById("cfgSpeed").setAttribute("aria-valuetext", label);
+}
+
 const handedOver = new Set(); // campaigns this device has given its old settings to
 let partyShown = null; // what Settings showed when it opened, so Save only sends what was changed
 
@@ -166,8 +178,10 @@ function showPartySettings() {
     const input = document.getElementById(id);
     input.disabled = isPlayer();
     partyShown[key] = prefs[pref];
-    if (key !== "narrator") input.checked = prefs[pref]; // loadNarrators fills that one in
+    if (key === "speech_speed") input.value = String(Math.max(0, SPEECH_SPEEDS.findIndex(([id]) => id === prefs[pref])));
+    else if (key !== "narrator") input.checked = prefs[pref]; // loadNarrators fills that one in
   });
+  showSpeechSpeed();
   document.getElementById("partySettingsNote").textContent = isPlayer()
     ? "The same for everyone in this campaign. An admin chooses these."
     : "The same for everyone in this campaign, on every device.";
@@ -181,7 +195,7 @@ function changedPartySettings() {
   Object.entries(PARTY_SETTINGS).forEach(([key, [, id]]) => {
     const input = document.getElementById(id);
     if (key === "narrator" && !(narratorChoices && document.getElementById("cfgAiVoices").checked)) return;
-    const now = key === "narrator" ? input.value : input.checked;
+    const now = key === "narrator" ? input.value : key === "speech_speed" ? chosenSpeed() : input.checked;
     if (now !== partyShown[key]) changed[key] = now;
   });
   return Object.keys(changed).length ? changed : null;
@@ -771,8 +785,6 @@ async function openSettings() {
   document.getElementById("cfgHelper").checked = prefs.helper;
   document.getElementById("cfgAutoRead").checked = prefs.autoReadDm;
   showPartySettings();
-  document.getElementById("cfgRate").value = String(prefs.ttsRate);
-  document.getElementById("cfgRateVal").textContent = `${prefs.ttsRate.toFixed(2)}×`;
   populateVoiceSelect();
   document.getElementById("settingsModal").classList.add("open");
 
@@ -961,7 +973,6 @@ async function saveSettings(event) {
   prefs.helper = document.getElementById("cfgHelper").checked;
   prefs.autoReadDm = document.getElementById("cfgAutoRead").checked;
   prefs.ttsVoiceName = document.getElementById("cfgVoice").value;
-  prefs.ttsRate = parseFloat(document.getElementById("cfgRate").value || "1.0");
   savePrefs();
 
   if (prevCamp !== config.campaignId) leaveOldCampaign();
@@ -1094,8 +1105,8 @@ function speakParts(parts, btnEl = null) {
 
 function testTtsVoice() {
   prefs.ttsVoiceName = document.getElementById("cfgVoice").value;
-  prefs.ttsRate = parseFloat(document.getElementById("cfgRate").value || "1.0");
-  speakText("The rain lashes the cobblestones of Baldur's Gate as the heavy oak door of the Elfsong Tavern creaks open. Roll for initiative!");
+  const text = "The rain lashes the cobblestones of Baldur's Gate as the heavy oak door of the Elfsong Tavern creaks open. Roll for initiative!";
+  speakParts([{ voice: narratorVoice(), pitch: 1, rate: speechRate(sharesSettings() ? chosenSpeed() : undefined), text }]);
 }
 
 /* --------------------------------------------------------------------------
@@ -1900,8 +1911,6 @@ function renderNpcDossier(n) {
       </div>
     </div>
 
-    ${tvMode ? "" : npcVoiceHtml(n)}
-
     <div class="sheet-section">
       <h4>Short Description</h4>
       <div style="font-size:0.87rem;">${escapeHtml(n.short_description || "No description logged yet.")}</div>
@@ -1922,7 +1931,10 @@ function renderNpcDossier(n) {
       </div>
       ${questsHtml}
     </div>
+
+    ${tvMode ? "" : npcVoiceHtml(n)}
   `;
+  if (!tvMode) fillVoice("npc", id);
 }
 
 async function patchNpcRecord(npcId, payload) {
@@ -3949,11 +3961,14 @@ function renderFullSheet(c) {
 
     ${styleHtml(c)}
 
+    ${heroVoiceHtml(c)}
+
     <div class="row-wrap sheet-housekeeping admin-only">
       <button class="sm not-practice" data-char="${escapeHtml(c.char_id)}" onclick="openResetCharacter(this.dataset.char)">♻ Reset Character</button>
       <button class="sm danger not-practice" data-char="${escapeHtml(c.char_id)}" onclick="openDeleteCharacter(this.dataset.char)">🗑 Delete Character</button>
     </div>
   `;
+  fillVoice("hero", c.char_id);
 }
 
 async function syncCharacterDrive(charId, defaultFolder) {
@@ -7406,7 +7421,7 @@ function clearStage18() {
 const VOICE_PARTS = {
   tone: ["Voice", [["", "Either"], ["feminine", "Feminine"], ["masculine", "Masculine"]]],
   pitch: ["Pitch", [["", "Normal"], ["deep", "Deep"], ["high", "High"]]],
-  pace: ["Pace (device voice)", [["", "Normal"], ["slow", "Slow"], ["quick", "Quick"]]]
+  pace: ["Pace", [["", "Normal"], ["slow", "Slow"], ["quick", "Quick"]]]
 };
 // Devices don't say which of their voices are which, so this goes by the names Apple, Google and Microsoft use
 const FEMININE_VOICES = /female|kate|serena|martha|catherine|karen|moira|tessa|samantha|nicky|fiona|flo\b|sandy|shelley|grandma|kathy|stephanie|allison|ava\b|susan|victoria|zoe|hazel|libby|sonia|maisie|zira|aria|jenny|michelle|natasha|clara|emily|isha|veena|joelle|noelle/i;
@@ -7442,13 +7457,13 @@ function voiceFor(name, wanted = {}) {
   return {
     voice: pool.length ? pool[(number >>> 3) % pool.length] : narrator,
     pitch: Math.max(0.4, Math.min(1.8, pitch)),
-    rate: (prefs.ttsRate || 1) * ({ slow: 0.84, quick: 1.16 }[wanted.pace] || 1)
+    rate: speechRate() * ({ slow: 0.84, quick: 1.16 }[wanted.pace] || 1)
   };
 }
 
 // The DM writes an NPC's words as **Name:** "...", in a paragraph of their own
 function speechParts(raw) {
-  const plain = { voice: narratorVoice(), pitch: 1, rate: prefs.ttsRate || 1 };
+  const plain = { voice: narratorVoice(), pitch: 1, rate: speechRate() };
   const parts = [];
   const say = (text, how) => {
     const clean = cleanTextForSpeech(text);
@@ -7481,27 +7496,31 @@ function speechParts(raw) {
 function npcVoiceHtml(n) {
   const id = escapeHtml(n.npc_id || n.entity_id);
   const voice = n.voice || {};
+  const manner = `
+      <div class="field"><label for="npcVoice_manner">How they talk (for the AI voices)</label>
+        <input id="npcVoice_manner" maxlength="120" data-npc="${id}" value="${escapeHtml(voice.manner || "")}" placeholder="e.g. elderly, Scottish, gruff, impatient" onchange="saveNpcVoice(this.dataset.npc)" /></div>`;
+  if (aiVoicesOn()) return aiVoiceHtml("npc", n.npc_id || n.entity_id, manner);
+  const about = Object.entries(VOICE_PARTS).map(([part, [, choices]]) => voice[part] && choices.find(([value]) => value === voice[part])?.[1]).filter(Boolean);
   return `
     <div class="sheet-section">
       <div class="row-wrap between">
-        <h4 style="border:none; padding:0;">Read-Aloud Voice</h4>
-        <div class="row-wrap">
-          ${aiVoicesOn() ? `<button class="xs" data-npc="${id}" onclick="anotherNpcVoice(this)">🎭 Try another</button>` : ""}
-          <button class="xs" data-npc="${id}" onclick="testNpcVoice(this.dataset.npc)">🔊 Test</button>
-        </div>
+        <h4 style="border:none; padding:0;">Voice</h4>
+        <button class="xs" data-npc="${id}" onclick="testNpcVoice(this.dataset.npc)">🔊 Test</button>
       </div>
+      <div class="voice-about">${escapeHtml([about.join(", ").toLowerCase(), voice.manner].filter(Boolean).map(t => t[0].toUpperCase() + t.slice(1)).join(". ") || "Nothing set yet.")}</div>
       <div class="number-grid">${Object.entries(VOICE_PARTS).map(([part, [label, choices]]) => `
         <div class="field"><label for="npcVoice_${part}">${label}</label>
           <select id="npcVoice_${part}" data-npc="${id}" onchange="saveNpcVoice(this.dataset.npc)">${choices.map(([value, text]) =>
             `<option value="${value}" ${value === (voice[part] || "") ? "selected" : ""}>${text}</option>`).join("")}</select></div>`).join("")}
       </div>
-      <div class="field"><label for="npcVoice_manner">How they talk (for the AI voices)</label>
-        <input id="npcVoice_manner" maxlength="120" data-npc="${id}" value="${escapeHtml(voice.manner || "")}" placeholder="e.g. elderly, Scottish, gruff, impatient" onchange="saveNpcVoice(this.dataset.npc)" /></div>
+      ${manner}
     </div>`;
 }
 
 function saveNpcVoice(npcId) {
-  const voice = Object.fromEntries(Object.keys(VOICE_PARTS).map(part => [part, document.getElementById(`npcVoice_${part}`).value]));
+  // With the AI voices on, the three device settings aren't there to read, so they stay as they are
+  const old = findNpc(npcId)?.voice || {};
+  const voice = Object.fromEntries(Object.keys(VOICE_PARTS).map(part => [part, document.getElementById(`npcVoice_${part}`)?.value ?? old[part] ?? ""]));
   voice.manner = document.getElementById("npcVoice_manner").value.trim();
   return patchNpcRecord(npcId, { voice });
 }
@@ -7509,7 +7528,6 @@ function saveNpcVoice(npcId) {
 function testNpcVoice(npcId) {
   const npc = findNpc(npcId);
   if (!npc) return;
-  if (aiVoicesOn()) return testNpcAiVoice(npc);
   speakParts([{ ...voiceFor(npc.name, npc.voice || {}), text: `I am ${npc.name}. Choose your next words with care.` }]);
 }
 

@@ -71,8 +71,6 @@ function openExtractor(again = false) {
       <label class="toggle-row"><span id="exTextLabel">Text, for the DM to search</span><input id="exText" type="checkbox" checked /></label>
       <label class="toggle-row"><span>Maps</span><input id="exMaps" type="checkbox" checked /></label>
       <label class="toggle-row"><span>Characters and objects</span><input id="exPeople" type="checkbox" checked /></label>
-      <label class="toggle-row"><span>Battle grids, copied from the maps of insides</span><input id="exGrids" type="checkbox" checked /></label>
-      <div class="popup-small">${gridCostText()}</div>
     </div>
     <div class="popup-section" id="exRedo" style="display:none;">
       <h4>To redo or add pictures</h4>
@@ -246,9 +244,9 @@ function startExtraction() {
   const files = extractFiles();
   const many = queueing();
   const loaded = new Set([...sel.options].map(o => o.value));
-  const want = { text: document.getElementById("exText").checked, maps: document.getElementById("exMaps").checked, people: document.getElementById("exPeople").checked, grids: document.getElementById("exGrids").checked };
+  const want = { text: document.getElementById("exText").checked, maps: document.getElementById("exMaps").checked, people: document.getElementById("exPeople").checked };
   if (!files.length) return showToast("Choose the book's PDF first.");
-  if (!want.text && !want.maps && !want.people && !want.grids) return showToast("Tick at least one thing to take out.");
+  if (!want.text && !want.maps && !want.people) return showToast("Tick at least one thing to take out.");
   if (many && !files.every(isPdf)) return showToast("Choose map pictures by themselves, so it's clear which book they're from.", 5000);
   const read = (select, title, theirFiles) => ({
     bookId: select.value || newBookId(title), title: select.value ? select.selectedOptions[0].textContent : title.trim(), isNew: !select.value, files: theirFiles
@@ -582,7 +580,7 @@ async function extractBook(job) {
         await task.destroy().catch(() => {}); // gives back the memory before the next book
       }
     }
-    if (job.want.grids) await makeGrids(job);
+    if (job.want.grids) await makeGrids(job); // Improve, or Compare's "Make it again". An import never asks for it
     job.state = "done";
     job.hopeless = job.textLocked && job.problems.length === 1;
   } catch (e) {
@@ -855,6 +853,7 @@ function gridStateText(m) {
   if (m.state === "making") return "Started, but not finished";
   if (m.state === "unsuitable") return "No floor plan with squares was found";
   if (m.improvable) return m.improve_costs ? "Ready, but made before furniture was added and doors were put right" : "Ready, but it can be made more exact for free";
+  if (m.made_by) return `${m.checked_by ? `✓ Checked by ${m.checked_by}` : "Ready"}, made by ${m.made_by}`;
   return m.checked_by ? `✓ Ready, and checked by ${m.checked_by}` : m.state === "look" ? "⚠ Ready, but worth comparing with the book" : "Ready";
 }
 
@@ -891,12 +890,16 @@ async function openBookGrids(bookId) {
       <button class="gold" onclick="openExtractor(true)">📥 Open the Book Extractor</button>`);
   }
   setTablePopupBody(`
-    <div>Copies each indoor map in <strong>${escapeHtml(title)}</strong> square by square, once. When your party gets there, the DM puts that grid up as it is, under the fog, instead of drawing its own.</div>
+    <div>Each indoor map in <strong>${escapeHtml(title)}</strong> can have a battle grid, copied square by square. When your party gets there, the DM puts up a fresh copy of it, under the fog, instead of drawing its own. Playing on it never changes the saved one, and every campaign that uses this book shares it.</div>
     <div role="status"><strong>${made.length} of ${maps.length} ready.</strong></div>
     <div id="gridJob">${gridJobHtml(job)}</div>
+    ${busy ? "" : `
+    <button class="gold" id="btnLoadGrids" onclick="loadGrids()">📥 Load grids from Google Drive</button>
+    <div class="popup-note">For grids Claude has made and put in the book's Grids folder. It's free, uses no AI, and only needs doing once for each batch.</div>`}
     ${left && !busy ? `
-    <div class="popup-note">${gridCostText()}${gridCost(maps) ? ` The ones made so far cost ${dollars(gridCost(maps))} each.` : " Try one first, to see what it really costs."}</div>
-    <button class="gold" onclick="askGridJob()">${job && !job.again && job.state !== "done" ? `Carry on with the ${left} left` : `Make ${left === 1 ? "the last one" : `all ${left}`}`}</button>` : ""}
+    <details><summary>Have the app make them instead</summary>
+    <div class="popup-note">This is slow, less exact and uses your AI credit. ${gridCostText()}${gridCost(maps) ? ` The ones made so far cost ${dollars(gridCost(maps))} each.` : " Try one first, to see what it really costs."}</div>
+    <button class="gold" onclick="askGridJob()">${job && !job.again && job.state !== "done" ? `Carry on with the ${left} left` : `Make ${left === 1 ? "the last one" : `all ${left}`}`}</button></details>` : ""}
     ${free && !busy ? `<div class="popup-note"><strong>Improving is free.</strong> The app measures the map again, without the AI. In dungeons with hatched rock, that puts right the shape of the corridors, the water, the doors, and squares cut in half by a slanting wall. It also takes out windows, and works out which squares belong to each numbered area.</div>
     <button class="gold" onclick="improveGrids()">Improve ${free === 1 ? "the one made earlier" : `the ${free} made earlier`}</button>` : ""}
     ${older && !busy ? `<div class="popup-note"><strong>Improve</strong> puts an earlier grid's doors and walls right, takes out its windows, adds its furniture and works out which squares belong to each numbered area. It doesn't read the walls again, so it costs much less than making one: a guess is under 10p for a small map.</div>` : ""}
@@ -907,10 +910,10 @@ async function openBookGrids(bookId) {
           <div class="offer-text"><strong>${label(m)}</strong><div class="popup-note">${escapeHtml(gridStateText(m))}${m.dollars ? ` • ${dollars(m.dollars)}` : ""}</div></div>
           ${m.improvable && !busy ? `<button class="gold" data-map="${escapeHtml(m.map_id)}" onclick="startGrids(this.dataset.map)">Improve</button>` : ""}
           ${["good", "look"].includes(m.state) ? `<button data-map="${escapeHtml(m.map_id)}" data-label="${label(m)}" onclick="askCompareGrid(this.dataset.map, this.dataset.label)">Compare</button>`
-            : busy ? "" : `<button data-map="${escapeHtml(m.map_id)}" onclick="startGrids(this.dataset.map)">${m.state === "none" ? "Make it" : m.state === "making" ? "Carry on" : "Try again"}</button>`}
+            : ""}
         </div>`).join("")}
     </div>
-    ${made.length > 1 && !busy ? `<button onclick="askGridJob(true)">Make them all again...</button>` : ""}`);
+    ${made.filter(m => !m.made_by).length > 1 && !busy ? `<button onclick="askGridJob(true)">Make them all again...</button>` : ""}`);
 }
 
 /* ---- Making them all on the server, with the app closed ---- */
@@ -921,6 +924,23 @@ const gridJobBusy = job => ["running", "stopping"].includes(job?.state);
 function gridCost(maps) {
   const spent = maps.filter(m => ["good", "look"].includes(m.state)).map(m => m.dollars).filter(Boolean);
   return spent.length ? spent.reduce((a, b) => a + b, 0) / spent.length : 0;
+}
+
+// Puts in the grids made outside the app, from the book's Grids folder in Drive. No AI, so it costs nothing.
+async function loadGrids() {
+  const popup = tablePopup;
+  const button = document.getElementById("btnLoadGrids");
+  button.disabled = true;
+  button.innerHTML = shimmerHtml("Loading them from Google Drive");
+  let said;
+  try {
+    const { loaded, same, problems } = await apiFetch(bookPath(popup.bookId, "/grids/load"), "POST", {});
+    said = `${loaded.length ? `Loaded ${pageList(new Set(loaded))}.` : "Nothing new to load."}${same.length ? ` ${same.length} already in.` : ""}${problems.map(p => ` Page ${p.page} wasn't loaded: ${p.why}.`).join("")}`;
+  } catch (e) {
+    said = e.message;
+  }
+  showToast(said, 9000);
+  if (tablePopup === popup) openBookGrids(popup.bookId);
 }
 
 function gridJobHtml(job) {
@@ -1143,7 +1163,7 @@ async function openBookMaps(spoilers = false) {
         </div>`).join("")}
     </div>` : `
     <button class="admin-only" onclick="openBookMaps(true)">👁 List every map (spoilers)</button>`}
-    ${battle && data.book_id ? `<button class="gold admin-only" data-book="${escapeHtml(data.book_id)}" onclick="openBookGrids(this.dataset.book)">⚔ Turn them into battle grids</button>` : ""}
+    ${battle && data.book_id ? `<button class="gold admin-only" data-book="${escapeHtml(data.book_id)}" onclick="openBookGrids(this.dataset.book)">⚔ Battle grids</button>` : ""}
     <button class="admin-only" onclick="openExtractor()">📥 Load more from a book</button>
   `);
 }

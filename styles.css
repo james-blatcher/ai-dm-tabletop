@@ -996,6 +996,8 @@ details.tool-log ul { margin: 6px 0 2px 16px; }
 .grid-key i.key-line { width: 20px; height: 6px; border: none; border-radius: 0; background: #b7abc9; }
 .grid-key i.key-line.shut { height: 9px; background: linear-gradient(90deg, #b7abc9 0 20%, #d08f47 20% 80%, #b7abc9 80%); }
 .grid-key i.key-line.open { background: linear-gradient(90deg, #b7abc9 0 25%, transparent 25% 75%, #b7abc9 75%); }
+.grid-key i.key-line.railing { background: #c9a06a; height: 2px; }
+.grid-key i.key-line.curtain { background: #b46fc0; }
 .grid-key i.key-line.bars { background: repeating-linear-gradient(90deg, #b7abc9 0 3px, transparent 3px 6px); }
 .grid-key i.key-line.window { background: #74b9e8; }
 .key-door { background: #9e6b37; }

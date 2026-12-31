@@ -2986,6 +2986,7 @@ function lineKind(edge) {
   const words = `${edge.type} ${edge.label}`.toLowerCase();
   if (/window/.test(words)) return "window";
   if (/bars|portcullis|grate/.test(words)) return "bars";
+  if (/railing/.test(words)) return "railing";
   if (/curtain/.test(words)) return "curtain";
   if (/door|gate/.test(words)) return /\b(open|opened|ajar|broken|smashed|destroyed)\b/.test(words) ? "open" : /double/.test(words) ? "double" : "door";
   if (/\barch|gap|breach|hole/.test(words)) return "gap";
@@ -2993,7 +2994,7 @@ function lineKind(edge) {
 }
 
 const LINE_LOOKS = { // colour, thickness (in squares) and dashes
-  wall: ["#b7abc9", 0.13], door: ["#d08f47", 0.3], window: ["#74b9e8", 0.1], bars: ["#b7abc9", 0.12, "0.08 0.1"], curtain: ["#b46fc0", 0.12], other: ["#d08f47", 0.09, "0.2 0.1"]
+  wall: ["#b7abc9", 0.13], door: ["#d08f47", 0.3], window: ["#74b9e8", 0.1], bars: ["#b7abc9", 0.12, "0.08 0.1"], curtain: ["#b46fc0", 0.12], railing: ["#c9a06a", 0.07], other: ["#d08f47", 0.09, "0.2 0.1"]
 };
 
 // Squares with a corner cut off by a slanting wall, as far as anyone has seen: [{ c, r, corner: "NE" }]. They count as whole squares.
@@ -3058,7 +3059,7 @@ function lineStrokes(lines) {
   for (const { c, r, side, kind } of lines) {
     if (side.length === 2) { const [from, , to] = cutPoints({ c, r, corner: side }); (out.wall ||= []).push([...from, ...to]); continue; }
     const add = (look, from, to) => (out[look] ||= []).push(side === "E" ? [c + 1, r + from, c + 1, r + to] : [c + from, r, c + to, r]);
-    if (["wall", "bars", "window", "curtain", "other"].includes(kind)) { add(kind, 0, 1); continue; }
+    if (["wall", "bars", "window", "curtain", "railing", "other"].includes(kind)) { add(kind, 0, 1); continue; }
     add("wall", 0, 0.16);
     add("wall", 0.84, 1);
     if (kind === "door") add("door", 0.18, 0.82);
@@ -3119,6 +3120,8 @@ function gridKeyHtml(grid) {
     kinds.has("door") || kinds.has("double") ? `<span><i class="key-line shut"></i>Door, shut</span>` : "",
     kinds.has("open") || kinds.has("gap") ? `<span><i class="key-line open"></i>Open door or archway</span>` : "",
     kinds.has("bars") ? `<span><i class="key-line bars"></i>Bars</span>` : "",
+    kinds.has("railing") ? `<span><i class="key-line railing"></i>Railing. You can see over it</span>` : "",
+    kinds.has("curtain") ? `<span><i class="key-line curtain"></i>Curtain</span>` : "",
     kinds.has("window") ? `<span><i class="key-line window"></i>Window</span>` : "",
     has("ter-door") ? `<span><i class="key-door"></i>Door or archway</span>` : "",
     currentState?.grid_areas?.length ? `<span><i class="key-area"></i>Explored area, with its name</span>` : "",

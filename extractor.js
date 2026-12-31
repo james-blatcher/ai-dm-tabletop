@@ -870,14 +870,17 @@ async function openBookGrids(bookId) {
     return;
   }
   if (tablePopup !== popup) return;
-  const { maps, title } = data;
+  const { maps, title, job } = data;
   popup.title = title;
   popup.maps = maps;
+  popup.job = job;
+  const busy = gridJobBusy(job);
+  if (job && !job.other_book) rememberGridJob(busy ? bookId : "");
+  if (busy) watchGridJob(popup);
   const left = maps.filter(m => ["none", "making"].includes(m.state)).length;
   const made = maps.filter(m => ["good", "look"].includes(m.state));
   const older = made.filter(m => m.improve_costs).length;
   const free = made.filter(m => m.improvable && !m.improve_costs).length;
-  const spent = made.map(m => m.dollars).filter(Boolean);
   // Two maps on one page are told apart by a letter
   const label = m => {
     const same = maps.filter(x => x.page === m.page);
@@ -890,23 +893,144 @@ async function openBookGrids(bookId) {
   setTablePopupBody(`
     <div>Copies each indoor map in <strong>${escapeHtml(title)}</strong> square by square, once. When your party gets there, the DM puts that grid up as it is, under the fog, instead of drawing its own.</div>
     <div role="status"><strong>${made.length} of ${maps.length} ready.</strong></div>
-    ${left ? `
-    <div class="popup-note">${gridCostText()}${spent.length ? ` The ${spent.length} made so far cost ${dollars(spent.reduce((a, b) => a + b, 0) / spent.length)} each.` : " Try one first, to see what it really costs."}</div>
-    <button class="gold" onclick="startGrids()">Make ${left === 1 ? "the last one" : `all ${left}`}</button>` : ""}
-    ${free ? `<div class="popup-note"><strong>Improving is free.</strong> The app measures the map again, without the AI. In dungeons with hatched rock, that puts right the shape of the corridors, the water, the doors, and squares cut in half by a slanting wall. It also takes out windows, and works out which squares belong to each numbered area.</div>
+    <div id="gridJob">${gridJobHtml(job)}</div>
+    ${left && !busy ? `
+    <div class="popup-note">${gridCostText()}${gridCost(maps) ? ` The ones made so far cost ${dollars(gridCost(maps))} each.` : " Try one first, to see what it really costs."}</div>
+    <button class="gold" onclick="askGridJob()">${job && !job.again && job.state !== "done" ? `Carry on with the ${left} left` : `Make ${left === 1 ? "the last one" : `all ${left}`}`}</button>` : ""}
+    ${free && !busy ? `<div class="popup-note"><strong>Improving is free.</strong> The app measures the map again, without the AI. In dungeons with hatched rock, that puts right the shape of the corridors, the water, the doors, and squares cut in half by a slanting wall. It also takes out windows, and works out which squares belong to each numbered area.</div>
     <button class="gold" onclick="improveGrids()">Improve ${free === 1 ? "the one made earlier" : `the ${free} made earlier`}</button>` : ""}
-    ${older ? `<div class="popup-note"><strong>Improve</strong> puts an earlier grid's doors and walls right, takes out its windows, adds its furniture and works out which squares belong to each numbered area. It doesn't read the walls again, so it costs much less than making one: a guess is under 10p for a small map.</div>` : ""}
+    ${older && !busy ? `<div class="popup-note"><strong>Improve</strong> puts an earlier grid's doors and walls right, takes out its windows, adds its furniture and works out which squares belong to each numbered area. It doesn't read the walls again, so it costs much less than making one: a guess is under 10p for a small map.</div>` : ""}
     <div class="popup-section">
       <h4>By page, so nothing is given away</h4>
       ${maps.map(m => `
         <div class="offer-row">
           <div class="offer-text"><strong>${label(m)}</strong><div class="popup-note">${escapeHtml(gridStateText(m))}${m.dollars ? ` • ${dollars(m.dollars)}` : ""}</div></div>
-          ${m.improvable ? `<button class="gold" data-map="${escapeHtml(m.map_id)}" onclick="startGrids(this.dataset.map)">Improve</button>` : ""}
+          ${m.improvable && !busy ? `<button class="gold" data-map="${escapeHtml(m.map_id)}" onclick="startGrids(this.dataset.map)">Improve</button>` : ""}
           ${["good", "look"].includes(m.state) ? `<button data-map="${escapeHtml(m.map_id)}" data-label="${label(m)}" onclick="askCompareGrid(this.dataset.map, this.dataset.label)">Compare</button>`
-            : `<button data-map="${escapeHtml(m.map_id)}" onclick="startGrids(this.dataset.map)">${m.state === "none" ? "Make it" : m.state === "making" ? "Carry on" : "Try again"}</button>`}
+            : busy ? "" : `<button data-map="${escapeHtml(m.map_id)}" onclick="startGrids(this.dataset.map)">${m.state === "none" ? "Make it" : m.state === "making" ? "Carry on" : "Try again"}</button>`}
         </div>`).join("")}
-    </div>`);
+    </div>
+    ${made.length > 1 && !busy ? `<button onclick="askGridJob(true)">Make them all again...</button>` : ""}`);
 }
+
+/* ---- Making them all on the server, with the app closed ---- */
+
+const gridJobBusy = job => ["running", "stopping"].includes(job?.state);
+
+// What one has cost so far, at today's price
+function gridCost(maps) {
+  const spent = maps.filter(m => ["good", "look"].includes(m.state)).map(m => m.dollars).filter(Boolean);
+  return spent.length ? spent.reduce((a, b) => a + b, 0) / spent.length : 0;
+}
+
+function gridJobHtml(job) {
+  if (!job) return "";
+  if (job.other_book) return `<div class="popup-warning">The server is making the battle grids of ${escapeHtml(job.other_book)}. It does one book at a time, so stop that or let it finish first.</div>`;
+  const spent = `Spent ${job.dollars ? dollars(job.dollars) : "nothing"} of the $${job.limit} limit.`;
+  if (gridJobBusy(job)) {
+    const now = !job.page ? "Starting" : `Page ${job.page}: ${GRID_STAGES[job.stage] || "measuring the squares"}`;
+    return `
+    <div class="popup-section">
+      <h4>Working on the server</h4>
+      <div role="status"><strong>${job.total - job.left} of ${job.total} done.</strong> ${job.state === "stopping" ? "Stopping after this step, which takes a minute or two." : `${now}${job.pieces ? ` (${job.piece} of ${job.pieces})` : ""}`}</div>
+      <progress value="${job.total - job.left + (job.pieces ? job.piece / job.pieces : 0)}" max="${job.total}" aria-label="Battle grids made"></progress>
+      ${job.waiting ? `<div class="popup-warning">The AI or Google Drive is busy. It's trying again.</div>` : ""}
+      <div class="popup-note">${spent} You can minimise the app, close it or play while this carries on.</div>
+      <button class="danger" ${job.state === "stopping" ? "disabled" : ""} onclick="stopGridJob()">${job.state === "stopping" ? "Stopping..." : "Stop conversion"}</button>
+    </div>`;
+  }
+  const missed = job.problems.map(p => `Page ${p.page}: ${p.why}`);
+  return `
+    <div class="popup-section">
+      <h4>${job.state === "done" ? "The last conversion finished" : job.state === "stopped" ? "Conversion stopped" : "The conversion stopped by itself"}</h4>
+      ${job.why ? `<div class="popup-warning">${escapeHtml(job.why)}</div>` : ""}
+      <div>${plural(job.made, "battle grid")} made. ${spent}${job.left ? " Everything done so far is kept, even on a map it was part way through." : ""}</div>
+      ${missed.length ? `<div class="popup-warning">${missed.map(escapeHtml).join("<br />")}</div>` : ""}
+      ${job.again && job.left ? `<button class="gold" onclick="askGridJob(true, true)">Carry on making the other ${job.left} again</button>` : ""}
+    </div>`;
+}
+
+// Looks again every few seconds while the pop-up is open
+function watchGridJob(popup) {
+  setTimeout(async () => {
+    if (tablePopup !== popup) return;
+    if (document.visibilityState !== "visible") return watchGridJob(popup);
+    try {
+      const { job } = await apiFetch(bookPath(popup.bookId, "/grids"));
+      if (tablePopup !== popup) return;
+      if (job && gridJobBusy(job) && job.left === popup.job.left && job.state === popup.job.state) {
+        popup.job = job;
+        document.getElementById("gridJob").innerHTML = gridJobHtml(job);
+        return watchGridJob(popup);
+      }
+      openBookGrids(popup.bookId);
+    } catch {
+      if (tablePopup === popup) watchGridJob(popup);
+    }
+  }, 5000);
+}
+
+function askGridJob(again = false, carryOn = false) {
+  if (extraction?.running) return renderExtraction();
+  const { bookId, title, maps, job } = tablePopup;
+  const count = carryOn ? job.left : maps.filter(m => (again ? ["good", "look"] : ["none", "making"]).includes(m.state)).length;
+  const each = gridCost(maps) || (Date.now() < Date.UTC(2027, 0, 1) ? 0.45 : 0.9);
+  const limit = Math.min(60, Math.max(2, Math.ceil(count * each * 2)));
+  openTablePopup(again ? "Make them all again" : `Make ${count === 1 ? "the last grid" : `all ${count} grids`}`, { kind: "grid-job", bookId, title, again, carryOn }, `
+    <div>The server makes ${count === 1 ? "it" : `all ${count}, one at a time`}, so you can minimise the app or close it. Come back here to see how it's getting on, or to stop it. Whatever is done is kept, and starting again carries on from there.</div>
+    ${again && !carryOn ? `<div class="popup-warning">This costs the same as making them the first time. Each old grid stays in use until its new one is ready. The new ones will need checking again.</div>` : ""}
+    <div class="field">
+      <label for="gridLimit">Stop by itself after spending this many dollars</label>
+      <input id="gridLimit" type="number" inputmode="decimal" min="1" max="60" step="1" value="${limit}" />
+      <div class="popup-small">At ${dollars(each)} each, expect ${dollars(count * each)} altogether. It can go over the limit by a few cents, because it finishes the step it's on.</div>
+    </div>
+    <div class="popup-note">It also stops if the AI credit runs out, if three maps in a row can't be made, if the AI stays busy for half an hour, or after 12 hours.</div>
+    ${again && !carryOn ? confirmFieldHtml(title, "Make them all again", "startGridJob()") : `<button class="gold" id="btnGridJob" onclick="startGridJob()">Start</button>`}
+    <button data-book="${escapeHtml(bookId)}" onclick="openBookGrids(this.dataset.book)">Back</button>`);
+}
+
+async function startGridJob() {
+  const popup = tablePopup;
+  const { bookId, again, carryOn } = popup;
+  const limit = Number(fieldValue("gridLimit"));
+  if (!(limit >= 1 && limit <= 60)) return showToast("Choose a limit between $1 and $60.");
+  const confirm = again && !carryOn ? typedName() : "";
+  const button = document.getElementById("btnGridJob") || document.getElementById("btnConfirmName");
+  button.disabled = true;
+  button.textContent = "Starting...";
+  try {
+    const { job } = await apiFetch(bookPath(bookId, "/grids/start"), "POST", { limit, again, carry_on: carryOn, confirm });
+    if (gridJobBusy(job)) rememberGridJob(bookId);
+  } catch (e) {
+    showToast(e.message, 6000);
+  }
+  if (tablePopup === popup) openBookGrids(bookId);
+}
+
+async function stopGridJob() {
+  const popup = tablePopup;
+  if (!await runTableAction(() => apiFetch(bookPath(popup.bookId, "/grids/stop"), "POST", {}))) return;
+  if (tablePopup === popup) openBookGrids(popup.bookId);
+}
+
+function rememberGridJob(bookId) {
+  if (bookId) localStorage.setItem("gridJobBook", bookId);
+  else localStorage.removeItem("gridJobBook");
+}
+
+// Coming back to the app says if it has ended. Asking also starts it again if the server was cut off part way.
+async function checkGridJob() {
+  const bookId = localStorage.getItem("gridJobBook");
+  if (!bookId || document.visibilityState !== "visible" || !connected() || tablePopup?.kind === "book-grids") return;
+  try {
+    const { job } = await apiFetch(bookPath(bookId, "/grids"));
+    if (gridJobBusy(job)) return;
+    rememberGridJob("");
+    if (job) showToast(job.state === "done" ? "The battle grids are finished." : "Making the battle grids has stopped. Open Maps from the Book to see why.", 6000);
+  } catch { /* the next look will do */ }
+}
+document.addEventListener("visibilitychange", checkGridJob);
+setTimeout(checkGridJob, 8000);
 
 function startGrids(mapId = "", restart = false, note = "") {
   if (extraction?.running) return renderExtraction();

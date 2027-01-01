@@ -29,6 +29,7 @@ Never open or repeat any file there that holds a password or key.
 - `heroes.js` is bringing heroes from other campaigns in at level 1, from the new campaign form and Add Character. It loads before `account.js`.
 - `backup.js` is backing up a campaign to Google Drive, starting a new one from a backup, and keeping the PDF a hero was imported from. It loads before `account.js`.
 - `defeat.js` is the red pop-up and bar when every hero is at 0 HP, and going back to the start of the session. It loads before `account.js`.
+- `walk.js` is walking a hero, or the whole party behind a leader, by tapping the grid, and what shows when something stops them. It loads before `account.js`.
 - `account.js` is signing in with Google, joining by invite, picking a hero, and the admin's People and invites page. It loads last.
 - `narrator.js` is the AI narrator and NPC voices: fetching each part's sound, playing it, and its settings. It loads straight after `app.js`.
 - `sounds/` holds the sound effects. `CREDITS.md` there says where each came from.
@@ -41,8 +42,8 @@ Never open or repeat any file there that holds a password or key.
 - **This repository is public.** Never add PINs, keys, passwords, email addresses, Drive links or ids, or personal details.
 - The server decides what each person may do. Here, give anything only admins can use the class `admin-only`, and check `canPlay(charId)` before offering a button that changes a hero. Use `connected()` and `authHeaders()`, never the PIN directly.
 - Signing in must work when an iPhone's Home Screen app and Safari don't share storage. That's why the page Google returns to can show a code to type into the app. Don't use a Google pop-up.
-- When `styles.css`, `app.js`, `extractor.js`, `helper.js`, `tour.js`, `practice.js`, `party.js`, `backup.js`, `heroes.js`, `narrator.js`, `defeat.js` or `account.js` changes, raise its `?v=` number in `index.html`. Never rename the files.
-- Before committing, run `node --check` on `app.js`, `extractor.js`, `helper.js`, `tour.js`, `practice.js`, `party.js`, `backup.js`, `heroes.js`, `narrator.js`, `defeat.js` and `account.js`, and check the file wasn't cut short. A truncated upload has broken the live site before.
+- When `styles.css`, `app.js`, `extractor.js`, `helper.js`, `tour.js`, `practice.js`, `party.js`, `backup.js`, `heroes.js`, `narrator.js`, `defeat.js`, `walk.js` or `account.js` changes, raise its `?v=` number in `index.html`. Never rename the files.
+- Before committing, run `node --check` on `app.js`, `extractor.js`, `helper.js`, `tour.js`, `practice.js`, `party.js`, `backup.js`, `heroes.js`, `narrator.js`, `defeat.js`, `walk.js` and `account.js`, and check the file wasn't cut short. A truncated upload has broken the live site before.
 - Every pop-up must respect iPhone safe areas. Check phone and desktop widths.
 - New pop-ups should use the shared one: `openTablePopup(title, details, html)`. Its Close button stays in view, and sync never wipes a form in it.
 - Anything that deletes or resets asks for the name to be typed (`confirmFieldHtml`), and says what is kept.
@@ -96,6 +97,7 @@ Never open or repeat any file there that holds a password or key.
 - The tour points at things by id and by `data-view` or `data-side` (`TOUR` in `tour.js`). If one of those moves or changes what it does, change its step too. A pop-up that opens by itself must check `tourHolds()` first.
 - A practice is a campaign whose id starts "practice-" (`practising()`). Give anything that paints, saves to Drive or makes no sense there the class `not-practice`: the server refuses it anyway. Opening any other campaign must go through `leaveOldCampaign`, which has the server delete the practice (`forgetPractice`). The words in the bar come from `campaign.practice`, which the server works out.
 - Physical dice are the default. The Helper is off by default and saved on each device. Its ticks are only a memory aid, and the options in each step come from `turn` in the server's `/actions` route.
+- Move heroes with `walkTo`, never by patching a token's square. The server walks them and may stop them (`stopped`). Show its words as they are, and never guess at a reason: they're written to give nothing away. `grid_stops` are the heroes waiting for the DM, and the device that moved them asks the DM by itself (`askDmWhenFree`), once per stop.
 - Show dates as DD/MM/YYYY.
 
 ## Working with James

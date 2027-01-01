@@ -1170,6 +1170,15 @@ details.tool-log ul { margin: 6px 0 2px 16px; }
   gap: 10px;
 }
 .tile-inspector.open { display: flex; }
+.walk-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; border-top: 1px solid var(--border); padding-top: 8px; }
+.walk-form label { flex: 1 1 150px; min-width: 0; font-size: 0.78rem; color: var(--muted); }
+.walk-form label[hidden] { display: none; }
+.walk-form select { width: 100%; margin-top: 3px; padding: 6px 8px; font-size: 0.84rem; }
+.walk-form button { min-height: 36px; }
+#walkCard:empty { display: none; }
+.walk-card { background: var(--surface); border: 1px solid var(--gold); border-radius: var(--radius); padding: 12px; display: flex; flex-direction: column; gap: 10px; overflow-wrap: anywhere; }
+.walk-card .row-wrap:empty { display: none; }
+.walk-card button { min-height: 36px; white-space: normal; }
 
 /* Dual-Scale Parchment & Street Maps */
 .world-viewport {

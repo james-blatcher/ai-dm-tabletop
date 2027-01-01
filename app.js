@@ -644,6 +644,7 @@ async function pollCoopSync(forceFull = false) {
     syncPollInFlight = false;
     _runPendingSync();
     sendRollsWhenFree();
+    askDmWhenFree();
   }
 }
 
@@ -1213,6 +1214,7 @@ function applyState(state) {
   renderCombatBar(state.combat);
   renderParty(state.characters || []);
   renderBattleGrid(state.active_grid);
+  renderWalk();
   renderLore(state);
   renderMapOverlay();
   warmPortraits(state.characters || []);
@@ -3621,13 +3623,7 @@ function renderTileInspector(coord) {
   if (sides.length && !hidden) body += `<div class="meta-line">${escapeHtml(sides.join(" • "))}</div>`;
 
   if (allTokens.length) {
-    const opts = allTokens.map(tk => `<option value="${escapeHtml(tk.token_id)}">${escapeHtml(tk.name)} (${escapeHtml(tk.coord)})</option>`).join("");
-    body += `
-      <div class="row-wrap" style="border-top:1px solid var(--border); padding-top:8px;">
-        <select id="moveHereSelect" style="flex:1; padding:6px 8px; font-size:0.84rem;">${opts}</select>
-        <button class="sm gold" onclick="moveSelectedTokenHere('${coord}')">Move Here → ${escapeHtml(coord)}</button>
-      </div>
-    `;
+    body += moveHereHtml(allTokens, coord);
   }
 
   box.innerHTML = body;
@@ -3665,13 +3661,7 @@ async function quickMoveToken(tokenId, name, currentCoord) {
   if (!pos) return showToast("Write the square like X3 Y-2. X0 Y0 is the centre.", 4000);
   const nextCoord = squareName(currentState.active_grid, pos.c, pos.r);
   selectedTileCoord = nextCoord;
-  await patchGridToken(tokenId, { coord: nextCoord, hp_delta: 0, remove: false });
-}
-
-async function moveSelectedTokenHere(coord) {
-  const sel = document.getElementById("moveHereSelect");
-  if (!sel || !sel.value) return;
-  await patchGridToken(sel.value, { coord, hp_delta: 0, remove: false });
+  await walkTo({ id: tokenId, coord: nextCoord });
 }
 
 async function removeGridToken(tokenId, name) {
@@ -5481,6 +5471,7 @@ function sendRollsWhenFree() {
 }
 
 function renderRollBar() {
+  renderWalk();
   const bar = document.getElementById("rollBar");
   if (tvMode || !bar) return;
   const mine = myRolls();

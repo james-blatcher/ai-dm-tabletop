@@ -992,6 +992,7 @@ details.tool-log ul { margin: 6px 0 2px 16px; }
 .grid-key i { width: 16px; height: 16px; flex: none; border: 1px solid #6f6480; border-radius: 3px; font: 700 0.7rem/14px sans-serif; text-align: center; }
 .key-wall { background: #504a59; }
 .key-solid { background: #35303f; }
+.grid-key i.key-post { background: #8a6a4a; border: 1px solid #f0dcb8; border-radius: 50%; }
 .key-cut { background: linear-gradient(to top right, transparent 50%, #35303f 50%); border: 1px solid #b7abc9; }
 .grid-key i.key-line { width: 20px; height: 6px; border: none; border-radius: 0; background: #b7abc9; }
 .grid-key i.key-line.shut { height: 9px; background: linear-gradient(90deg, #b7abc9 0 20%, #d08f47 20% 80%, #b7abc9 80%); }
@@ -1075,6 +1076,9 @@ details.tool-log ul { margin: 6px 0 2px 16px; }
   white-space: nowrap;
   pointer-events: none;
 }
+
+/* "Stairs down to L5" is worth a second line */
+.ter-stairs .tile-ter-lbl { white-space: normal; max-height: 100%; }
 
 .tile-tokens {
   display: flex;

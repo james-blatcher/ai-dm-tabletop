@@ -3012,6 +3012,21 @@ function cutPoints({ c, r, corner }) {
   return { NE: ["NW", "NE", "SE"], SE: ["NE", "SE", "SW"], SW: ["SE", "SW", "NW"], NW: ["SW", "NW", "NE"] }[corner].map(k => at[k]);
 }
 
+// Masts and pillars that stand where four squares meet, as far as anyone has seen: [{ x, y, label }], with a square as 1.
+// They're kept as the top right corner of a square.
+function cornerPosts(grid, fog) {
+  return (grid.posts || []).flatMap(({ coord, label }) => {
+    const pos = parseCoord(coord, grid);
+    if (!pos) return [];
+    const [x, y] = [pos.c + 1, pos.r];
+    const seen = [[x - 1, y - 1], [x, y - 1], [x - 1, y], [x, y]].some(([c, r]) =>
+      c >= 0 && r >= 0 && c < grid.width && r < grid.height && !fog.isHidden(squareName(grid, c, r)));
+    return seen ? [{ x, y, label }] : [];
+  });
+}
+
+const POST_LOOK = { fill: "#8a6a4a", edge: "#f0dcb8", size: 0.27 };
+
 const CORNER_NAMES = { NE: "top right", SE: "bottom right", SW: "bottom left", NW: "top left" };
 
 // The walls and doors on the lines between squares, as far as anyone has seen. A square is `c` across and `r` down, and the line is on
@@ -3078,7 +3093,7 @@ function linesSvg(grid, fog) {
     const [colour, thick, dashes] = lineLook(look);
     const d = strokes.map(([x1, y1, x2, y2]) => `M${+x1.toFixed(2)} ${+y1.toFixed(2)}L${+x2.toFixed(2)} ${+y2.toFixed(2)}`).join("");
     return `<path d="${d}" fill="none" stroke="${colour}" stroke-width="${thick}" stroke-linecap="${look === "wall" ? "square" : "butt"}"${dashes ? ` stroke-dasharray="${dashes}"` : ""}/>`;
-  }).join("");
+  }).join("") + cornerPosts(grid, fog).map(({ x, y }) => `<circle cx="${x}" cy="${y}" r="${POST_LOOK.size}" fill="${POST_LOOK.fill}" stroke="${POST_LOOK.edge}" stroke-width="0.05"/>`).join("");
 }
 
 // A faint line round each area the DM names, such as D7. The server only sends squares they've explored.
@@ -3117,6 +3132,7 @@ function gridKeyHtml(grid) {
     has("ter-solid") ? `<span><i class="key-solid"></i>Solid rock or wall</span>` : "",
     has("ter-water") || fog.terrain.some(t => t.in_water) ? `<span><i class="key-water"></i>Water</span>` : "",
     cutSquares(grid, fog).length ? `<span><i class="key-cut"></i>Half rock, but you can still stand there</span>` : "",
+    ...[...new Set(cornerPosts(grid, fog).map(p => p.label))].map(name => `<span><i class="key-post"></i>${escapeHtml(name)}. You can stand in the squares round it</span>`),
     kinds.has("door") || kinds.has("double") ? `<span><i class="key-line shut"></i>Door, shut</span>` : "",
     kinds.has("open") || kinds.has("gap") ? `<span><i class="key-line open"></i>Open door or archway</span>` : "",
     kinds.has("bars") ? `<span><i class="key-line bars"></i>Bars</span>` : "",
@@ -3452,11 +3468,13 @@ function closeTileInspector() {
 function sidesOf(grid, coord, fog) {
   const pos = parseCoord(coord, grid);
   if (!pos || fog.terrain.some(t => t.type === "solid" && String(t.coord).toUpperCase() === coord)) return [];
-  return gridLines(grid, fog).flatMap(({ c, r, side, label }) => side.length === 2
+  const posts = cornerPosts(grid, fog).filter(({ x, y }) => (x === pos.c || x === pos.c + 1) && (y === pos.r || y === pos.r + 1)).map(({ x, y, label }) =>
+    `${label} on the ${CORNER_NAMES[(y === pos.r ? "N" : "S") + (x === pos.c ? "W" : "E")]} corner. There's room to stand here, but nobody can move diagonally past it. It gives half cover.`);
+  return posts.concat(gridLines(grid, fog).flatMap(({ c, r, side, label }) => side.length === 2
     ? (c === pos.c && r === pos.r ? [`A slanting wall cuts off the ${CORNER_NAMES[side]} corner. There's still room to stand here, so it counts as a whole square.`] : [])
     : c === pos.c && r === pos.r ? [`${side === "E" ? "Right" : "Top"}: ${label}`]
       : side === "E" && c === pos.c - 1 && r === pos.r ? [`Left: ${label}`]
-        : side === "N" && c === pos.c && r === pos.r + 1 ? [`Bottom: ${label}`] : []);
+        : side === "N" && c === pos.c && r === pos.r + 1 ? [`Bottom: ${label}`] : []));
 }
 
 function renderTileInspector(coord) {
@@ -3646,6 +3664,16 @@ function downloadGridPng() {
     });
     ctx.stroke();
     ctx.restore();
+  });
+
+  cornerPosts(grid, fog).forEach(({ x, y }) => {
+    ctx.beginPath();
+    ctx.arc(padL + x * cell, padT + y * cell, POST_LOOK.size * cell, 0, Math.PI * 2);
+    ctx.fillStyle = POST_LOOK.fill;
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = POST_LOOK.edge;
+    ctx.stroke();
   });
 
   const origin = originSquare(grid);

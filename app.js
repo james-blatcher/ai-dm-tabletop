@@ -88,6 +88,7 @@ function loadPrefs() {
     narrator: localStorage.getItem("aidm_narrator") || "",
     followSound: localStorage.getItem("aidm_follow_sound") === "true",
     effects: localStorage.getItem("aidm_effects") !== "false",
+    bookMap: localStorage.getItem("aidm_book_map") !== "false", // the book's own map under the grid
     ttsVoiceName: localStorage.getItem("aidm_voice") || "",
     speechSpeed: localStorage.getItem("aidm_speed") || "normal"
   };
@@ -2837,6 +2838,7 @@ function fitBattleGrid() {
 
 function renderBattleGrid(whole) {
   const grid = shownPart(whole);
+  fetchBookMap(whole);
   const vp = document.getElementById("battleViewport");
   const titleEl = document.getElementById("gridTitle");
   const subEl = document.getElementById("gridSub");
@@ -2862,6 +2864,7 @@ function renderBattleGrid(whole) {
   gridOverlayRoomKey = roomKey;
   updateGridToolsUi();
   const fog = fogView(grid);
+  const under = bookView(grid, fog);
 
   const terrainMap = {};
   fog.terrain.forEach(t => { terrainMap[String(t.coord || "").toUpperCase()] = t; });
@@ -2875,11 +2878,12 @@ function renderBattleGrid(whole) {
   const areas = areaMarks(grid, fog, tokenMap);
 
   const stage = document.createElement("div");
-  stage.className = "battle-stage";
+  stage.className = `battle-stage${under ? " on-book" : ""}`;
   stage.style.gridTemplateColumns = `36px repeat(${grid.width}, var(--tile-size))`;
   stage.style.gridTemplateRows = `auto repeat(${grid.height}, var(--tile-size))`;
 
-  let html = `<div class="grid-hdr hdr-top hdr-left" title="North is Up">N↑</div>`;
+  let html = under ? `<div class="grid-book" aria-hidden="true"><img src="${under.url}" alt="" style="left:${under.x / grid.width * 100}%; top:${under.y / grid.height * 100}%; width:${under.width / grid.width * 100}%; height:${under.height / grid.height * 100}%;" /></div>` : "";
+  html += `<div class="grid-hdr hdr-top hdr-left" title="North is Up">N↑</div>`;
   for (let c = 0; c < grid.width; c++) {
     html += `<div class="grid-hdr hdr-top${(grid.min_x + c) % 5 ? " hdr-minor" : ""}">X${grid.min_x + c}</div>`;
   }
@@ -2890,12 +2894,13 @@ function renderBattleGrid(whole) {
       const coord = squareName(grid, c, r);
       const ter = terrainMap[coord];
       const tks = tokenMap[coord] || [];
-      const terCls = ter ? terrainClass(ter.type) : "";
+      const printed = under && !under.plain.has(coord); // the book's own picture of this square shows
+      const terCls = printed ? "printed" : ter ? terrainClass(ter.type) : under && !fog.isHidden(coord) ? "cleared" : "";
       const selCls = selectedTileCoord === coord ? "selected" : "";
       const hidden = fog.isHidden(coord);
       const veilHtml = hidden && !tks.length ? `<span class="fog-veil-icon">?</span>` : "";
 
-      const terHtml = ter && !tks.length && terCls !== "ter-solid"
+      const terHtml = ter && !printed && !tks.length && terCls !== "ter-solid"
         ? `<span class="tile-ter-lbl">${escapeHtml(ter.label || ter.type)}</span>`
         : "";
 
@@ -2913,7 +2918,7 @@ function renderBattleGrid(whole) {
         : "";
 
       html += `
-        <div class="grid-tile ${terCls}${ter?.in_water ? " in-water" : ""} ${selCls} ${hidden ? "fog-hidden" : ""}${coord === "X0 Y0" ? " origin" : ""}" data-coord="${coord}" onclick="handleTileTap('${coord}')">
+        <div class="grid-tile ${terCls}${ter?.in_water && !printed ? " in-water" : ""} ${selCls} ${hidden ? "fog-hidden" : ""}${coord === "X0 Y0" ? " origin" : ""}" data-coord="${coord}" onclick="handleTileTap('${coord}')">
           <span class="tile-coord">${coord}</span>
           ${tkHtml || terHtml || veilHtml}${areas[coord] || ""}
         </div>
@@ -2921,12 +2926,12 @@ function renderBattleGrid(whole) {
     }
   }
 
-  const lines = linesSvg(grid, fog);
+  const lines = linesSvg(grid, fog, under);
   if (lines) html += `<svg class="grid-lines" viewBox="0 0 ${grid.width} ${grid.height}" preserveAspectRatio="none" aria-hidden="true">${lines}</svg>`;
   stage.innerHTML = html;
   vp.innerHTML = "";
   vp.appendChild(stage);
-  document.getElementById("gridKey").innerHTML = gridKeyHtml(grid);
+  document.getElementById("gridKey").innerHTML = gridKeyHtml(grid, under);
   if (selectedTileCoord) renderTileInspector(selectedTileCoord);
   renderGridTools();
 }
@@ -3087,13 +3092,20 @@ function lineStrokes(lines) {
 
 const lineLook = look => look === "leaf" ? [LINE_LOOKS.door[0], 0.13] : LINE_LOOKS[look];
 
-function linesSvg(grid, fog) {
-  const corners = cutSquares(grid, fog).map(cut => `M${cutPoints(cut).map(p => p.join(" ")).join("L")}Z`).join("");
-  return (corners && `<path d="${corners}" fill="${terrainColorHex("solid")}"/>`) + Object.entries(lineStrokes(gridLines(grid, fog))).map(([look, strokes]) => {
-    const [colour, thick, dashes] = lineLook(look);
+// Over the book's own map (under, from bookView) only what it doesn't show is drawn
+function linesSvg(grid, fog, under = null) {
+  const shows = (c, r) => !under || under.plain.has(squareName(grid, c, r));
+  const lines = gridLines(grid, fog).filter(l => !under || under.changed(l));
+  const posts = cornerPosts(grid, fog).filter(({ x, y }) => [[x - 1, y - 1], [x, y - 1], [x - 1, y], [x, y]].some(([c, r]) => shows(c, r)));
+  // Something pale hides the printed door or wall that has changed
+  const patch = (under?.patches || []).map(({ c, r, side }) => side === "E" ? `M${c + 1} ${r + 0.08}V${r + 0.92}` : `M${c + 0.08} ${r}H${c + 0.92}`).join("");
+  const corners = cutSquares(grid, fog).filter(({ c, r }) => shows(c, r)).map(cut => `M${cutPoints(cut).map(p => p.join(" ")).join("L")}Z`).join("");
+  return (patch && `<path d="${patch}" fill="none" stroke="#efe8dc" stroke-width="0.42"/>`) + (corners && `<path d="${corners}" fill="${terrainColorHex("solid")}"/>`) + Object.entries(lineStrokes(lines)).map(([look, strokes]) => {
+    const [usual, thick, dashes] = lineLook(look);
+    const colour = under && look === "wall" ? "#4a2436" : usual; // the pale one is lost on the book's paper
     const d = strokes.map(([x1, y1, x2, y2]) => `M${+x1.toFixed(2)} ${+y1.toFixed(2)}L${+x2.toFixed(2)} ${+y2.toFixed(2)}`).join("");
     return `<path d="${d}" fill="none" stroke="${colour}" stroke-width="${thick}" stroke-linecap="${look === "wall" ? "square" : "butt"}"${dashes ? ` stroke-dasharray="${dashes}"` : ""}/>`;
-  }).join("") + cornerPosts(grid, fog).map(({ x, y }) => `<circle cx="${x}" cy="${y}" r="${POST_LOOK.size}" fill="${POST_LOOK.fill}" stroke="${POST_LOOK.edge}" stroke-width="0.05"/>`).join("");
+  }).join("") + posts.map(({ x, y }) => `<circle cx="${x}" cy="${y}" r="${POST_LOOK.size}" fill="${POST_LOOK.fill}" stroke="${POST_LOOK.edge}" stroke-width="0.05"/>`).join("");
 }
 
 // A faint line round each area the DM names, such as D7. The server only sends squares they've explored.
@@ -3121,9 +3133,93 @@ function areaMarks(grid, fog, tokenMap) {
   return marks;
 }
 
+/* --- The book's own map under the grid --- */
+
+// The server only sends squares that are out of the fog, from a copy made for players, and only for maps that have one.
+// `book` is what the book has on those squares, so anything that has changed since can be drawn on top.
+const bookMap = { place: "", key: "", data: null, img: null, seen: null, asking: "", again: 0, has: false };
+
+const bookMapPlace = grid => `${config.campaignId}|${grid.book_layout}|${grid.made_at || ""}`;
+
+function fetchBookMap(grid) {
+  const place = grid?.book_layout ? bookMapPlace(grid) : "";
+  if (bookMap.place !== place) Object.assign(bookMap, { place, key: "", data: null, img: null, seen: null, again: 0, has: false });
+  showBookMapButton();
+  if (!place || (!prefs.bookMap && bookMap.key)) return; // once it's known whether there is one, a plain grid needs nothing more
+  const key = `${place}|${grid.fog_enabled ? (grid.revealed_coords || []).join() : "all"}`;
+  if (bookMap.key === key || bookMap.asking || Date.now() < bookMap.again) return;
+  bookMap.asking = key;
+  const seen = grid.fog_enabled ? new Set((grid.revealed_coords || []).map(c => String(c).toUpperCase())) : null;
+  const load = async () => {
+    try {
+      const data = await apiFetch(campaignPath("/grid/book-map"));
+      const img = data.image_data_url ? new Image() : null;
+      if (img) { img.src = data.image_data_url; await img.decode(); }
+      if (bookMap.place === place && (!data.available || data.book_layout === grid.book_layout)) {
+        Object.assign(bookMap, { key, data: data.image_data_url ? data : null, img, seen, has: data.available });
+      }
+    } catch {
+      bookMap.again = Date.now() + 60000; // the plain grid does until then
+    }
+    bookMap.asking = "";
+    renderBattleGrid(currentState?.active_grid); // asks again if more was explored meanwhile
+    if (tvMode) renderTv();
+  };
+  load();
+}
+
+function showBookMapButton() {
+  const btn = document.getElementById("btnBookMap");
+  btn.style.display = bookMap.has ? "" : "none";
+  btn.textContent = prefs.bookMap ? "📖 Book map: ON" : "📖 Book map: OFF";
+  btn.classList.toggle("emerald", prefs.bookMap);
+}
+
+// For this device only. The TV has its own.
+function toggleBookMap() {
+  prefs.bookMap = !prefs.bookMap;
+  localStorage.setItem("aidm_book_map", String(prefs.bookMap));
+  renderBattleGrid(currentState?.active_grid);
+  if (tvMode) renderTv();
+}
+
+// Where the book's picture goes on this grid, in squares, and what has to be drawn over it. null for the plain grid.
+// plain: squares drawn the app's way, because something on them has changed or the picture hasn't caught up with them yet.
+// patches: lines where the book prints something that isn't there any more. changed: whether a line has to be drawn.
+function bookView(grid, fog) {
+  const { data, seen } = bookMap;
+  if (!prefs.bookMap || !data || !grid?.book_layout || bookMapPlace(grid) !== bookMap.place) return null;
+  const look = t => t ? `${t.type}|${t.label}`.toLowerCase() : "";
+  const byCoord = list => Object.fromEntries(list.map(t => [String(t.coord).toUpperCase(), t]));
+  const [was, now] = [byCoord(data.book.terrain), byCoord(fog.terrain)];
+  const plain = new Set();
+  const late = new Set();
+  for (let r = 0; r < grid.height; r++) for (let c = 0; c < grid.width; c++) {
+    const name = squareName(grid, c, r);
+    if (fog.isHidden(name)) continue;
+    if (seen && !seen.has(name)) { late.add(name); plain.add(name); } else if (look(was[name]) !== look(now[name])) plain.add(name);
+  }
+  const sideKey = e => { const pos = parseCoord(e.coord, grid); return pos && `${pos.c},${pos.r},${e.side}`; };
+  const bySide = list => Object.fromEntries(list.map(e => [sideKey(e), e]));
+  const [wasOn, nowOn] = [bySide(data.book.edges), bySide(grid.edges || [])];
+  const beside = ({ c, r, side }) => [[c, r], side === "E" ? [c + 1, r] : side === "N" ? [c, r - 1] : [c, r]].map(([a, b]) => squareName(grid, a, b));
+  const moved = new Set([...Object.keys(wasOn), ...Object.keys(nowOn)].filter(k => look(wasOn[k]) !== look(nowOn[k])));
+  const patches = [...moved].map(k => { const [c, r, side] = k.split(","); return { c: Number(c), r: Number(r), side }; }).filter(line => {
+    const names = beside(line);
+    return names.some(n => !fog.isHidden(n)) && !names.some(n => late.has(n)) && line.c >= 0 && line.r >= 0 && line.c < grid.width && line.r < grid.height;
+  });
+  const rock = t => terrainClass(t?.type) === "ter-solid";
+  const changed = line => moved.has(`${line.c},${line.r},${line.side}`) || beside(line).some(n => late.has(n) || (plain.has(n) && rock(was[n]) !== rock(now[n])));
+  return { url: data.image_data_url, img: bookMap.img, x: data.min_x - grid.min_x, y: grid.max_y - data.max_y, width: data.width, height: data.height, plain, patches, changed };
+}
+
 // What the drawing on the grid means. Walls and squares nobody has seen are both dark, and players mixed them up.
-function gridKeyHtml(grid) {
+function gridKeyHtml(grid, under = null) {
   const fog = fogView(grid);
+  if (under) return `<div class="grid-key"><span>📖 This is the book's own map. Tap a square to see what's on it.</span>
+    ${under.plain.size || under.patches.length ? `<span><i class="key-other"></i>Changed since, so it's drawn on top</span>` : ""}
+    ${currentState?.grid_areas?.length ? `<span><i class="key-area"></i>Explored area, with its name</span>` : ""}
+    ${fog.hiddenCells.length ? `<span><i class="key-fog">?</i>Not explored yet, so it could be anything</span>` : ""}</div>`;
   const has = cls => fog.terrain.some(t => terrainClass(t.type) === cls);
   const kinds = new Set(gridLines(grid, fog).map(l => l.kind));
   const parts = [
@@ -3622,6 +3718,17 @@ function downloadGridPng() {
   }
 
   const fog = fogView(grid);
+  const under = bookView(grid, fog);
+  if (under) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(padL, padT, grid.width * cell, grid.height * cell);
+    ctx.clip();
+    ctx.drawImage(under.img, padL + under.x * cell, padT + under.y * cell, under.width * cell, under.height * cell);
+    ctx.fillStyle = "#efe8dc";
+    under.plain.forEach(name => { const pos = parseCoord(name, grid); ctx.fillRect(padL + pos.c * cell, padT + pos.r * cell, cell, cell); });
+    ctx.restore();
+  }
   fog.hiddenCells.forEach(({ c, r }) => {
     ctx.fillStyle = "#07060a";
     ctx.fillRect(padL + c * cell + 1, padT + r * cell + 1, cell - 2, cell - 2);
@@ -3632,7 +3739,7 @@ function downloadGridPng() {
 
   fog.terrain.forEach(t => {
     const pos = parseCoord(t.coord, grid);
-    if (!pos) return;
+    if (!pos || (under && !under.plain.has(String(t.coord).toUpperCase()))) return;
     const x = padL + pos.c * cell + 3;
     const y = padT + pos.r * cell + 3;
     ctx.fillStyle = terrainColorHex(t.type);
@@ -3643,17 +3750,23 @@ function downloadGridPng() {
     ctx.fillText((t.label || t.type || "").slice(0, 11), x + (cell - 6) / 2, y + (cell - 6) / 2);
   });
 
-  cutSquares(grid, fog).forEach(cut => {
+  cutSquares(grid, fog).filter(({ c, r }) => !under || under.plain.has(squareName(grid, c, r))).forEach(cut => {
     ctx.fillStyle = terrainColorHex("solid");
     ctx.beginPath();
     cutPoints(cut).forEach(([x, y]) => ctx.lineTo(padL + x * cell, padT + y * cell));
     ctx.fill();
   });
 
-  Object.entries(lineStrokes(gridLines(grid, fog))).forEach(([look, strokes]) => {
+  (under?.patches || []).forEach(({ c, r, side }) => {
+    ctx.fillStyle = "#efe8dc";
+    if (side === "E") ctx.fillRect(padL + (c + 0.79) * cell, padT + (r + 0.08) * cell, cell * 0.42, cell * 0.84);
+    else ctx.fillRect(padL + (c + 0.08) * cell, padT + (r - 0.21) * cell, cell * 0.84, cell * 0.42);
+  });
+
+  Object.entries(lineStrokes(gridLines(grid, fog).filter(l => !under || under.changed(l)))).forEach(([look, strokes]) => {
     const [colour, thick, dashes] = lineLook(look);
     ctx.save();
-    ctx.strokeStyle = colour;
+    ctx.strokeStyle = under && look === "wall" ? "#4a2436" : colour;
     ctx.lineWidth = thick * cell;
     ctx.lineCap = look === "wall" ? "square" : "butt";
     if (dashes) ctx.setLineDash(dashes.split(" ").map(n => n * cell));
@@ -3666,7 +3779,7 @@ function downloadGridPng() {
     ctx.restore();
   });
 
-  cornerPosts(grid, fog).forEach(({ x, y }) => {
+  cornerPosts(grid, fog).filter(({ x, y }) => !under || [[x - 1, y - 1], [x, y - 1], [x - 1, y], [x, y]].some(([c, r]) => under.plain.has(squareName(grid, c, r)))).forEach(({ x, y }) => {
     ctx.beginPath();
     ctx.arc(padL + x * cell, padT + y * cell, POST_LOOK.size * cell, 0, Math.PI * 2);
     ctx.fillStyle = POST_LOOK.fill;
@@ -8480,7 +8593,7 @@ function tvChoice(state) {
 }
 
 // A large, still picture of the grid. Fog is applied first, so nothing hidden is in the page at all.
-function bigGridSvg(grid, showHealth = true) {
+function bigGridSvg(grid, showHealth = true, under = null) {
   const cell = 60;
   const edge = 40;
   const fog = fogView(grid);
@@ -8497,15 +8610,22 @@ function bigGridSvg(grid, showHealth = true) {
     down += `<text class="hdr" x="20" y="${edge + (r + 0.5) * cell + 5}">Y${grid.max_y - r}</text>`;
     for (let c = 0; c < grid.width; c++) out += `<rect class="tile" x="${edge + c * cell}" y="${edge + r * cell}" width="${cell}" height="${cell}"/>`;
   }
+  if (under) {
+    const box = (c, r, cls) => `<rect class="${cls}" x="${edge + c * cell}" y="${edge + r * cell}" width="${cell}" height="${cell}"/>`;
+    out += `<svg x="${edge}" y="${edge}" width="${grid.width * cell}" height="${grid.height * cell}"><image href="${under.url}" x="${under.x * cell}" y="${under.y * cell}" width="${under.width * cell}" height="${under.height * cell}" preserveAspectRatio="none"/></svg>`;
+    for (let r = 0; r < grid.height; r++) for (let c = 0; c < grid.width; c++) {
+      if (!fog.isHidden(squareName(grid, c, r))) out += box(c, r, under.plain.has(squareName(grid, c, r)) ? "cleared" : "printed");
+    }
+  }
   fog.terrain.forEach(t => {
     const p = at(t.coord);
-    if (!p) return;
+    if (!p || (under && !under.plain.has(String(t.coord).toUpperCase()))) return;
     const label = t.type === "solid" ? "" : String(t.label || t.type || "");
     out += `<rect x="${p.x + 2}" y="${p.y + 2}" width="${cell - 4}" height="${cell - 4}" rx="5" fill="${terrainColorHex(t.type)}"/>
       <text class="ter" x="${p.x + cell / 2}" y="${p.y + cell / 2 + 4}">${escapeHtml(label.length > 10 ? `${label.slice(0, 9)}…` : label)}</text>`;
   });
   fog.hiddenCells.forEach(({ c, r }) => { out += `<rect x="${edge + c * cell}" y="${edge + r * cell}" width="${cell}" height="${cell}" fill="#050407"/><text class="unseen" x="${edge + (c + 0.5) * cell}" y="${edge + (r + 0.5) * cell + 8}">?</text>`; });
-  out += `<g transform="translate(${edge} ${edge}) scale(${cell})">${linesSvg(grid, fog)}</g>`;
+  out += `<g transform="translate(${edge} ${edge}) scale(${cell})">${linesSvg(grid, fog, under)}</g>`;
   const origin = originSquare(grid);
   if (origin) out += `<rect class="origin" x="${edge + origin.c * cell + 3}" y="${edge + origin.r * cell + 3}" width="${cell - 6}" height="${cell - 6}" rx="4"/>`;
   const together = {};
@@ -8595,7 +8715,8 @@ function renderTvStage(state) {
     const unseen = fogView(state.active_grid).hiddenCells.length;
     caption([state.active_grid?.room_name, unseen ? "? means not explored yet" : ""].filter(Boolean).join(" • "));
     if (!state.active_grid?.width) return waiting("No battle grid yet");
-    const svg = bigGridSvg(shownPart(state.active_grid));
+    const grid = shownPart(state.active_grid);
+    const svg = bigGridSvg(grid, true, bookView(grid, fogView(grid)));
     return show(`grid:${svg}`, svg);
   }
   if (choice.view === "art" && choice.art_id) {

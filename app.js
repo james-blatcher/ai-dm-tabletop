@@ -1469,10 +1469,18 @@ function visualCategoryMeta(category) {
   if (cat === "handout") return { icon: "📜", label: "In-World Handout", folder: "Art/Handouts" };
   if (cat === "landmark") return { icon: "🏛", label: "Landmark", folder: "Art/Landmarks" };
   if (cat === "boss") return { icon: "👑", label: "Boss Entrance", folder: "Art/Bosses" };
+  if (cat === "npc_portrait") return { icon: "🎭", label: "Character", folder: "Art/NPCs" };
   return { icon: "🎨", label: "Visual Illustration", folder: "Art" };
 }
 
-function _applyVisualImageToDom(artId, dataUrl, title, filename, folderLabel) {
+// A picture from the adventure book was never painted, so there's nothing to repaint. Someone who asked for it can still have one painted.
+function visualFooterHtml(artId, folderLabel, fromBook, asked) {
+  const repaint = (words) => `<button class="xs" onclick="repaintVisualArtifact('${escapeHtml(artId)}')">${words}</button>`;
+  if (fromBook) return `<span class="meta-line">📖 From the adventure book • Tap image for fullscreen</span>${asked ? repaint("🎨 Paint one instead") : ""}`;
+  return `<span class="meta-line">Saved to Drive/${escapeHtml(folderLabel)} • Tap image for fullscreen</span>${repaint("↻ Repaint")}`;
+}
+
+function _applyVisualImageToDom(artId, dataUrl, title, filename, folderLabel, fromBook = false) {
   document.querySelectorAll(`.inline-visual-card[data-visual-id="${artId}"]`).forEach(card => {
     card.dataset.visualStatus = "ready";
     const box = card.querySelector(".visual-media-box");
@@ -1482,12 +1490,7 @@ function _applyVisualImageToDom(artId, dataUrl, title, filename, folderLabel) {
       box.innerHTML = `<img src="${dataUrl}" alt="${escapeHtml(title)}" data-title="${escapeHtml(title)}" data-filename="${escapeHtml(filename || "artwork.png")}" onclick="openLightboxFromImg(this)" />`;
     }
     const foot = card.querySelector(".visual-card-footer");
-    if (foot) {
-      foot.innerHTML = `
-        <span class="meta-line">Saved to Drive/${escapeHtml(folderLabel)} • Tap image for fullscreen</span>
-        <button class="xs" onclick="repaintVisualArtifact('${escapeHtml(artId)}')">↻ Repaint</button>
-      `;
-    }
+    if (foot) foot.innerHTML = visualFooterHtml(artId, folderLabel, fromBook, card.dataset.visualAsked);
   });
   fillMomentPicture();
 }
@@ -1503,7 +1506,8 @@ function appendInlineVisualCard(req, allowAutoPaint = true, isPrivate = false) {
   const title = req.title || meta.label;
   const cachedImg = galleryImageCache[artId];
   const recentMeta = (currentState?.recent_art || []).find(a => a.art_id === artId);
-  const alreadyReady = Boolean(recentMeta && recentMeta.status === "ready" && recentMeta.drive_file_id);
+  // book_picture: the book's own picture, which is ready from the start
+  const alreadyReady = Boolean(req.book_picture || (recentMeta && recentMeta.status === "ready" && recentMeta.drive_file_id));
   const shouldAutoPaint = Boolean(
     allowAutoPaint && !cachedImg && !alreadyReady && (req.is_user_request || (req.arrival ? prefs.autoPaintPlaces : prefs.autoPaintDiscoveries))
   );
@@ -1514,6 +1518,7 @@ function appendInlineVisualCard(req, allowAutoPaint = true, isPrivate = false) {
   card.dataset.visualCat = cat;
   card.dataset.visualTitle = title;
   card.dataset.visualStatus = cachedImg ? "ready" : "pending";
+  if (req.is_user_request) card.dataset.visualAsked = "1";
 
   const reqBadge = req.is_user_request
     ? `<span class="badge gold">Player Request</span>`
@@ -1526,14 +1531,11 @@ function appendInlineVisualCard(req, allowAutoPaint = true, isPrivate = false) {
   if (cachedImg) {
     mediaCls += " has-img";
     mediaInner = `<img src="${cachedImg}" alt="${escapeHtml(title)}" data-title="${escapeHtml(title)}" data-filename="${escapeHtml(recentMeta?.filename || `${cat}.png`)}" onclick="openLightboxFromImg(this)" />`;
-    footerHtml = `
-      <span class="meta-line">Saved to Drive/${escapeHtml(meta.folder)} • Tap image for fullscreen</span>
-      <button class="xs" onclick="repaintVisualArtifact('${escapeHtml(artId)}')">↻ Repaint</button>
-    `;
+    footerHtml = visualFooterHtml(artId, meta.folder, recentMeta ? recentMeta.book_picture : req.book_picture, req.is_user_request);
   } else if (alreadyReady) {
     mediaCls += " shimmer-box";
     mediaInner = `<span>${meta.icon} Loading ${escapeHtml(meta.label.toLowerCase())} from Google Drive...</span>`;
-    footerHtml = `<span class="meta-line">Archived in Drive/${escapeHtml(meta.folder)}</span>`;
+    footerHtml = `<span class="meta-line">${req.book_picture ? "📖 From the adventure book" : `Archived in Drive/${escapeHtml(meta.folder)}`}</span>`;
   } else if (shouldAutoPaint) {
     mediaCls += " shimmer-box";
     mediaInner = `<span>${meta.icon} Painting <strong>${escapeHtml(title)}</strong>...</span><span class="meta-line">Archiving to Drive/${escapeHtml(meta.folder)}</span>`;
@@ -1597,7 +1599,7 @@ async function triggerVisualArtifactGeneration(artId, customPrompt = "", silentS
     });
     if (left()) return;
     galleryImageCache[artId] = res.image_data_url;
-    _applyVisualImageToDom(artId, res.image_data_url, res.title || title, res.filename, meta.folder);
+    _applyVisualImageToDom(artId, res.image_data_url, res.title || title, res.filename, meta.folder, res.book_picture);
     showToast(`${res.title || title} painted & saved!`);
   } catch (e) {
     document.querySelectorAll(`.inline-visual-card[data-visual-id="${artId}"] .visual-media-box`).forEach(box => {
@@ -1620,7 +1622,7 @@ async function fetchVisualArtifactImage(artId, fallbackTitle = "Artwork", fallba
     const res = await apiFetch(campaignPath(`/art/${encodeURIComponent(artId)}/image${viewerQuery()}`));
     galleryImageCache[artId] = res.image_data_url;
     const meta = visualCategoryMeta(res.category || res.kind || fallbackCat);
-    _applyVisualImageToDom(artId, res.image_data_url, res.title || fallbackTitle, res.filename, meta.folder);
+    _applyVisualImageToDom(artId, res.image_data_url, res.title || fallbackTitle, res.filename, meta.folder, res.book_picture);
   } catch {
     // Will retry on next sync or manual click
   } finally {
@@ -1647,7 +1649,7 @@ function warmPendingVisualCards(recentArt) {
     if (!rec) return;
     if (galleryImageCache[id]) {
       const meta = visualCategoryMeta(rec.kind || card.dataset.visualCat);
-      _applyVisualImageToDom(id, galleryImageCache[id], rec.title || card.dataset.visualTitle, rec.filename, meta.folder);
+      _applyVisualImageToDom(id, galleryImageCache[id], rec.title || card.dataset.visualTitle, rec.filename, meta.folder, rec.book_picture);
     } else {
       fetchVisualArtifactImage(id, rec.title || card.dataset.visualTitle, rec.kind || card.dataset.visualCat);
     }
@@ -7222,6 +7224,8 @@ function fillMomentPicture() {
   if (url) img.src = url;
   else img.removeAttribute("src");
   el.classList.toggle("has-img", Boolean(url));
+  // The book's pictures are often tall, so show all of one instead of filling the screen with its middle
+  el.classList.toggle("from-book", Boolean((currentState?.recent_art || []).find(a => a.art_id === el.dataset.artId)?.book_picture));
 }
 
 function closeMoment() {

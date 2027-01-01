@@ -603,7 +603,7 @@ details.tool-log ul { margin: 6px 0 2px 16px; }
   color: var(--gold);
   text-align: center;
 }
-.npc-thumb-lg img { width: 100%; height: 100%; object-fit: cover; cursor: pointer; }
+.npc-thumb-lg img { width: 100%; height: 100%; object-fit: cover; object-position: center 20%; cursor: pointer; }
 
 /* Stage 12: Inline Chat Visual Artifact Cards (Items, Handouts, Landmarks, Requests) */
 .inline-visual-card {
@@ -1764,6 +1764,7 @@ body.archived .quick-chips, body.archived .chase-prompts, body.archived .compose
 .boss-moment.open { display: flex; animation: momentIn 0.5s ease-out; }
 .boss-moment img { display: none; position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .boss-moment.has-img img { display: block; animation: momentPicture 1.6s ease-out; }
+.boss-moment.from-book img { object-fit: contain; object-position: top; }
 .boss-moment-text {
   position: relative;
   width: 100%;
